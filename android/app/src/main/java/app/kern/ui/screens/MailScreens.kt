@@ -88,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +97,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -1373,6 +1375,11 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
         </head><body>$inner</body></html>"""
     val attachment = remember { Regex("^/api/mail/messages/\\d+/attachments/\\d+$") }
     key(page) {
+        // A WebView in a lazy list is measured with no height limit, and Compose never measures it
+        // again when the page lays out later: the email came out empty or cut short. So the view
+        // is sized from the page's own content height, read after the page (and its pictures) load.
+        var heightPx by remember { mutableIntStateOf(0) }
+        val density = LocalDensity.current.density
         AndroidView(factory = { c ->
             WebView(c).apply {
                 settings.javaScriptEnabled = false
@@ -1385,6 +1392,14 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                 isHorizontalScrollBarEnabled = false
                 setBackgroundColor(if (asSent) android.graphics.Color.WHITE else android.graphics.Color.TRANSPARENT)
                 webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        // contentHeight is in CSS pixels; scale turns it into device pixels. Pictures arrive
+                        // after the page, so measure again a few times as they land.
+                        fun measure() { heightPx = (view.contentHeight * view.scale).toInt() }
+                        measure()
+                        listOf(400L, 1200L, 3000L).forEach { view.postDelayed({ measure() }, it) }
+                    }
+
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val u = request.url
                         if (u.scheme in setOf("http", "https", "mailto")) {
@@ -1415,7 +1430,7 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                 }
                 loadDataWithBaseURL(if (origin.isNotEmpty()) "$origin/" else null, page, "text/html", "utf-8", null)
             }
-        }, modifier = Modifier.fillMaxWidth())
+        }, modifier = Modifier.fillMaxWidth().height(if (heightPx > 0) (heightPx / density).dp else 120.dp))
     }
 }
 
