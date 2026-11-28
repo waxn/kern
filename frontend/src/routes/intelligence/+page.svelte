@@ -4,9 +4,10 @@
 	import { ArrowUp, MessageSquarePlus, PanelLeft, Settings, Trash2 } from '@lucide/svelte';
 	import { onMount, tick } from 'svelte';
 	import { api, ApiError } from '#lib/api.ts';
-	import { ai } from '#lib/ai/ai.svelte.ts';
+	import { ai, type AiModel } from '#lib/ai/ai.svelte.ts';
 	import { answerPermission, revokeGrant, sendChat, setChatModel, type Chat, type ChatModel, type ChatScope, type ChatSummary, type PermissionAnswer } from '#lib/ai/chat.ts';
 	import ChatThread from '#lib/ai/ChatThread.svelte';
+	import ModelPicker from '#lib/ai/ModelPicker.svelte';
 	import Sparkle from '#lib/ai/Sparkle.svelte';
 	import { ui } from '#lib/state/ui.svelte.ts';
 
@@ -68,79 +69,34 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
-	// This chat's own model. Empty means the workspace's, which is what the chat uses until changed.
-	const ADDRESS_PROVIDERS = ['custom', 'ollama', 'lmstudio'];
-	let modelOpen = $state(false);
-	let modelProvider = $state('');
-	let modelName = $state('');
-	let modelBase = $state('');
-	let modelList = $state<string[]>([]);
-	let modelError = $state('');
-	let modelBusy = $state(false);
+	// The model for the next message. A chat keeps its own choice; before the first message the choice is held here.
+	let pickedModel = $state<ChatModel | null>(null);
+	const defaultModel = $derived(ai.config?.models?.find((m) => m.default) ?? null);
+	const effectiveModel = $derived.by(() => {
+		if (chat) return chat.resolved ?? null;
+		if (pickedModel) return { provider: pickedModel.provider ?? '', model: pickedModel.model ?? '', base_url: pickedModel.base_url ?? '' };
+		return defaultModel;
+	});
 
-	const modelButtonText = $derived(chat?.resolved?.model || ai.config?.model || 'Choose a model');
-	const modelCanSave = $derived(!modelBusy && (!!modelProvider || !!modelName.trim()));
-
-	function defaultBase(provider: string): string {
-		if (!provider || provider === ai.config?.provider) return ai.config?.base_url ?? '';
-		return ai.config?.providers[provider]?.base_url ?? '';
-	}
-
-	async function loadModelList(provider: string) {
-		modelList = [];
-		const target = provider || ai.config?.provider || '';
-		if (!target) return;
-		try {
-			const r = await api.post<{ models: string[] }>('/ai/models', { provider: target, base_url: defaultBase(provider), api_key: '' });
-			modelList = r.models ?? [];
-		} catch {
-			// Nothing to suggest; the model name can still be typed.
+	async function pickModel(m: AiModel) {
+		const choice: ChatModel | null = m.default ? null : { provider: m.provider, model: m.model, base_url: m.base_url };
+		if (!chat) {
+			pickedModel = choice;
+			return;
 		}
-	}
-
-	function openModel() {
-		modelOpen = !modelOpen;
-		if (!modelOpen) return;
-		modelError = '';
-		modelProvider = chat?.ai?.provider ?? '';
-		modelName = chat?.ai?.model ?? '';
-		modelBase = chat?.ai?.base_url || defaultBase(modelProvider);
-		void loadModelList(modelProvider);
-	}
-
-	function pickProvider() {
-		modelName = '';
-		modelBase = defaultBase(modelProvider);
-		modelError = '';
-		void loadModelList(modelProvider);
-	}
-
-	async function saveModel(model: ChatModel | null) {
-		if (!chat) return;
-		modelBusy = true;
-		modelError = '';
+		const target = chat;
 		try {
-			const updated = await setChatModel(chat, model);
+			const updated = await setChatModel(target, choice);
 			if (chat?.id === updated.id) chat = updated;
-			modelOpen = false;
 		} catch (e) {
-			modelError = e instanceof Error ? e.message : 'Could not change the model.';
-		} finally {
-			modelBusy = false;
+			ui.error(e);
 		}
-	}
-
-	function useModel() {
-		void saveModel({
-			provider: modelProvider,
-			model: modelName.trim(),
-			...(ADDRESS_PROVIDERS.includes(modelProvider) ? { base_url: modelBase.trim() } : {})
-		});
 	}
 
 	function newChat() {
 		goto('/intelligence');
 		chat = null;
+		pickedModel = null;
 		draft = '';
 		tick().then(() => input?.focus());
 	}
@@ -157,7 +113,7 @@
 			chat = await sendChat(chat, text, null, (c) => {
 				chat = c;
 				goto(`/intelligence?c=${c.id}`, { replaceState: true });
-			});
+			}, null, chat ? null : pickedModel);
 			loadList();
 		} catch (e) {
 			draft = text;
@@ -238,11 +194,6 @@
 	}
 </script>
 
-<svelte:window
-	onkeydown={(e) => { if (e.key === 'Escape') modelOpen = false; }}
-	onclick={(e) => { if (modelOpen && !(e.target as Element).closest('.model-anchor')) modelOpen = false; }}
-/>
-
 <div class="wrap">
 	{#if listOpen}
 		<aside class="chats">
@@ -270,38 +221,6 @@
 			<button class="icon-btn" title={listOpen ? 'Hide chats' : 'Show chats'} onclick={() => (listOpen = !listOpen)}><PanelLeft size={15} /></button>
 			<span class="title truncate">{chat?.title || 'Intelligence'}</span>
 			{#if chat}
-				<div class="model-anchor">
-					<button class="btn ghost model-btn" title="The model this chat uses" aria-expanded={modelOpen} onclick={openModel}>{modelButtonText}</button>
-					{#if modelOpen}
-						<div class="model-panel" role="dialog" aria-label="Model for this chat">
-							<p class="model-note">Only this chat uses this model. The workspace model stays as it is.</p>
-							<label>Provider
-								<select class="input" value={modelProvider} onchange={(e) => { modelProvider = e.currentTarget.value; pickProvider(); }}>
-									<option value="">Workspace{ai.config?.provider ? ` (${ai.config.providers[ai.config.provider]?.label ?? ai.config.provider})` : ''}</option>
-									{#each Object.entries(ai.config?.providers ?? {}) as [id, p] (id)}
-										<option value={id}>{p.label}</option>
-									{/each}
-								</select>
-							</label>
-							<label>Model
-								<input class="input" list="chat-model-list" bind:value={modelName} placeholder={ai.config?.model || 'Model name'} />
-								<datalist id="chat-model-list">
-									{#each modelList as m (m)}<option value={m}></option>{/each}
-								</datalist>
-							</label>
-							{#if ADDRESS_PROVIDERS.includes(modelProvider)}
-								<label>Address
-									<input class="input" bind:value={modelBase} placeholder="http://192.168.1.20:1234/v1" />
-								</label>
-							{/if}
-							{#if modelError}<p class="model-err" role="alert">{modelError}</p>{/if}
-							<div class="model-actions">
-								<button class="btn ghost" disabled={modelBusy || (!chat?.ai?.provider && !chat?.ai?.model)} onclick={() => saveModel(null)}>Use workspace model</button>
-								<button class="btn primary" disabled={!modelCanSave} onclick={useModel}>{modelBusy ? 'Checking…' : 'Use for this chat'}</button>
-							</div>
-						</div>
-					{/if}
-				</div>
 				<button class="btn ghost" onclick={newChat}><MessageSquarePlus size={14} />New chat</button>
 			{/if}
 		</header>
@@ -336,9 +255,13 @@
 					placeholder={chat ? 'Reply…' : 'Ask Intelligence to find or change anything…'}
 					onkeydown={keydown}
 				></textarea>
-				<button class="send" title="Send (Enter)" disabled={!draft.trim() || sending || !!answering} onclick={() => send()}>
-					<ArrowUp size={16} strokeWidth={2.25} />
-				</button>
+				<div class="comp-foot">
+					<ModelPicker models={ai.config?.models ?? []} current={effectiveModel} onpick={pickModel} busy={sending} />
+					<span class="grow"></span>
+					<button class="send" title="Send (Enter)" disabled={!draft.trim() || sending || !!answering} onclick={() => send()}>
+						<ArrowUp size={16} strokeWidth={2.25} />
+					</button>
+				</div>
 			</div>
 			<p class="note faint">Changes are reversible: edited pages keep version history and deleted pages go to the trash.</p>
 		</div>
@@ -363,13 +286,6 @@
 	.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 	.bar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 8px; border-bottom: 1px solid var(--border); }
 	.bar .title { flex: 1; font-weight: 550; }
-	.model-anchor { position: relative; min-width: 0; }
-	.model-btn { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
-	.model-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
-	.model-panel label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
-	.model-note { margin: 0; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
-	.model-err { margin: 0; font-size: 12.5px; color: var(--danger); }
-	.model-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 	.scroll { flex: 1; overflow-y: auto; }
 
 	.hello { max-width: 620px; margin: 0 auto; padding: 12vh 24px 24px; text-align: center; }
@@ -386,9 +302,11 @@
 	.thread-wrap { max-width: 760px; margin: 0 auto; padding: 24px 24px 12px; }
 
 	.composer-wrap { padding: 8px 24px 14px; }
-	.composer { max-width: 760px; margin: 0 auto; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 14px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
+	.composer { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 6px 14px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
 	.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
 	textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; line-height: 1.5; padding: 4px 0; max-height: 220px; }
+	.comp-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
+	.grow { flex: 1; }
 	.send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: #17130c; transition: filter .12s, opacity .12s; }
 	.send:hover:not(:disabled) { filter: brightness(1.08); }
 	.send:disabled { opacity: 0.35; cursor: default; }

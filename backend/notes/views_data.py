@@ -300,6 +300,35 @@ def ai_config(request):
     return Response(ai_mod.public_config())
 
 
+def _ai_action(fn):
+    try:
+        fn()
+    except ai_mod.AIError as e:
+        return _ai_error(e)
+    return Response(ai_mod.public_config())
+
+
+@api_view(["POST"])
+def ai_saved(request):
+    """Add a model to the list (``default`` makes it the default)."""
+    return _ai_action(lambda: ai_mod.add_model(request.data))
+
+
+@api_view(["POST"])
+def ai_saved_default(request):
+    return _ai_action(lambda: ai_mod.make_default(str(request.data.get("id") or "")))
+
+
+@api_view(["POST"])
+def ai_saved_remove(request):
+    return _ai_action(lambda: ai_mod.remove_model(str(request.data.get("id") or "")))
+
+
+@api_view(["POST"])
+def ai_key_remove(request):
+    return _ai_action(lambda: ai_mod.remove_key(str(request.data.get("provider") or "")))
+
+
 @api_view(["POST"])
 def ai_models(request):
     try:
@@ -415,7 +444,7 @@ def chat_json(c: Chat, full=False) -> dict:
     if full:
         # The model this chat really uses, with the workspace's filled in where the chat chose none.
         resolved = ai_mod.config_for_chat(c.ai_override)
-        out["resolved"] = {"provider": resolved["provider"], "model": resolved["model"]}
+        out["resolved"] = {"provider": resolved["provider"], "model": resolved["model"], "base_url": resolved["base_url"]}
         out["messages"] = c.transcript
         out["pending"] = agent.pending_json(c)
         out["granted"] = agent._perms(c)["granted"]
@@ -432,7 +461,11 @@ def _mail_ok(request) -> bool:
 @api_view(["GET", "POST"])
 def chats(request):
     if request.method == "POST":
-        c = Chat.objects.create(title=str(request.data.get("title") or "")[:200])
+        try:
+            override = ai_mod.chat_override(request.data.get("ai"))
+        except ai_mod.AIError as e:
+            return _ai_error(e)
+        c = Chat.objects.create(title=str(request.data.get("title") or "")[:200], ai_override=override)
         return Response(chat_json(c, True), status=201)
     return Response([chat_json(c) for c in Chat.objects.all()[:200]])
 

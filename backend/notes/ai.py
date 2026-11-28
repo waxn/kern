@@ -106,7 +106,118 @@ def public_config(app_slug: str | None = None) -> dict:
     if app_slug:
         out["inherited"] = not has_override(app_slug)
         out["own_key"] = bool(_setting(_app_secret_key(app_slug)).get("api_key"))
+    else:
+        out["models"] = all_models()
+        out["keys"] = [p for p in PROVIDERS if _setting(_provider_secret_key(p)).get("api_key")]
     return out
+
+
+# ------------------------------------------------------- saved models
+# The workspace default lives in the "ai" setting (so every reader of config() is unchanged). The
+# other models the user saved live in "ai_models". Keys are per provider, in the ai_secret rows.
+
+MODELS_KEY = "ai_models"
+
+
+def _entry(provider: str, model: str, base_url: str = "") -> dict:
+    return {"provider": provider, "model": model, "base_url": (base_url or PROVIDERS[provider]["base_url"]).rstrip("/")}
+
+
+def _eid(e: dict) -> str:
+    return f"{e['provider']}|{e['model']}|{e['base_url']}"
+
+
+def default_entry() -> dict | None:
+    cfg = config()
+    if not cfg["provider"] or not cfg["model"]:
+        return None
+    return {"provider": cfg["provider"], "model": cfg["model"], "base_url": cfg["base_url"]}
+
+
+def _saved_items() -> list[dict]:
+    rows = _setting(MODELS_KEY).get("items")
+    out, seen = [], set()
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or row.get("provider") not in PROVIDERS or not str(row.get("model") or "").strip():
+            continue
+        e = _entry(row["provider"], str(row["model"]).strip()[:200], str(row.get("base_url") or ""))
+        if _eid(e) not in seen:
+            seen.add(_eid(e))
+            out.append(e)
+    return out
+
+
+def _store_items(items: list[dict]) -> None:
+    Setting.objects.update_or_create(key=MODELS_KEY, defaults={"value": {"items": items}})
+
+
+def _store_default(e: dict) -> None:
+    Setting.objects.update_or_create(key="ai", defaults={"value": {"provider": e["provider"], "model": e["model"], "base_url": e["base_url"]}})
+
+
+def all_models() -> list[dict]:
+    """Every model in the list, the default first. ``ready`` says whether it can be called now."""
+    d = default_entry()
+    rows = [{**d, "default": True}] if d else []
+    rows += [{**e, "default": False} for e in _saved_items() if not d or _eid(e) != _eid(d)]
+    return [
+        {**r, "id": _eid(r), "label": PROVIDERS[r["provider"]]["label"], "ready": is_ready(r, api_key(None, r["provider"]))}
+        for r in rows
+    ]
+
+
+def add_model(data: dict) -> None:
+    """Save a model to the list. The first one becomes the default; ``default`` makes this one the default."""
+    p = str(data.get("provider") or "").strip()
+    if p not in PROVIDERS:
+        raise AIError("Choose a provider first.")
+    model = str(data.get("model") or "").strip()[:200]
+    if not model:
+        raise AIError("Choose or type a model name.")
+    base = str(data.get("base_url") or "").strip().rstrip("/")[:500]
+    if base and not re.match(r"^https?://", base):
+        raise AIError("The base URL must start with http:// or https://.")
+    e = _entry(p, model, base)
+    key_val = str(data.get("api_key") or "").strip()
+    if key_val:
+        Setting.objects.update_or_create(key=_provider_secret_key(p), defaults={"value": {"api_key": key_val}})
+    d = default_entry()
+    if d is None:
+        _store_default(e)
+    elif _eid(e) != _eid(d):
+        _store_items([x for x in _saved_items() if _eid(x) != _eid(e)] + [e])
+        if data.get("default"):
+            make_default(_eid(e))
+
+
+def make_default(entry_id: str) -> None:
+    """Make a listed model the default; the old default goes back into the list."""
+    items = _saved_items()
+    target = next((x for x in items if _eid(x) == entry_id), None)
+    if target is None:
+        raise AIError("That model is not in your list any more.", 404)
+    d = default_entry()
+    rest = [x for x in items if _eid(x) != entry_id]
+    if d and _eid(d) != entry_id:
+        rest.append(d)
+    _store_default(target)
+    _store_items(rest)
+
+
+def remove_model(entry_id: str) -> None:
+    d = default_entry()
+    if d and _eid(d) == entry_id:
+        if not _saved_items():
+            Setting.objects.filter(key="ai").delete()
+            return
+        raise AIError("Make another model the default before you remove this one.", 409)
+    _store_items([x for x in _saved_items() if _eid(x) != entry_id])
+
+
+def remove_key(provider: str) -> None:
+    if provider not in PROVIDERS:
+        raise AIError("Unknown provider.")
+    Setting.objects.filter(key=_provider_secret_key(provider)).delete()
 
 
 def save_config(data: dict, app_slug: str | None = None) -> dict:

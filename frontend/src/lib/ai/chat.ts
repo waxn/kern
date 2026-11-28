@@ -12,7 +12,7 @@ export type ChatScope = 'mail.read' | 'bookmarks.write';
 export interface ChatPending { id: string; asks: { scope: ChatScope; title: string; detail: string }[]; scopes: ChatScope[] }
 /** A chat's own model choice; an empty one means the workspace's (backend notes/ai.py config_for_chat). */
 export interface ChatModel { provider?: string; model?: string; base_url?: string }
-export interface Chat extends ChatSummary { messages: ChatMessage[]; pending?: ChatPending | null; granted?: ChatScope[]; ai?: ChatModel; resolved?: { provider: string; model: string } }
+export interface Chat extends ChatSummary { messages: ChatMessage[]; pending?: ChatPending | null; granted?: ChatScope[]; ai?: ChatModel; resolved?: { provider: string; model: string; base_url: string } }
 export type PermissionAnswer = 'once' | 'chat' | 'deny';
 
 export const SCOPE_LABELS: Record<ChatScope, string> = {
@@ -31,12 +31,13 @@ function afterTurn(updated: Chat): Chat {
 }
 
 /** Send one message (creating the chat first if needed); refreshes whatever the assistant changed. */
-export async function sendChat(chat: Chat | null, text: string, page?: string | null, onCreated?: (c: Chat) => void, mailThread?: number | null): Promise<Chat> {
+export async function sendChat(chat: Chat | null, text: string, page?: string | null, onCreated?: (c: Chat) => void, mailThread?: number | null, model?: ChatModel | null): Promise<Chat> {
 	// Save the open page first, so the assistant reads (and snapshots) what is on screen.
 	if (page) await releaseDoc(page, true);
 	let target = chat;
 	if (!target) {
-		target = await api.post<Chat>('/chats', {});
+		// A model picked before the first message sticks to the new chat.
+		target = await api.post<Chat>('/chats', model ? { ai: model } : {});
 		onCreated?.(target);
 	}
 	const body = mailThread ? { text, page: null, mail_thread: mailThread } : { text, page: page ?? null };

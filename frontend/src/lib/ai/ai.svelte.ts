@@ -2,6 +2,18 @@ import { goto } from '$app/navigation';
 import { api, ApiError } from '../api.ts';
 import { ui } from '../state/ui.svelte.ts';
 
+/** One model the workspace knows about; `default` marks the one new chats use. */
+export interface AiModel {
+	id: string;
+	provider: string;
+	model: string;
+	base_url: string;
+	label: string;
+	default: boolean;
+	/** False when its provider has no key yet, so calling it would fail. */
+	ready: boolean;
+}
+
 export interface AiConfig {
 	provider: string;
 	model: string;
@@ -15,6 +27,10 @@ export interface AiConfig {
 	/** Only on an app's own config: a key saved for the app itself. */
 	own_key?: boolean;
 	providers: Record<string, { label: string; base_url: string; model: string; needs_key: boolean }>;
+	/** Only on the workspace config: every saved model, the default first. */
+	models?: AiModel[];
+	/** Only on the workspace config: the providers that have a key saved. */
+	keys?: string[];
 }
 
 class AiState {

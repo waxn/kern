@@ -2,14 +2,15 @@
 	// The AI builder: a conversation about one app. Each message runs in the apps service: the model
 	// reads and writes the app's files, deploys, reads the logs and tries the app, then answers.
 	import {
-		ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, Cpu, Database, FileMinus, FilePen, FileSearch, Loader,
+		ArrowDown, ArrowUp, Check, ChevronRight, CircleAlert, Cpu, Database, FileMinus, FilePen, FileSearch, Loader,
 		RotateCcw, Rocket, ScrollText, Settings, Square, TestTube, X
 	} from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, tick } from 'svelte';
 	import { api } from '#lib/api.ts';
-	import { ai, type AiConfig } from '#lib/ai/ai.svelte.ts';
+	import { ai, type AiConfig, type AiModel } from '#lib/ai/ai.svelte.ts';
+	import ModelPicker from '#lib/ai/ModelPicker.svelte';
 	import { renderMarkdown } from '#lib/ai/md.ts';
 	import Sparkle from '#lib/ai/Sparkle.svelte';
 	import { ui } from '#lib/state/ui.svelte.ts';
@@ -75,7 +76,19 @@
 	let aiMissing = $derived(!!(appAi ?? ai.config) && !aiReady);
 	// The model in effect: the app's own choice, else the workspace one (public_config returns the effective one).
 	let aiModel = $derived(appAi?.model || ai.config?.model || '');
-	let aiLabel = $derived(aiModel ? `Model: ${aiModel}` : 'Model');
+	// The model Build with AI uses for this app, and the workspace's saved models to choose from.
+	let appCurrent = $derived(appAi ? { provider: appAi.provider, model: appAi.model, base_url: appAi.base_url } : (ai.config?.models?.find((m) => m.default) ?? null));
+
+	async function pickAppModel(m: AiModel) {
+		try {
+			const body = m.default ? { inherit: true } : { provider: m.provider, model: m.model, base_url: m.base_url };
+			const c = await api.put<AiConfig>(`/apps/${app.slug}/ai`, body);
+			appAi = c;
+			if (!aiPanel) fillAiForm(c);
+		} catch (e) {
+			ui.error(e);
+		}
+	}
 
 	type ProviderInfo = { label: string; base_url: string; model: string; needs_key: boolean };
 	let aiProviders = $derived((ai.config?.providers ?? appAi?.providers ?? {}) as Record<string, ProviderInfo>);
@@ -438,9 +451,6 @@
 		<span class="state">{status.label}</span>
 		{#if status.sub}<span class="stateSub truncate">{status.sub}</span>{/if}
 		<span class="grow"></span>
-		<button class="btn ghost sm aiBtn" onclick={openAi} title="Choose the model Build with AI uses for this app">
-			<Cpu size={13} /><span class="lbl truncate">{aiLabel}</span><ChevronDown size={12} />
-		</button>
 		{#if chat.transcript.length && !busy}
 			<button class="btn ghost sm" onclick={clear} title="Start a new conversation"><RotateCcw size={13} /><span class="lbl">New conversation</span></button>
 		{/if}
@@ -577,9 +587,8 @@
 				placeholder={busy ? 'The AI is working. You can write your next message…' : chat.transcript.length ? 'Ask for a change…' : 'Describe the app…'}
 				onkeydown={keydown}></textarea>
 			<div class="row">
-				<button class="modelChip" onclick={openAi} title="Choose the model Build with AI uses for this app">
-					<Cpu size={11} /><span class="m">{aiModel || 'Model'}</span><ChevronDown size={10} />
-				</button>
+				<ModelPicker models={ai.config?.models ?? []} current={appCurrent} onpick={pickAppModel} busy={busy}
+					footer={{ label: 'Use a separate key for this app…', onclick: openAi }} />
 				<span class="hint">Enter to send · Shift+Enter for a new line</span>
 				<span class="grow"></span>
 				{#if busy}
@@ -606,12 +615,6 @@
 	@keyframes pulse { 50% { opacity: 0.35; } }
 	.grow { flex: 1; }
 	.btn.sm { height: 26px; padding: 0 9px; font-size: 12.5px; }
-	.aiBtn { max-width: 210px; }
-	.aiBtn .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.modelChip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 200px; height: 24px; padding: 0 8px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text-3); font-size: 11.5px; }
-	.modelChip:hover { background: var(--hover); color: var(--text); }
-	.modelChip :global(svg) { flex: none; }
-	.modelChip .m { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 	/* per-app AI settings */
 	.aiPanel { flex: none; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; gap: 10px; }

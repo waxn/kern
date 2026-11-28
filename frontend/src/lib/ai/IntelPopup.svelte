@@ -8,11 +8,12 @@
 	import { modKey } from '../util.ts';
 	import { ui } from '../state/ui.svelte.ts';
 	import { ws } from '../state/workspace.svelte.ts';
-	import { ai } from './ai.svelte.ts';
+	import { ai, type AiModel } from './ai.svelte.ts';
 	// @ts-ignore: plain JavaScript module
 	import { current as mailCurrent } from '../mail/state.svelte.js';
-	import { answerPermission, revokeGrant, sendChat, type Chat, type ChatScope, type PermissionAnswer } from './chat.ts';
+	import { answerPermission, revokeGrant, sendChat, setChatModel, type Chat, type ChatModel, type ChatScope, type PermissionAnswer } from './chat.ts';
 	import ChatThread from './ChatThread.svelte';
+	import ModelPicker from './ModelPicker.svelte';
 	import Sparkle from './Sparkle.svelte';
 
 	const pretty = (c: string) => c.replace('Mod', modKey).replace(/\+/g, ' ');
@@ -104,6 +105,30 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
 	}
 
+	// The model for the next message: a chat keeps its own; before its first message the choice is held here.
+	let pickedModel = $state<ChatModel | null>(null);
+	const defaultModel = $derived(ai.config?.models?.find((m) => m.default) ?? null);
+	const effectiveModel = $derived.by(() => {
+		if (chat) return chat.resolved ?? null;
+		if (pickedModel) return { provider: pickedModel.provider ?? '', model: pickedModel.model ?? '', base_url: pickedModel.base_url ?? '' };
+		return defaultModel;
+	});
+
+	async function pickModel(m: AiModel) {
+		const choice: ChatModel | null = m.default ? null : { provider: m.provider, model: m.model, base_url: m.base_url };
+		if (!chat) {
+			pickedModel = choice;
+			return;
+		}
+		const target = chat;
+		try {
+			const updated = await setChatModel(target, choice);
+			if (chat?.id === updated.id) chat = updated;
+		} catch (e) {
+			ui.error(e);
+		}
+	}
+
 	async function send(text = draft) {
 		text = text.trim();
 		if (!text || sending || answering) return;
@@ -114,7 +139,7 @@
 		draft = '';
 		scrollDown();
 		try {
-			const updated = await sendChat(chat, text, pageId, (c) => remember(key, c.id), mailThread);
+			const updated = await sendChat(chat, text, pageId, (c) => remember(key, c.id), mailThread, chat ? null : pickedModel);
 			if (loadedKey === key) chat = updated;
 		} catch (e) {
 			draft = text;
@@ -138,6 +163,7 @@
 	function fresh() {
 		remember(scopeKey, null);
 		chat = null;
+		pickedModel = null;
 		draft = '';
 		input?.focus();
 	}
@@ -232,7 +258,11 @@
 	<div class="composer">
 		<textarea bind:this={input} bind:value={draft} rows="1" onkeydown={keydown}
 			placeholder={pageId ? 'Ask about this page, or tell it what to change…' : 'Ask Intelligence…'}></textarea>
-		<button class="send" title="Send (Enter)" disabled={!draft.trim() || sending || !!answering} onclick={() => send()}><ArrowUp size={15} strokeWidth={2.25} /></button>
+		<div class="comp-foot">
+			<ModelPicker models={ai.config?.models ?? []} current={effectiveModel} onpick={pickModel} busy={sending} />
+			<span class="grow"></span>
+			<button class="send" title="Send (Enter)" disabled={!draft.trim() || sending || !!answering} onclick={() => send()}><ArrowUp size={15} strokeWidth={2.25} /></button>
+		</div>
 	</div>
 	<p class="foot faint">
 		{ai.config && !web ? 'No web search with this provider (needs Claude) · ' : ''}{pretty(shortcut('intelligence'))} to toggle
@@ -252,7 +282,9 @@
 	.idea { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border-radius: 14px; border: 1px solid var(--border-strong); color: var(--text-2); font-size: 12.5px; transition: border-color .15s var(--ease), color .15s var(--ease); }
 	.idea:hover:not(:disabled) { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); }
 	.idea:disabled { opacity: 0.45; cursor: default; }
-	.composer { flex: none; display: flex; align-items: flex-end; gap: 6px; margin: 0 10px; padding: 6px 6px 6px 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg); }
+	.composer { flex: none; display: flex; flex-direction: column; gap: 2px; margin: 0 10px; padding: 6px 6px 5px 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg); }
+	.comp-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
+	.grow { flex: 1; }
 	.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }
 	textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.5; padding: 3px 0; max-height: 160px; }
 	.send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #17130c; }

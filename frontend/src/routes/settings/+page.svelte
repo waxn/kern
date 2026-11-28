@@ -9,7 +9,7 @@
 	import { comboOf, prefs, SHORTCUT_ACTIONS, shortcut } from '#lib/state/prefs.svelte.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { ws } from '#lib/state/workspace.svelte.ts';
-	import { ai } from '#lib/ai/ai.svelte.ts';
+	import { ai, type AiConfig } from '#lib/ai/ai.svelte.ts';
 	import Sparkle from '#lib/ai/Sparkle.svelte';
 	import { fileSize, fullDate, modKey } from '#lib/util.ts';
 	import AccountSettings from '#lib/admin/AccountSettings.svelte';
@@ -25,8 +25,9 @@
 		...(session.user?.is_admin ? ([['users', 'Users'], ['server', 'Server']] as [Section, string][]) : [])
 	]);
 
-	// ----- AI provider
+	// ----- AI: a list of models (one is the default) and a form to add more
 	let aiForm = $state({ provider: '', model: '', base_url: '', api_key: '' });
+	let aiAddDefault = $state(false);
 	let aiTest = $state<{ ok: boolean; text: string } | null>(null);
 	let aiModels = $state<string[]>([]);
 	let aiDetecting = $state(false);
@@ -35,24 +36,27 @@
 		anthropic: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'],
 		openai: [], gemini: [], openrouter: [], ollama: ['llama3.3', 'qwen3', 'mistral'], lmstudio: [], custom: []
 	};
+	const aiKeyNeeded = $derived(
+		!!aiForm.provider && (!!ai.config?.providers[aiForm.provider]?.needs_key || ['custom', 'ollama', 'lmstudio'].includes(aiForm.provider))
+	);
+	const aiKeySaved = $derived(!!aiForm.provider && !!ai.config?.keys?.includes(aiForm.provider));
 	$effect(() => {
 		if (section === 'ai' && !ai.config) ai.load();
 	});
-	let aiFilled = false;
+	let aiStarted = false;
 	$effect(() => {
 		const c = ai.config;
-		if (!c || aiFilled) return;
-		aiFilled = true;
-		untrack(() => (aiForm = { provider: c.provider, model: c.model, base_url: c.base_url, api_key: '' }));
+		if (!c || aiStarted) return;
+		aiStarted = true;
+		untrack(() => (aiForm = { ...aiForm, provider: c.provider }));
 	});
 	function pickProvider(p: string) {
 		const info = ai.config?.providers[p];
-		const same = p === ai.config?.provider;
-		aiForm = { ...aiForm, provider: p, model: same ? ai.config?.model ?? '' : (info?.model ?? ''), base_url: same ? ai.config?.base_url ?? '' : (info?.base_url ?? '') };
+		aiForm = { provider: p, model: '', base_url: info?.base_url ?? '', api_key: '' };
 		aiTest = null;
 		aiModels = [];
 		aiModelNote = '';
-		if (!same && (p === 'anthropic' ? !!ai.config?.has_key : !!aiForm.base_url)) detectAiModels();
+		if (p === 'anthropic' ? !!ai.config?.keys?.includes(p) : !!aiForm.base_url) detectAiModels();
 	}
 	async function detectAiModels() {
 		if (!aiForm.provider || aiDetecting) return;
@@ -72,14 +76,28 @@
 			aiDetecting = false;
 		}
 	}
-	async function saveAi(extra: Record<string, unknown> = {}) {
+	/** Run one change to the model list and show the list it returns. */
+	async function aiAction(path: string, body: Record<string, unknown>, toast: string) {
 		busy = 'ai';
 		try {
-			const body: Record<string, unknown> = { provider: aiForm.provider, model: aiForm.model, base_url: aiForm.base_url, ...extra };
-			if (aiForm.api_key.trim()) body.api_key = aiForm.api_key.trim();
-			ai.config = await api.put('/ai/config', body);
-			aiForm.api_key = '';
-			ui.toast('AI settings saved');
+			ai.config = await api.post<AiConfig>(path, body);
+			ui.toast(toast);
+		} catch (e) {
+			ui.error(e);
+		} finally {
+			busy = '';
+		}
+	}
+	async function addAi() {
+		const body = { provider: aiForm.provider, model: aiForm.model.trim(), base_url: aiForm.base_url, api_key: aiForm.api_key.trim(), default: aiAddDefault };
+		busy = 'ai';
+		try {
+			ai.config = await api.post<AiConfig>('/ai/saved', body);
+			aiForm = { ...aiForm, model: '', api_key: '' };
+			aiAddDefault = false;
+			aiModels = [];
+			aiModelNote = '';
+			ui.toast('Model added');
 		} catch (e) {
 			ui.error(e);
 		} finally {
@@ -87,7 +105,6 @@
 		}
 	}
 	async function testAi() {
-		await saveAi();
 		busy = 'test';
 		aiTest = null;
 		try {
@@ -317,6 +334,28 @@
 			<div class="aihead"><Sparkle size={22} /><div><b>AI assistant</b><span>Optional. Generates flashcards and templates, and writes in pages when you type <kbd>/</kbd> then <kbd>Space</kbd>. Nothing is sent anywhere until you set a provider and use it.</span></div>
 				{#if ai.config?.configured}<span class="chip" data-c="green">Ready</span>{:else}<span class="chip">Not set up</span>{/if}</div>
 			{#if ai.config}
+				<div class="section-title">Your models</div>
+				<p class="faint small aihint">Each chat, and each app's builder, can use any model here. The default is what new chats start with.</p>
+				<div class="group">
+					{#each ai.config.models ?? [] as m (m.id)}
+						<div class="item">
+							<div><b>{m.model}</b><span>{m.label}{m.ready ? '' : ' · needs an API key'}</span></div>
+							<div class="row">
+								{#if m.default}
+									<span class="chip" data-c="green">Default</span>
+									{#if (ai.config.models?.length ?? 0) > 1}<span class="faint small">Make another model the default to remove this one.</span>{/if}
+								{:else}
+									<button class="btn ghost" disabled={!!busy} onclick={() => aiAction('/ai/saved/default', { id: m.id }, 'Default model changed')}>Make default</button>
+									<button class="btn ghost" disabled={!!busy} onclick={() => aiAction('/ai/saved/remove', { id: m.id }, 'Model removed')}>Remove</button>
+								{/if}
+							</div>
+						</div>
+					{:else}
+						<div class="item"><div><span>No models yet. Add one below; the first one you add becomes the default.</span></div></div>
+					{/each}
+				</div>
+
+				<div class="section-title">Add a model</div>
 				<div class="group">
 					<div class="item col"><div><b>Provider</b></div>
 						<div class="providers">
@@ -326,12 +365,11 @@
 						</div>
 					</div>
 					{#if aiForm.provider}
-						{@const info = ai.config.providers[aiForm.provider]}
-						{#if info.needs_key || aiForm.provider === 'custom' || aiForm.provider === 'ollama' || aiForm.provider === 'lmstudio'}
-							<div class="item"><div><b>API key</b><span>{ai.config.has_key && ai.config.provider === aiForm.provider ? `Saved${ai.config.key_hint ? ` (ends in …${ai.config.key_hint})` : ''}. Leave empty to keep it.` : info.needs_key ? 'Stored on your Kern server only; the browser never receives it.' : 'Optional for local servers.'}</span></div>
+						{#if aiKeyNeeded}
+							<div class="item"><div><b>API key</b><span>{aiKeySaved ? 'Saved for this provider. Leave empty to keep it.' : ai.config.providers[aiForm.provider].needs_key ? 'Stored on your Kern server only; the browser never receives it.' : 'Optional for local servers.'}</span></div>
 								<div class="row">
-									<input class="input wide" type="password" autocomplete="off" bind:value={aiForm.api_key} placeholder={ai.config.has_key ? '••••••••' : aiForm.provider === 'anthropic' ? 'sk-ant-…' : 'API key'} />
-									{#if ai.config.has_key}<button class="btn ghost" onclick={() => saveAi({ clear_key: true })}>Remove</button>{/if}
+									<input class="input wide" type="password" autocomplete="off" bind:value={aiForm.api_key} placeholder={aiKeySaved ? '••••••••' : aiForm.provider === 'anthropic' ? 'sk-ant-…' : 'API key'} />
+									{#if aiKeySaved}<button class="btn ghost" disabled={!!busy} onclick={() => aiAction('/ai/key/remove', { provider: aiForm.provider }, 'Key removed')}>Remove key</button>{/if}
 								</div>
 							</div>
 						{/if}
@@ -347,15 +385,18 @@
 								<input class="input wide" bind:value={aiForm.base_url} onchange={() => detectAiModels()} placeholder="https://…/v1" /></div>
 						{/if}
 						<div class="item">
-							<div>{#if aiTest}<span class:ok={aiTest.ok} class:bad={!aiTest.ok} class="test">{aiTest.text}</span>{:else}<span>Save, then send a tiny test request.</span>{/if}</div>
+							<label class="row faint small"><input type="checkbox" bind:checked={aiAddDefault} /> Make it the default</label>
 							<div class="row">
-								<button class="btn" disabled={!!busy} onclick={testAi}>{busy === 'test' ? 'Testing…' : 'Save & test'}</button>
-								<button class="btn primary" disabled={!!busy} onclick={() => saveAi()}>Save</button>
+								<button class="btn primary" disabled={!!busy || !aiForm.model.trim()} onclick={addAi}>{busy === 'ai' ? 'Adding…' : 'Add model'}</button>
 							</div>
 						</div>
 					{/if}
 				</div>
-				<p class="faint small">When you use the assistant, your prompt and the current page (or the page you pick) are sent to the provider. The key is included in backups of this workspace, so keep backups private.</p>
+				<div class="row aitest">
+					<button class="btn" disabled={!!busy || !ai.config.configured} onclick={testAi}>{busy === 'test' ? 'Testing…' : 'Test the default model'}</button>
+					{#if aiTest}<span class:ok={aiTest.ok} class:bad={!aiTest.ok} class="test">{aiTest.text}</span>{/if}
+				</div>
+				<p class="faint small">When you use the assistant, your prompt and the current page (or the page you pick) are sent to the provider. Keys are included in backups of this workspace, so keep backups private.</p>
 			{/if}
 		{:else if section === 'shortcuts'}
 			<div class="section-title">App shortcuts · click to change</div>

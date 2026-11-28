@@ -1901,6 +1901,83 @@ class ChatModelTests(TestCase):
         self.assertNotIn("sk-ant", json.dumps(r.json()))
 
 
+class SavedModelTests(TestCase):
+    """The workspace keeps a list of models; one is the default, and a chat or an app can pick any of them."""
+
+    def setUp(self):
+        self.c = authed()
+        # Clear whatever earlier tests left in the shared database.
+        from notes.models import Setting
+        Setting.objects.filter(key__in=["ai", "ai_models"]).delete()
+        Setting.objects.filter(key__startswith="ai_secret").delete()
+
+    def _add(self, provider, model, **extra):
+        return self.c.post("/api/ai/saved", {"provider": provider, "model": model, **extra}, format="json")
+
+    def _ids(self):
+        return {m["model"]: m["id"] for m in self.c.get("/api/ai/config").json()["models"]}
+
+    def test_the_first_model_becomes_the_default(self):
+        r = self._add("ollama", "llama")
+        self.assertEqual(r.status_code, 200, r.content)
+        models = r.json()["models"]
+        self.assertEqual([(m["model"], m["default"]) for m in models], [("llama", True)])
+        self.assertEqual(r.json()["model"], "llama")
+
+    def test_making_another_model_the_default_keeps_the_old_one_in_the_list(self):
+        self._add("ollama", "llama")
+        self._add("lmstudio", "mistral")
+        r = self.c.post("/api/ai/saved/default", {"id": self._ids()["mistral"]}, format="json")
+        self.assertEqual((r.status_code, r.json()["provider"], r.json()["model"]), (200, "lmstudio", "mistral"))
+        listed = {m["model"]: m["default"] for m in r.json()["models"]}
+        self.assertEqual(listed, {"mistral": True, "llama": False})
+
+    def test_the_default_cannot_be_removed_while_others_exist(self):
+        self._add("ollama", "llama")
+        self._add("lmstudio", "mistral")
+        r = self.c.post("/api/ai/saved/remove", {"id": self._ids()["llama"]}, format="json")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("Make another model the default", r.json()["detail"])
+
+    def test_a_listed_model_can_be_removed(self):
+        self._add("ollama", "llama")
+        self._add("lmstudio", "mistral")
+        r = self.c.post("/api/ai/saved/remove", {"id": self._ids()["mistral"]}, format="json")
+        self.assertEqual([m["model"] for m in r.json()["models"]], ["llama"])
+
+    def test_a_chat_can_be_created_with_its_model(self):
+        self._add("ollama", "llama")
+        self._add("lmstudio", "qwen")
+        r = self.c.post("/api/chats", {"ai": {"provider": "lmstudio", "model": "qwen", "base_url": "http://host.docker.internal:1234/v1"}}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()["resolved"]["model"], "qwen")
+        self.assertEqual(r.json()["ai"]["model"], "qwen")
+
+    def test_a_chat_cannot_be_created_with_a_provider_that_has_no_key(self):
+        r = self.c.post("/api/chats", {"ai": {"provider": "openai", "model": "gpt-x"}}, format="json")
+        self.assertEqual(r.status_code, 409)
+
+    def test_keys_never_appear_in_the_list_or_in_settings(self):
+        r = self._add("anthropic", "claude-opus-5-5", api_key="sk-ant-secret-abcdefghij")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertNotIn("sk-ant-secret", json.dumps(r.json()))
+        self.assertEqual(r.json()["keys"], ["anthropic"])
+        settings = self.c.get("/api/settings").json()
+        self.assertNotIn("ai_models", settings)
+        self.assertNotIn("ai", settings)
+        self.assertNotIn("sk-ant-secret", json.dumps(settings))
+
+    def test_removing_a_key_leaves_the_model_listed_but_not_ready(self):
+        self._add("anthropic", "claude-opus-5-5", api_key="sk-ant-secret-abcdefghij")
+        r = self.c.post("/api/ai/key/remove", {"provider": "anthropic"}, format="json")
+        self.assertEqual(r.json()["keys"], [])
+        self.assertFalse(r.json()["models"][0]["ready"])
+
+    def test_a_model_without_a_name_is_refused(self):
+        r = self._add("ollama", "  ")
+        self.assertEqual(r.status_code, 400)
+
+
 class AIKeySafetyTests(TestCase):
     """API keys stay on the server, and the old single key moves to the provider it belonged to."""
 
