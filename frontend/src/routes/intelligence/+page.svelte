@@ -125,6 +125,20 @@
 			? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 			: d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 	}
+function answer(a: Chat['granted']) {
+	chat?.pending && sendChat(chat, chat.pending!, null).then((c) => { if (c.id === chat?.id) chat = c; });
+}
+
+async function revoke(scope: ChatScope) {
+	const c = chat;
+	if (!c) return;
+	try {
+		const updated = await revokeGrant(c, scope);
+		if (chat?.id === c.id) chat = updated;
+	} catch (e) {
+		ui.error(e);
+	}
+}
 </script>
 
 <div class="wrap">
@@ -191,7 +205,7 @@
 	</section>
 </div>
 
-<style>
+<style lang="css">
 	.wrap { display: flex; height: 100%; min-height: 0; }
 	.chats { width: 240px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: color-mix(in srgb, var(--bg-side) 60%, var(--bg)); }
 	.chats-head { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 14px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
@@ -240,17 +254,4 @@
 	}
 </style>
 
-<function answer(a: Chat['granted']) {
-	chat?.pending && sendChat(chat, chat.pending!, null).then((c) => { if (c.id === chat?.id) chat = c; });
-}
 
-async function revoke(scope: ChatScope) {
-	const c = chat;
-	if (!c) return;
-	try {
-		const updated = await revokeGrant(c, scope);
-		if (chat?.id === c.id) chat = updated;
-	} catch (e) {
-		ui.error(e);
-	}
-}

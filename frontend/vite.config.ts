@@ -2,7 +2,7 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
-import { KERN_ROUTES, KERN_SYSTEM } from './src/lib/kernRoutes';
+import { KERN_ROUTES, KERN_SYSTEM } from './src/lib/kernRoutes.ts';
 
 const backend = process.env.KERN_BACKEND ?? 'http://127.0.0.1:8421';
 // Git smart HTTP (clone/push) goes to the backend; /git and /git/<name> stay app pages.
