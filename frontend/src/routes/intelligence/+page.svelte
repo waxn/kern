@@ -5,7 +5,7 @@
 	import { onMount, tick } from 'svelte';
 	import { api, ApiError } from '#lib/api.ts';
 	import { ai } from '#lib/ai/ai.svelte.ts';
-	import { answerPermission, revokeGrant, sendChat, type Chat, type ChatScope, type ChatSummary, type PermissionAnswer } from '#lib/ai/chat.ts';
+	import { answerPermission, revokeGrant, sendChat, setChatModel, type Chat, type ChatModel, type ChatScope, type ChatSummary, type PermissionAnswer } from '#lib/ai/chat.ts';
 	import ChatThread from '#lib/ai/ChatThread.svelte';
 	import Sparkle from '#lib/ai/Sparkle.svelte';
 	import { ui } from '#lib/state/ui.svelte.ts';
@@ -66,6 +66,76 @@
 	async function scrollDown() {
 		await tick();
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+	}
+
+	// This chat's own model. Empty means the workspace's, which is what the chat uses until changed.
+	const ADDRESS_PROVIDERS = ['custom', 'ollama', 'lmstudio'];
+	let modelOpen = $state(false);
+	let modelProvider = $state('');
+	let modelName = $state('');
+	let modelBase = $state('');
+	let modelList = $state<string[]>([]);
+	let modelError = $state('');
+	let modelBusy = $state(false);
+
+	const modelButtonText = $derived(chat?.ai?.model || ai.config?.model || 'Choose a model');
+	const modelCanSave = $derived(!modelBusy && (!!modelProvider || !!modelName.trim()));
+
+	function defaultBase(provider: string): string {
+		if (!provider || provider === ai.config?.provider) return ai.config?.base_url ?? '';
+		return ai.config?.providers[provider]?.base_url ?? '';
+	}
+
+	async function loadModelList(provider: string) {
+		modelList = [];
+		const target = provider || ai.config?.provider || '';
+		if (!target) return;
+		try {
+			const r = await api.post<{ models: string[] }>('/ai/models', { provider: target, base_url: defaultBase(provider), api_key: '' });
+			modelList = r.models ?? [];
+		} catch {
+			// Nothing to suggest; the model name can still be typed.
+		}
+	}
+
+	function openModel() {
+		modelOpen = !modelOpen;
+		if (!modelOpen) return;
+		modelError = '';
+		modelProvider = chat?.ai?.provider ?? '';
+		modelName = chat?.ai?.model ?? '';
+		modelBase = chat?.ai?.base_url || defaultBase(modelProvider);
+		void loadModelList(modelProvider);
+	}
+
+	function pickProvider() {
+		modelName = '';
+		modelBase = defaultBase(modelProvider);
+		modelError = '';
+		void loadModelList(modelProvider);
+	}
+
+	async function saveModel(model: ChatModel | null) {
+		if (!chat) return;
+		modelBusy = true;
+		modelError = '';
+		try {
+			const updated = await setChatModel(chat, model);
+			if (chat?.id === updated.id) chat = updated;
+			modelOpen = false;
+		} catch (e) {
+			modelError = e instanceof Error ? e.message : 'Could not change the model.';
+		} finally {
+			modelBusy = false;
+		}
+	}
+
+	function useModel() {
+		void saveModel({
+			provider: modelProvider,
+			model: modelName.trim(),
+			...(ADDRESS_PROVIDERS.includes(modelProvider) ? { base_url: modelBase.trim() } : {})
+		});
 	}
 
 	function newChat() {
@@ -195,6 +265,38 @@
 			<button class="icon-btn" title={listOpen ? 'Hide chats' : 'Show chats'} onclick={() => (listOpen = !listOpen)}><PanelLeft size={15} /></button>
 			<span class="title truncate">{chat?.title || 'Intelligence'}</span>
 			{#if chat}
+				<div class="model-anchor">
+					<button class="btn ghost model-btn" title="The model this chat uses" aria-expanded={modelOpen} onclick={openModel}>{modelButtonText}</button>
+					{#if modelOpen}
+						<div class="model-panel" role="dialog" aria-label="Model for this chat">
+							<p class="model-note">Only this chat uses this model. The workspace model stays as it is.</p>
+							<label>Provider
+								<select class="input" bind:value={modelProvider} onchange={pickProvider}>
+									<option value="">Workspace{ai.config?.provider ? ` (${ai.config.providers[ai.config.provider]?.label ?? ai.config.provider})` : ''}</option>
+									{#each Object.entries(ai.config?.providers ?? {}) as [id, p] (id)}
+										<option value={id}>{p.label}</option>
+									{/each}
+								</select>
+							</label>
+							<label>Model
+								<input class="input" list="chat-model-list" bind:value={modelName} placeholder={ai.config?.model || 'Model name'} />
+								<datalist id="chat-model-list">
+									{#each modelList as m (m)}<option value={m}></option>{/each}
+								</datalist>
+							</label>
+							{#if ADDRESS_PROVIDERS.includes(modelProvider)}
+								<label>Address
+									<input class="input" bind:value={modelBase} placeholder="http://192.168.1.20:1234/v1" />
+								</label>
+							{/if}
+							{#if modelError}<p class="model-err" role="alert">{modelError}</p>{/if}
+							<div class="model-actions">
+								<button class="btn ghost" disabled={modelBusy || (!chat?.ai?.provider && !chat?.ai?.model)} onclick={() => saveModel(null)}>Use workspace model</button>
+								<button class="btn primary" disabled={!modelCanSave} onclick={useModel}>{modelBusy ? 'Checking…' : 'Use for this chat'}</button>
+							</div>
+						</div>
+					{/if}
+				</div>
 				<button class="btn ghost" onclick={newChat}><MessageSquarePlus size={14} />New chat</button>
 			{/if}
 		</header>
@@ -256,6 +358,13 @@
 	.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 	.bar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 8px; border-bottom: 1px solid var(--border); }
 	.bar .title { flex: 1; font-weight: 550; }
+	.model-anchor { position: relative; min-width: 0; }
+	.model-btn { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+	.model-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+	.model-panel label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+	.model-note { margin: 0; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+	.model-err { margin: 0; font-size: 12.5px; color: var(--danger); }
+	.model-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 	.scroll { flex: 1; overflow-y: auto; }
 
 	.hello { max-width: 620px; margin: 0 auto; padding: 12vh 24px 24px; text-align: center; }

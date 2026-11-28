@@ -10,7 +10,9 @@ export interface ChatSummary { id: string; title: string; updated_at: string }
 export type ChatScope = 'mail.read' | 'bookmarks.write';
 /** A turn paused until the user allows or refuses what the assistant wants to do. */
 export interface ChatPending { id: string; asks: { scope: ChatScope; title: string; detail: string }[]; scopes: ChatScope[] }
-export interface Chat extends ChatSummary { messages: ChatMessage[]; pending?: ChatPending | null; granted?: ChatScope[] }
+/** A chat's own model choice; an empty one means the workspace's (backend notes/ai.py config_for_chat). */
+export interface ChatModel { provider?: string; model?: string; base_url?: string }
+export interface Chat extends ChatSummary { messages: ChatMessage[]; pending?: ChatPending | null; granted?: ChatScope[]; ai?: ChatModel }
 export type PermissionAnswer = 'once' | 'chat' | 'deny';
 
 export const SCOPE_LABELS: Record<ChatScope, string> = {
@@ -50,4 +52,9 @@ export async function answerPermission(chat: Chat, answer: PermissionAnswer): Pr
 /** Take back an "allow in this chat" permission. */
 export async function revokeGrant(chat: Chat, scope: ChatScope): Promise<Chat> {
 	return api.del<Chat>(`/chats/${chat.id}/grants/${encodeURIComponent(scope)}`);
+}
+
+/** Set this chat's own model, or pass null to go back to the workspace's. The server checks the provider is set up. */
+export async function setChatModel(chat: Chat, model: ChatModel | null): Promise<Chat> {
+	return api.patch<Chat>(`/chats/${chat.id}`, { ai: model });
 }
