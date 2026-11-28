@@ -374,33 +374,16 @@ SORT_WINDOW = 12 * 3600  # mail older than this when the model comes back is lef
 STAGE = "private-sort"
 
 
-def process_incoming(email_list) -> bool:
-    """Processes a batch of incoming emails using the private AI model. Returns True if any mail was processed, False otherwise."""
-    processed_count = 0
-    for message in email_list:
-        # Use classify to determine verdict and reason
-        got = classify(message, message.body_text or message.snippet or "", test=False)
-        if got is not None:
-            v, why = got
-            # Record the verdict for later reference
-            record(message, v, why)
-            processed_count += 1
+def _finish(pk: int) -> None:
+    """Mark a queued message as sorted (or deliberately left alone), so it is not asked again."""
+    from .models import Message
+    from .pipeline import load_stages
 
-            # If junk, move it to Junk folder (mimics sort_pending logic)
-            if v == "junk":
-                try:
-                    from .pipeline import load_stages
-                    version = next((st.version for st in load_stages() if st.name == STAGE), 1)
-                    actions.move_messages([message], actions.role_folder(FolderRole.JUNK))
-                    log.info("AI Filter moved message %s to Junk", message.pk)
-                except Exception:  # noqa: BLE001 - moving must never break mail worker
-                    log.exception("could not move message via AI filter")
-
-            # Mark as processed so it doesn't get asked again immediately (mimics sort_pending logic)
-            from .models import Message
-            message.pipeline = {**(message.pipeline or {}), STAGE: 0}
-            message.save(update_fields=["pipeline"])
-    return processed_count > 0
+    version = next((st.version for st in load_stages() if st.name == STAGE), 1)
+    m = Message.objects.filter(pk=pk).first()
+    if m is not None:
+        m.pipeline = {**(m.pipeline or {}), STAGE: version}
+        m.save(update_fields=["pipeline"])
 
 
 def sort_pending(limit: int = 20) -> int:
