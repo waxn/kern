@@ -1379,8 +1379,9 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="referrer" content="no-referrer">
         <style>html,body{margin:0;background:$bg;color:$fg}
-        body{padding:$pad;font:15px/1.55 sans-serif;overflow-wrap:anywhere;word-break:break-word}
+        body{padding:$pad!important;font:15px/1.55 sans-serif;overflow-wrap:anywhere;word-break:break-word}
         img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}
+        table{width:100%!important;max-width:100%!important;table-layout:fixed!important}
         table,td,th,div,p,h1,h2,h3,h4,h5,h6,center,blockquote,section,article{max-width:100%!important;box-sizing:border-box}
         img{max-width:100%!important;height:auto!important}img:not([src]){display:none!important}
         blockquote{margin:0 0 0 .6em;padding-left:.8em;border-left:2px solid $quote;color:$muted}a{color:$link}</style>
