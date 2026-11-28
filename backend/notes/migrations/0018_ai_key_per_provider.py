@@ -16,7 +16,7 @@ def forward(apps, schema_editor):
     provider = str(((cfg.value or {}) if cfg else {}).get("provider") or "")
     if provider:
         Setting.objects.using(db).update_or_create(key=f"ai_secret:{provider}", defaults={"value": legacy.value})
-        legacy.delete()
+        legacy.delete(using=db)
 
 
 class Migration(migrations.Migration):
