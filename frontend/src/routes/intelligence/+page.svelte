@@ -4,6 +4,8 @@
 	import { ArrowUp, MessageSquarePlus, PanelLeft, Settings, Trash2 } from '@lucide/svelte';
 	import { onMount, tick } from 'svelte';
 	import { api, ApiError } from '#lib/api.ts';
+	import { ai } from '#lib/ai/ai.svelte.ts';
+	import { answerPermission, revokeGrant, sendChat, type Chat, type ChatScope, type ChatSummary, type PermissionAnswer } from '#lib/ai/chat.ts';
 	import ChatThread from '#lib/ai/ChatThread.svelte';
 	import Sparkle from '#lib/ai/Sparkle.svelte';
 	import { ui } from '#lib/state/ui.svelte.ts';
@@ -13,10 +15,20 @@
 	let draft = $state('');
 	let sending = $state(false);
 	let pendingText = $state('');
-	let answering = $state<Chat['granted'] | null>(null);
+	let answering = $state<PermissionAnswer | null>(null);
 	let listOpen = $state(true);
 	let input = $state<HTMLTextAreaElement>();
 	let scroller = $state<HTMLDivElement>();
+
+	const suggestions = [
+		'What do I have due this week?',
+		'Move “Essay” to Done on my Homework board',
+		'Make a group for Chemistry with a calendar and a notes page',
+		'Turn my most recent page into flashcards'
+	];
+
+	let current = $derived(page.url.searchParams.get('c'));
+	let configured = $derived(ai.config?.configured ?? true);
 
 	async function loadList() {
 		try {
@@ -42,7 +54,7 @@
 	}
 
 	$effect(() => {
-		openChat(page.url.searchParams.get('c'));
+		openChat(current);
 	});
 
 	onMount(() => {
@@ -92,13 +104,42 @@
 	async function remove(c: ChatSummary, e: MouseEvent) {
 		e.stopPropagation();
 		const ok = await ui.confirm({
-			title: `Delete "${c.title}"?`, message: 'The conversation is removed. Changes it made to your pages stay.',
+			title: `Delete “${c.title}”?`, message: 'The conversation is removed. Changes it made to your pages stay.',
 			confirmLabel: 'Delete chat', danger: true
 		});
 		if (!ok) return;
 		await api.del(`/chats/${c.id}`).catch((err) => ui.error(err));
 		if (chat?.id === c.id) newChat();
 		loadList();
+	}
+
+	async function answer(a: PermissionAnswer) {
+		const c = chat;
+		if (!c?.pending || answering) return;
+		answering = a;
+		scrollDown();
+		try {
+			const updated = await answerPermission(c, a);
+			if (chat?.id === c.id) chat = updated;
+		} catch (e) {
+			ui.error(e);
+			// The request may have gone stale (answered in another tab): show what the server has.
+			api.get<Chat>(`/chats/${c.id}`).then((fresh) => { if (chat?.id === c.id) chat = fresh; }).catch(() => {});
+		} finally {
+			answering = null;
+			scrollDown();
+		}
+	}
+
+	async function revoke(scope: ChatScope) {
+		const c = chat;
+		if (!c) return;
+		try {
+			const updated = await revokeGrant(c, scope);
+			if (chat?.id === c.id) chat = updated;
+		} catch (e) {
+			ui.error(e);
+		}
 	}
 
 	function keydown(e: KeyboardEvent) {
@@ -125,20 +166,6 @@
 			? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 			: d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 	}
-function answer(a: Chat['granted']) {
-	chat?.pending && sendChat(chat, chat.pending!, null).then((c) => { if (c.id === chat?.id) chat = c; });
-}
-
-async function revoke(scope: ChatScope) {
-	const c = chat;
-	if (!c) return;
-	try {
-		const updated = await revokeGrant(c, scope);
-		if (chat?.id === c.id) chat = updated;
-	} catch (e) {
-		ui.error(e);
-	}
-}
 </script>
 
 <div class="wrap">
@@ -178,24 +205,30 @@ async function revoke(scope: ChatScope) {
 					<div class="mark"><Sparkle size={44} /></div>
 					<h1>Intelligence</h1>
 					<p class="muted">Ask about your notes, or have it change them: write and reorganise pages, move cards on a board, add calendar events, plan tasks, make flashcards.</p>
-					{#if !ai.config?.configured}
+					{#if !configured}
 						<a class="btn primary" href="/settings?s=ai"><Settings size={14} />Set up an AI provider</a>
 					{:else}
 						<div class="ideas">
-							{#each ['What do I have due this week?', 'Move "Essay" to Done on my Homework board', 'Make a group for Chemistry with a calendar and a notes page', 'Turn my most recent page into flashcards'] as s (s)}
+							{#each suggestions as s (s)}
 								<button class="idea" onclick={() => send(s)}>{s}</button>
 							{/each}
 						</div>
 					{/if}
 				</div>
 			{:else}
-				<div class="thread-wrap"><ChatThread messages={chat?.messages ?? []} {sending} {pendingText} pending={chat?.pending} granted={chat?.granted} answering={answering} onanswer={(a) => answer(a)} onrevoke={(scope) => revoke(scope)} /></div>
+				<div class="thread-wrap"><ChatThread messages={chat?.messages ?? []} {sending} {pendingText} pending={chat?.pending} granted={chat?.granted} {answering} onanswer={answer} onrevoke={revoke} /></div>
 			{/if}
 		</div>
 
 		<div class="composer-wrap">
 			<div class="composer">
-				<textarea bind:this={input} bind:value={draft} rows="1" placeholder={chat ? 'Reply…' : 'Ask Intelligence to find or change anything…'} onkeydown={keydown}></textarea>
+				<textarea
+					bind:this={input}
+					bind:value={draft}
+					rows="1"
+					placeholder={chat ? 'Reply…' : 'Ask Intelligence to find or change anything…'}
+					onkeydown={keydown}
+				></textarea>
 				<button class="send" title="Send (Enter)" disabled={!draft.trim() || sending || !!answering} onclick={() => send()}>
 					<ArrowUp size={16} strokeWidth={2.25} />
 				</button>
@@ -205,7 +238,7 @@ async function revoke(scope: ChatScope) {
 	</section>
 </div>
 
-<style lang="css">
+<style>
 	.wrap { display: flex; height: 100%; min-height: 0; }
 	.chats { width: 240px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: color-mix(in srgb, var(--bg-side) 60%, var(--bg)); }
 	.chats-head { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 14px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
@@ -253,5 +286,3 @@ async function revoke(scope: ChatScope) {
 		.thread-wrap, .composer-wrap { padding-left: 14px; padding-right: 14px; }
 	}
 </style>
-
-
