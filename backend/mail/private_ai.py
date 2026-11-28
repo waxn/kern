@@ -30,10 +30,15 @@ DEFAULT_TOKENS = 10000  # reasoning models think for thousands of tokens before 
 DEFAULT_TIMEOUT = 300  # seconds to wait for an answer: local models can be slow to load and think
 OFFLINE_BACKOFF = 60  # after a failure, skip the endpoint for this long
 BODY_CHARS = 2500
-GUIDANCE_CHARS = 6000  # the owner's rules, typed in settings or added as feedback on a message
+GUIDANCE_CHARS = 6000  # the owner's own rules, typed in settings
+LEARNED_CHARS = 3000  # rules learned from feedback on single messages; the oldest go first
+SYNC_WAIT = 120  # seconds new mail waits for an answer before it is delivered anyway
 
 # Per user: {"until": monotonic time to retry after, "online": bool, "checked": monotonic}
 _state: dict = {}
+# Per user: {"until": monotonic time the reachability answer lasts, "ok": bool} (see _reachable)
+_reach: dict = {}
+REACH_SECONDS = 20
 
 
 class PrivateAIError(Exception):
@@ -63,6 +68,7 @@ def _save(c: dict) -> None:
     row.data = data
     row.save(update_fields=["data", "updated"])
     _state.pop(_key(), None)
+    _reach.pop(_key(), None)
 
 
 def _api_key(c: dict | None = None) -> str:
@@ -95,6 +101,7 @@ def settings_json(*, check: bool = False) -> dict:
         "sortMail": bool(c.get("sort_mail", True)),
         "maxTokens": int(c.get("max_tokens") or DEFAULT_TOKENS),
         "guidance": c.get("guidance", ""),
+        "learned": list(c.get("learned") or []),
         "configured": configured(c),
         "online": None,
         "models": [],
@@ -135,6 +142,9 @@ def configure(data: dict) -> dict:
         c["guidance"] = str(data["guidance"] or "").strip()[:GUIDANCE_CHARS]
     if "sortMail" in data:
         c["sort_mail"] = bool(data["sortMail"])
+    if "forgetLearned" in data:  # remove one rule learned from feedback, by its exact line
+        line = str(data["forgetLearned"] or "")
+        c["learned"] = [x for x in (c.get("learned") or []) if x != line]
     if "key" in data and data["key"] is not None:
         key = str(data["key"]).strip()
         if key:
@@ -174,7 +184,8 @@ def list_models(c: dict | None = None) -> list[str]:
     return [m["id"] for m in items if isinstance(m, dict) and m.get("id")][:100]
 
 
-def complete(system: str, prompt: str, *, max_tokens: int = 400, meta: dict | None = None) -> str:
+def complete(system: str, prompt: str, *, max_tokens: int = 400, meta: dict | None = None,
+             timeout: int | None = None) -> str:
     """One chat completion. Raises PrivateAIError when it can't be had. ``meta``, when given, is
     filled with how it went (seconds, finish reason, token counts) for the activity log."""
     c = _cfg()
@@ -190,7 +201,7 @@ def complete(system: str, prompt: str, *, max_tokens: int = 400, meta: dict | No
         payload["model"] = c["model"]
     t0 = time.monotonic()
     try:
-        data = _request(c, "/chat/completions", payload, int(c.get("timeout") or DEFAULT_TIMEOUT))
+        data = _request(c, "/chat/completions", payload, timeout or int(c.get("timeout") or DEFAULT_TIMEOUT))
     finally:
         if meta is not None:
             meta["secs"] = round(time.monotonic() - t0, 1)
@@ -286,7 +297,13 @@ def _skip_until() -> float:
     return _state.get(_key(), {}).get("until", 0.0)
 
 
-def classify(message, body_text: str, *, test: bool = False) -> tuple[str, str] | None:
+def rules_text(c: dict | None = None) -> str:
+    """Every rule the owner has: typed in settings, then the ones learned from feedback."""
+    c = _cfg() if c is None else c
+    return "\n".join(x for x in ((c.get("guidance") or "").strip(), "\n".join(c.get("learned") or [])) if x)
+
+
+def classify(message, body_text: str, *, test: bool = False, timeout: int | None = None) -> tuple[str, str] | None:
     """("junk" | "inbox" | "unclear", why), or None when the endpoint is off (or was a moment ago)."""
     who = {"from": message.from_addr, "subject": (message.subject or "")[:120]}
     if test:
@@ -297,13 +314,17 @@ def classify(message, body_text: str, *, test: bool = False) -> tuple[str, str] 
         return None
     c = _cfg()
     snippet = " ".join((body_text or "").split())[:BODY_CHARS]
-    guidance = c.get("guidance", "")
-    system = SORT_SYSTEM + (f"\nThe owner's own rules, which take priority:\n{guidance}" if guidance else "")
-    prompt = (f"From: {message.from_name} <{message.from_addr}>\nSubject: {message.subject}\n\n{snippet}\n\n"
+    rules = rules_text(c)
+    # The owner's rules go in the user turn, right before the email: a small model weighs what is
+    # closest to the mail more than a long system prompt's general categories.
+    rules_part = (f"The owner's rules, which override the general guidance above. If a rule names this sender "
+                  f"or subject, follow it:\n{rules}\n\n") if rules else ""
+    prompt = (rules_part + f"From: {message.from_name} <{message.from_addr}>\nSubject: {message.subject}\n\n{snippet}\n\n"
               "Reply in the two-line format.")
     meta: dict = {}
     try:
-        answer = complete(system, prompt, max_tokens=int(c.get("max_tokens") or DEFAULT_TOKENS), meta=meta)
+        answer = complete(SORT_SYSTEM, prompt, max_tokens=int(c.get("max_tokens") or DEFAULT_TOKENS), meta=meta,
+                          timeout=timeout)
     except PrivateAIError as e:
         _state[_key()] = {"until": time.monotonic() + OFFLINE_BACKOFF}
         activity("offline", error=str(e), **who, **meta)
@@ -348,9 +369,10 @@ def note_for(message) -> dict | None:
     return None
 
 
-def feedback(message, text: str) -> str:
-    """Turn the owner's feedback on one sorted message into a standing rule: a line added to the
-    rules the model reads before every email, naming the sender so it knows what it's about."""
+def feedback(message, text: str) -> dict:
+    """Turn the owner's feedback on one message into a rule the model reads before every email, then
+    sort that message again with it, so the owner sees the rule take effect. The message moves if the
+    new answer says it belongs in the other folder."""
     text = " ".join(str(text or "").split())[:500]
     if not text:
         raise PrivateAIError("Write what the model should know.")
@@ -361,13 +383,74 @@ def feedback(message, text: str) -> str:
         about += f' (like "{message.subject[:80]}")'
     line = f"- About {about}{', which you put in ' + put if put else ''}: {text}"
     c = _cfg()
-    rules = (c.get("guidance", "") + "\n" + line).strip()
-    while len(rules) > GUIDANCE_CHARS and "\n" in rules:  # oldest feedback goes first
-        rules = rules.split("\n", 1)[1]
-    c["guidance"] = rules[-GUIDANCE_CHARS:]
+    learned = [*(c.get("learned") or []), line]
+    while len(learned) > 1 and sum(len(x) + 1 for x in learned) > LEARNED_CHARS:
+        learned.pop(0)  # oldest first
+    c["learned"] = learned
     _save(c)
     activity("feedback", reason=text, **{"from": message.from_addr, "subject": (message.subject or "")[:120]})
-    return line
+    result: dict = {"rule": line, "verdict": None, "reason": ""}
+    got = decide_before_delivery(message, message.body_text or message.snippet or "")
+    if got is not None:
+        v, why = got
+        record(message, v, why)
+        _sort_into(message, v)
+        result.update(verdict=v, reason=why)
+    return result
+
+
+def _sort_into(message, v: str) -> None:
+    """Move a message to the folder its verdict names. Only junk and inbox move; unclear stays put."""
+    from . import actions
+    from .models import FolderRole, Message
+
+    fresh = Message.objects.filter(pk=message.pk).select_related("folder").first()
+    if fresh is None:
+        return
+    if v == "junk" and fresh.folder.role == FolderRole.INBOX:
+        actions.move_messages([fresh], actions.role_folder(FolderRole.JUNK))
+    elif v == "inbox" and fresh.folder.role == FolderRole.JUNK:
+        actions.move_messages([fresh], actions.role_folder(FolderRole.INBOX))
+    message.folder = fresh.folder
+
+
+def _reachable() -> bool:
+    """A quick look at the endpoint before new mail waits on it, so a switched-off PC never holds a
+    sync up for long. The answer is remembered briefly, apart from the sorting backoff, so a queued
+    message is still asked as soon as the model is back."""
+    c = _cfg()
+    if not configured(c):
+        return False
+    now = time.monotonic()
+    hit = _reach.get(_key())
+    if hit and hit["until"] > now:
+        return hit["ok"]
+    try:
+        _request(c, "/models", None, CONNECT_TIMEOUT)
+        ok = True
+    except PrivateAIError as e:
+        ok = False
+        activity("offline", error=str(e))
+    _reach[_key()] = {"until": now + (REACH_SECONDS if ok else OFFLINE_BACKOFF), "ok": ok}
+    return ok
+
+
+def decide_before_delivery(message, body_text: str) -> tuple[str, str] | None:
+    """The model's verdict on mail before it is shown or announced, when the endpoint is reachable now.
+    ``message`` needs from_name, from_addr and subject (a stored Message or the parsed mail). None when
+    sorting is off, the mail is from someone you write to, or the model is off or busy: then the mail is
+    delivered and sorted later, as before."""
+    if not sorting_on() or wrote_to(message.from_addr) or not _reachable():
+        return None
+    return classify(message, body_text, timeout=min(SYNC_WAIT, int(_cfg().get("timeout") or DEFAULT_TIMEOUT)))
+
+
+def wrote_to(addr: str) -> bool:
+    """True when you have written to this address: its mail is never judged."""
+    from .models import Correspondent
+
+    corr = Correspondent.objects.filter(address=addr).first()
+    return bool(corr and corr.sent_count > 0)
 
 
 SORT_WINDOW = 12 * 3600  # mail older than this when the model comes back is left alone

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from django.db import transaction
 
 from . import events, labels, store, threads
+from .identity import my_addresses
 from .models import Attachment, Folder, Message, MessageReference
 from .parsing import is_reply_subject, normalize_subject, parse_message
 from .pipeline import run_pipeline
@@ -70,6 +72,14 @@ def ingest_raw(folder: Folder, uid: int | None, uidvalidity: int | None, flags: 
             return pending
 
     pm = parse_message(raw)
+    # New mail in the Inbox is judged by the private model before its row exists, so nothing can see it
+    # in the Inbox before the verdict (mail/private_ai.py). None when the model is off or busy.
+    early = None
+    if not initial and folder.role == "inbox" and pm.from_addr not in my_addresses():
+        from . import private_ai
+
+        early = private_ai.decide_before_delivery(
+            SimpleNamespace(from_name=pm.from_name, from_addr=pm.from_addr, subject=pm.subject), pm.text or pm.snippet or "")
     f = split_flags(flags)
     message_key = pm.message_id or f"synthetic:{blob.sha256}"
     sort_date = pm.date or internal_date or datetime.now(timezone.utc)
@@ -135,12 +145,14 @@ def ingest_raw(folder: Folder, uid: int | None, uidvalidity: int | None, flags: 
             message.labels.set(labels.labels_from_keywords(f["keywords"]))
         thread = threads.assign_thread(message, reply_subject=is_reply_subject(pm.subject))
 
+    message.private_verdict = early
     try:
         run_pipeline(message, pm, initial=initial)
     except Exception:  # a buggy stage must never lose mail
         log.exception("pipeline failed for message %s", message.pk)
     touch(message.thread_id)
     if not initial:
+        # Judged on where the mail ended up: junk, muted or archived mail by a stage is not new mail.
         events.emit("message", folder=message.folder_id, thread=thread.pk,
-                    new=not message.seen and folder.role == "inbox")
+                    new=not message.seen and message.folder.role == "inbox")
     return message

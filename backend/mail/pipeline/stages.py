@@ -182,10 +182,11 @@ class SpamFilterStage(Stage):
 
 
 class PrivateSortStage(Stage):
-    """Queues new mail for your private model (mail/private_ai.py). The model can take a minute
-    and may be switched off, so it is never asked here: the mail worker's sorting thread asks it
-    (private_ai.sort_pending) and retries while the model is off. This stage only marks the mail
-    as waiting, with PENDING in Message.pipeline, until a verdict is in."""
+    """Your private model (mail/private_ai.py) sorts new mail before you hear about it. Ingest asks it
+    before the mail is stored (see ingest.py); this stage files the answer: junk moves to Junk and never
+    notifies you, anything else is delivered and announced as usual. When the model was off or busy, the
+    mail is delivered at once and marked PENDING; the mail worker's sorting thread (private_ai.sort_pending)
+    sorts it when the model is back."""
 
     name = "private-sort"
     version = 1
@@ -197,7 +198,17 @@ class PrivateSortStage(Stage):
                 and private_ai.sorting_on())
 
     def run(self, ctx: Context):
-        return PENDING
+        from .. import actions, private_ai
+
+        m = ctx.message
+        got = getattr(m, "private_verdict", None)  # decided by ingest, before the row existed (ingest.py)
+        if got is None:
+            return PENDING  # the model was off or busy: the sorting thread asks it later
+        verdict, why = got
+        private_ai.record(m, verdict, why)
+        if verdict == "junk":
+            actions.move_messages([m], actions.role_folder(FolderRole.JUNK))
+        return None
 
 
 class PackageStage(Stage):

@@ -182,9 +182,9 @@ def test_live_model_sorts_an_ad_into_junk(loaded, api, engine, server, monkeypat
     assert next(x for x in body["messages"] if x["id"] == m.pk)["privateSort"]["verdict"] == "junk"
 
 
-def test_feedback_becomes_a_rule_the_model_reads(loaded, on, engine, server, api, monkeypatch):
+def test_feedback_becomes_a_rule_the_model_reads(loaded, on, reachable, engine, server, api, monkeypatch):
     seen = []
-    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: seen.append(s) or "VERDICT: inbox\nREASON: A job alert.")
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: seen.append(p) or "VERDICT: inbox\nREASON: A job alert.")
     server.deliver("INBOX", mail(9, sender="jobs@jobboard.test", subject="New jobs for you"))
     engine.sync_folder(inbox())
     private_ai.sort_pending()
@@ -193,7 +193,8 @@ def test_feedback_becomes_a_rule_the_model_reads(loaded, on, engine, server, api
     assert r.status_code == 200
     rule = r.json()["rule"]
     assert "jobs@jobboard.test" in rule and "the Inbox" in rule and "don't use LinkedIn" in rule
-    assert rule in api.get("/api/private-ai").json()["guidance"]
+    assert r.json()["verdict"] == "inbox"
+    assert rule in api.get("/api/private-ai").json()["learned"]
     assert api.post(f"/api/messages/{m.pk}/private-feedback", {"text": "  "}).status_code == 400
 
     server.deliver("INBOX", mail(10, sender="jobs@jobboard.test", subject="More jobs"))
@@ -258,3 +259,115 @@ def test_sorting_thread_survives_a_crash(loaded, on, monkeypatch):
     w.sort_private()
     assert calls == [1]
 
+
+# --- sorting before delivery -------------------------------------------------------------------
+
+from mail.models import ChangeEvent, Correspondent  # noqa: E402
+
+
+@pytest.fixture
+def reachable(monkeypatch):
+    """The endpoint answers, so new mail is judged before it is delivered."""
+    monkeypatch.setattr(private_ai, "_request", lambda c, path, payload, timeout: {"data": []})
+    private_ai._reach.clear()
+
+
+def announced(message_id: str) -> list[bool]:
+    """new=... for each change-feed message event about this mail."""
+    pk = Message.objects.get(message_id=message_id).pk
+    return [bool(e.data.get("new")) for e in ChangeEvent.objects.filter(kind="message")
+            if Message.objects.filter(pk=pk, thread_id=e.data.get("thread")).exists()]
+
+
+def test_junk_is_moved_and_never_announced(loaded, on, reachable, engine, server, monkeypatch):
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: "VERDICT: junk\nREASON: An ad.")
+    server.deliver("INBOX", mail(30))
+    engine.sync_folder(inbox())
+    m = Message.objects.get(message_id="pa30@stranger.test")
+    assert m.folder.role == FolderRole.JUNK
+    assert announced("pa30@stranger.test") == [False]
+    assert private_ai.note_for(m)["verdict"] == "junk"
+
+
+def test_inbox_verdict_is_announced_once_the_answer_is_in(loaded, on, reachable, engine, server, monkeypatch):
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: "VERDICT: inbox\nREASON: A real person.")
+    server.deliver("INBOX", mail(31, sender="pat@friend.test", subject="lunch?"))
+    engine.sync_folder(inbox())
+    m = Message.objects.get(message_id="pa31@stranger.test")
+    assert m.folder.role == FolderRole.INBOX
+    assert announced("pa31@stranger.test") == [True]
+
+
+def test_offline_delivers_now_and_sorts_later(loaded, on, engine, server, monkeypatch):
+    """The model is off: mail is shown and announced as before, then sorted when the model is back."""
+    server.deliver("INBOX", mail(32))
+    engine.sync_folder(inbox())
+    m = Message.objects.get(message_id="pa32@stranger.test")
+    assert m.folder.role == FolderRole.INBOX and announced("pa32@stranger.test") == [True]
+    assert m.pipeline["private-sort"] == 0
+    private_ai._reach.clear()
+    monkeypatch.setattr(private_ai, "_request", lambda c, path, payload, timeout: {"data": []})
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: "VERDICT: junk\nREASON: An ad.")
+    assert private_ai.sort_pending() == 1
+    m.refresh_from_db()
+    assert m.folder.role == FolderRole.JUNK
+
+
+def test_people_you_wrote_to_are_delivered_without_asking(loaded, on, reachable, engine, server, monkeypatch):
+    Correspondent.objects.create(address="old@friend.test", name="Old", sent_count=3, received_count=0)
+
+    def never(*a, **k):
+        raise AssertionError("the model was asked about mail from someone you write to")
+
+    monkeypatch.setattr(private_ai, "complete", never)
+    server.deliver("INBOX", mail(33, sender="old@friend.test", subject="ping"))
+    engine.sync_folder(inbox())
+    assert Message.objects.get(message_id="pa33@stranger.test").folder.role == FolderRole.INBOX
+    assert announced("pa33@stranger.test") == [True]
+
+
+def test_feedback_sorts_the_message_again_and_moves_it(loaded, on, reachable, engine, server, api, monkeypatch):
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: "VERDICT: inbox\nREASON: A job alert.")
+    server.deliver("INBOX", mail(34, sender="jobs@jobboard.test", subject="New jobs"))
+    engine.sync_folder(inbox())
+    m = Message.objects.get(message_id="pa34@stranger.test")
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: "VERDICT: junk\nREASON: Recruiter spam.")
+    r = api.post(f"/api/messages/{m.pk}/private-feedback", {"text": "I never read this board, so junk it"})
+    assert r.status_code == 200 and r.json()["verdict"] == "junk"
+    m.refresh_from_db()
+    assert m.folder.role == FolderRole.JUNK and private_ai.note_for(m)["verdict"] == "junk"
+
+
+def test_settings_save_from_an_old_form_keeps_learned_rules(loaded, on, reachable, engine, server, api, monkeypatch):
+    api.post("/api/private-ai", {"guidance": "Shops are junk."})
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: "VERDICT: inbox\nREASON: Fine.")
+    server.deliver("INBOX", mail(35, sender="jobs@jobboard.test"))
+    engine.sync_folder(inbox())
+    m = Message.objects.get(message_id="pa35@stranger.test")
+    api.post(f"/api/messages/{m.pk}/private-feedback", {"text": "Always keep the job board."})
+    api.post("/api/private-ai", {"guidance": "Shops are junk."})  # the settings form, saved with its old text
+    d = api.get("/api/private-ai").json()
+    assert d["guidance"] == "Shops are junk."
+    assert any("Always keep the job board." in line for line in d["learned"])
+
+
+def test_a_learned_rule_can_be_forgotten_and_typed_rules_stay(api):
+    api.post("/api/private-ai", {"guidance": "Shops are junk."})
+    c = private_ai._cfg()
+    c["learned"] = ["- About mail from a <a@x.test>: keep it", "- About mail from b <b@x.test>: junk it"]
+    private_ai._save(c)
+    d = api.post("/api/private-ai", {"forgetLearned": "- About mail from a <a@x.test>: keep it"}).json()
+    assert d["learned"] == ["- About mail from b <b@x.test>: junk it"]
+    assert d["guidance"] == "Shops are junk."
+
+
+
+def test_typed_rules_reach_the_model_just_before_each_email(loaded, on, api, monkeypatch):
+    """The owner's own rules are in the message the model answers, before the email, on every sort."""
+    api.post("/api/private-ai", {"guidance": "Mail from my school is always inbox."})
+    prompts = []
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: prompts.append(p) or "VERDICT: junk\nREASON: An ad.")
+    m = Message.objects.filter(folder__role=FolderRole.INBOX).first()
+    private_ai.classify(m, "Buy now")
+    assert "Mail from my school is always inbox." in prompts[-1]
+    assert prompts[-1].index("Mail from my school") < prompts[-1].index("From:")

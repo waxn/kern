@@ -1086,15 +1086,15 @@ def private_ai_test(request):
 @api(("POST",))
 def private_ai_feedback(request, pk: int):
     """{text}: the owner's correction on how the private model sorted this message. It becomes a
-    rule the model reads before every email."""
+    rule the model reads before every email, and the message is sorted again with it: {rule,
+    verdict, reason} where verdict is null when the model could not answer just now."""
     from .. import private_ai
 
     m = _message(pk)
     try:
-        line = private_ai.feedback(m, body(request).get("text", ""))
+        return private_ai.feedback(m, body(request).get("text", ""))
     except private_ai.PrivateAIError as exc:
         raise ApiError(str(exc)) from exc
-    return {"rule": line, "guidance": private_ai.settings_json(check=False)["guidance"]}
 
 
 @api(("GET", "POST"))
