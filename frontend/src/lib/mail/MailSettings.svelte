@@ -207,6 +207,15 @@
       privBusy = false;
     }
   }
+  // Only the listed rule changes: the form's unsaved text is left alone.
+  async function forgetLearned(line) {
+    try {
+      const r = await api.post('/private-ai', { forgetLearned: line });
+      priv = { ...priv, learned: r.learned };
+    } catch (e) {
+      privMsg = { ok: false, text: e.message };
+    }
+  }
   let privTest = $state(null); // result of the sample-email test
   async function testPrivate() {
     privBusy = true;
@@ -603,7 +612,17 @@
         <div class="row lim"><span class="faint">Let it write up to</span><input class="input port" style="width:90px" type="number" min="200" max="200000" bind:value={privForm.maxTokens} aria-label="Most tokens it may write" /><span class="faint">tokens per email (thinking models use thousands before answering)</span>
         </div>
         <textarea class="input" rows="4" maxlength="6000" bind:value={privForm.guidance} placeholder="Your own sorting rules, optional. e.g. “Anything from pentel.com or a shop's newsletter is junk. Mail from my school is always inbox.”" aria-label="Your own sorting rules"></textarea>
-        <p class="hint">Feedback you give on an email (its ⋯ menu → Why it was sorted here) is added here as a line, so you can edit or delete it.</p>
+        <p class="hint">Your rules, which the model reads before every email. Feedback you give on a single email is kept apart, under “Learned from your feedback”.</p>
+        {#if priv?.learned?.length}
+          <div class="learned">
+            <span class="faint small-label">Learned from your feedback ({priv.learned.length})</span>
+            <ul>
+              {#each priv.learned as line (line)}
+                <li><span>{line.replace(/^- /, '')}</span><button class="btn ghost" onclick={() => forgetLearned(line)}>Remove</button></li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
         <div class="row lim">
           <button class="btn primary" disabled={privBusy || !privForm.baseUrl} onclick={() => savePrivate()}>{privBusy ? 'Checking…' : 'Save'}</button>
           {#if priv?.configured}<button class="btn" disabled={privBusy} onclick={testPrivate} title="Sort a made-up promotional email now">{privBusy ? 'Working…' : 'Test with a sample ad'}</button>{/if}
@@ -730,6 +749,12 @@
   .prov { padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text-2); }
   .prov.on { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .hint { margin: 0; font-size: 12.5px; color: var(--text-2); }
+  .learned { display: flex; flex-direction: column; gap: 6px; }
+  .small-label { font-size: 12px; }
+  .learned ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .learned li { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text-2); line-height: 1.45; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  .learned li span { min-width: 0; overflow-wrap: anywhere; }
+  .learned li .btn { flex: none; font-size: 12px; padding: 0 8px; height: 26px; }
   .pa > .row { width: 100%; }
   .act summary { cursor: pointer; display: grid; gap: 2px; }
   .actlist { margin-top: 8px; gap: 8px; }

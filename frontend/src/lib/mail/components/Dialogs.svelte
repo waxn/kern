@@ -58,12 +58,14 @@
     });
   }
   let savedRule = $state('');
+  let resorted = $state(null);
   async function sendFeedback() {
     busy = true;
     error = '';
     try {
       const r = await api.post(`/messages/${d.message.id}/private-feedback`, { text: text.trim() });
       savedRule = r.rule;
+      resorted = r;
     } catch (e) {
       error = e.message;
     } finally {
@@ -386,9 +388,18 @@
       </div>
       <p class="reason">{ps.reason || 'It gave no reason.'}</p>
       {#if savedRule}
-        <p class="muted small-p">Saved. Your private model will read this before every email from now on:</p>
+        {#if resorted?.verdict === 'junk'}
+          <p class="small-p"><b>Sorted again: moved to Junk.</b> {resorted.reason}</p>
+        {:else if resorted?.verdict === 'inbox'}
+          <p class="small-p"><b>Sorted again: kept in the Inbox.</b> {resorted.reason}</p>
+        {:else if resorted?.verdict === 'unclear'}
+          <p class="muted small-p">Sorted again, but the model could not decide, so this stays where it is.</p>
+        {:else}
+          <p class="muted small-p">The model could not answer just now. The rule applies to the next email it sorts.</p>
+        {/if}
+        <p class="muted small-p">Saved. Your private model reads this before every email from now on:</p>
         <p class="rule">{savedRule}</p>
-        <p class="muted small-p">You can edit or remove it under Settings → Mail → Private model, in the box for your own sorting rules.</p>
+        <p class="muted small-p">Rules learned this way are listed under Settings → Mail → Private model, where you can remove them.</p>
         <footer><button class="btn primary" onclick={close}>Done</button></footer>
       {:else}
         <form class="form" onsubmit={(e) => { e.preventDefault(); sendFeedback(); }}>
