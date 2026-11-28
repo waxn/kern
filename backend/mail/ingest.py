@@ -19,6 +19,14 @@ log = logging.getLogger("kern.mail.ingest")
 SYSTEM_FLAGS = {"\\seen", "\\flagged", "\\answered", "\\draft", "\\deleted", "\\recent"}
 
 
+def _already_handled(pm, flags: list[str]) -> bool:
+    """Mail Kern has dealt with before is not judged again: a move back from Junk arrives as a new UID,
+    often already read or answered, and a Message-ID already stored is the same mail."""
+    if {f.lower() for f in flags} & {"\\seen", "\\flagged", "\\answered"}:
+        return True
+    return bool(pm.message_id) and Message.objects.filter(message_key=pm.message_id[:998]).exists()
+
+
 def split_flags(flags: list[str]) -> dict:
     low = {f.lower() for f in flags}
     keywords = sorted({f for f in flags if f.lower() not in SYSTEM_FLAGS and not f.startswith("\\")})
@@ -75,7 +83,7 @@ def ingest_raw(folder: Folder, uid: int | None, uidvalidity: int | None, flags: 
     # New mail in the Inbox is judged by the private model before its row exists, so nothing can see it
     # in the Inbox before the verdict (mail/private_ai.py). None when the model is off or busy.
     early = None
-    if not initial and folder.role == "inbox" and pm.from_addr not in my_addresses():
+    if not initial and folder.role == "inbox" and pm.from_addr not in my_addresses() and not _already_handled(pm, flags):
         from . import private_ai
 
         early = private_ai.decide_before_delivery(

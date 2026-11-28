@@ -371,3 +371,37 @@ def test_typed_rules_reach_the_model_just_before_each_email(loaded, on, api, mon
     private_ai.classify(m, "Buy now")
     assert "Mail from my school is always inbox." in prompts[-1]
     assert prompts[-1].index("Mail from my school") < prompts[-1].index("From:")
+
+
+def test_mail_you_already_read_or_moved_back_is_not_judged_again(loaded, on, reachable, engine, server, monkeypatch):
+    def never(*a, **k):
+        raise AssertionError("the model was asked about mail you have already dealt with")
+
+    monkeypatch.setattr(private_ai, "complete", never)
+    server.deliver("INBOX", mail(50), flags=["\\Seen"])
+    engine.sync_folder(inbox())
+    m = Message.objects.get(message_id="pa50@stranger.test")
+    assert m.folder.role == FolderRole.INBOX and m.seen
+
+
+def test_judging_before_delivery_has_a_time_budget(loaded, on, reachable, engine, server, monkeypatch):
+    """A slow model can't hold up delivery (and outgoing mail on the same sync) for long: once the budget
+    is spent the rest are delivered at once and sorted in the background."""
+    import time
+
+    monkeypatch.setattr(private_ai, "JUDGE_BUDGET", 0.1)
+    private_ai._judge_spent.clear()
+    asked = []
+
+    def slow(s, p, **k):
+        asked.append(1)
+        time.sleep(0.2)
+        return "VERDICT: inbox\nREASON: Fine."
+
+    monkeypatch.setattr(private_ai, "complete", slow)
+    for n in (40, 41, 42):
+        server.deliver("INBOX", mail(n))
+    engine.sync_folder(inbox())
+    assert len(asked) == 1
+    assert Message.objects.get(message_id="pa41@stranger.test").pipeline["private-sort"] == 0
+    assert Message.objects.get(message_id="pa42@stranger.test").folder.role == FolderRole.INBOX

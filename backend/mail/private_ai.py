@@ -32,13 +32,17 @@ OFFLINE_BACKOFF = 60  # after a failure, skip the endpoint for this long
 BODY_CHARS = 2500
 GUIDANCE_CHARS = 6000  # the owner's own rules, typed in settings
 LEARNED_CHARS = 3000  # rules learned from feedback on single messages; the oldest go first
-SYNC_WAIT = 120  # seconds new mail waits for an answer before it is delivered anyway
+SYNC_WAIT = 120  # seconds one piece of new mail waits for an answer before it is delivered anyway
+JUDGE_BUDGET = 90  # seconds of model time new mail may hold up delivery in any JUDGE_WINDOW (the sync is shared
+JUDGE_WINDOW = 300  # with outgoing mail, so past the budget the rest are delivered at once and sorted later)
 
 # Per user: {"until": monotonic time to retry after, "online": bool, "checked": monotonic}
 _state: dict = {}
 # Per user: {"until": monotonic time the reachability answer lasts, "ok": bool} (see _reachable)
 _reach: dict = {}
 REACH_SECONDS = 20
+# Per user: {"start": monotonic time the window began, "secs": seconds spent before delivery}
+_judge_spent: dict = {}
 
 
 class PrivateAIError(Exception):
@@ -442,7 +446,33 @@ def decide_before_delivery(message, body_text: str) -> tuple[str, str] | None:
     delivered and sorted later, as before."""
     if not sorting_on() or wrote_to(message.from_addr) or not _reachable():
         return None
-    return classify(message, body_text, timeout=min(SYNC_WAIT, int(_cfg().get("timeout") or DEFAULT_TIMEOUT)))
+    left = _budget_left()
+    if left <= 0:
+        activity("skipped", reason="the model has been asked about new mail for a while; this one is sorted a moment later",
+                 **{"from": message.from_addr, "subject": (message.subject or "")[:120]})
+        return None
+    t0 = time.monotonic()
+    try:
+        wait = min(SYNC_WAIT, left, int(_cfg().get("timeout") or DEFAULT_TIMEOUT))
+        return classify(message, body_text, timeout=max(1, int(wait)))
+    finally:
+        _spend(time.monotonic() - t0)
+
+
+def _budget_left() -> float:
+    st = _judge_spent.get(_key())
+    if not st or time.monotonic() - st["start"] > JUDGE_WINDOW:
+        return JUDGE_BUDGET
+    return max(0.0, JUDGE_BUDGET - st["secs"])
+
+
+def _spend(secs: float) -> None:
+    now = time.monotonic()
+    st = _judge_spent.get(_key())
+    if not st or now - st["start"] > JUDGE_WINDOW:
+        st = {"start": now, "secs": 0.0}
+    st["secs"] += secs
+    _judge_spent[_key()] = st
 
 
 def wrote_to(addr: str) -> bool:
