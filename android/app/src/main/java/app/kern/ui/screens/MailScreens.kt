@@ -1381,6 +1381,8 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
         <style>html,body{margin:0;background:$bg;color:$fg}
         body{padding:$pad;font:15px/1.55 sans-serif;overflow-wrap:anywhere;word-break:break-word}
         img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}
+        table,td,th,div,p,h1,h2,h3,h4,h5,h6,center,blockquote,section,article{max-width:100%!important;box-sizing:border-box}
+        img{max-width:100%!important;height:auto!important}img:not([src]){display:none!important}
         blockquote{margin:0 0 0 .6em;padding-left:.8em;border-left:2px solid $quote;color:$muted}a{color:$link}</style>
         </head><body>$inner</body></html>"""
     val attachment = remember { Regex("^/api/mail/messages/\\d+/attachments/\\d+$") }
@@ -1400,6 +1402,10 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                 settings.allowContentAccess = false
                 settings.domStorageEnabled = false
                 settings.loadsImagesAutomatically = true
+                // Lay the email out at the phone's width (the page's viewport tag says so); without this the
+                // WebView kept a wider layout, so wide newsletters ran off the right edge.
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
                 settings.textZoom = 100
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false

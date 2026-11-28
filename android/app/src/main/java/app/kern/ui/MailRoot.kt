@@ -240,6 +240,8 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
                     KButton("Sign out") { ws.logout() }
                 }
             }
+            Text("${if (BuildConfig.MAIL_APP) "Kern Mail" else "Kern"} ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.bodySmall, color = k.text3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
             Spacer(Modifier.height(40.dp))
         }
     }
