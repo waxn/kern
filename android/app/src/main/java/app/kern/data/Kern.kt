@@ -191,6 +191,8 @@ class Kern(val api: Api) {
     /** images: load this message's remote images through the server's image proxy (the "Load images" button). */
     suspend fun mailBody(id: Long, colors: String? = null, images: Boolean = false): MailBody =
         api.get("/mail/messages/$id/body" + qs("colors" to colors, "images" to if (images) 1 else null))
+    /** The owner's correction on how the private model sorted a message; the message is sorted again. */
+    suspend fun mailPrivateFeedback(id: Long, text: String): PrivateFeedback = api.post("/mail/messages/$id/private-feedback", jsonOf("text" to text))
     suspend fun mailPackages(): MailPackages = api.get("/mail/packages")
     suspend fun mailPackageAction(id: Long, action: String): MailPackage = api.post("/mail/packages/$id", jsonOf("action" to action))
     suspend fun mailInfo(): MailInfo = api.get("/mail/info")

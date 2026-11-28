@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
 import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.async
 import app.kern.ui.components.sparkleIcon
@@ -114,6 +115,8 @@ import app.kern.data.MailMessage
 import app.kern.data.MailStatus
 import app.kern.data.MailThread
 import app.kern.data.MailThreadDetail
+import app.kern.data.PrivateFeedback
+import app.kern.data.PrivateSort
 import app.kern.data.str
 import app.kern.ui.Nav
 import app.kern.ui.Workspace
@@ -1102,6 +1105,8 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
     var details by remember(m.id) { mutableStateOf(false) }
     var menu by remember(m.id) { mutableStateOf(false) }
     var attempt by remember(m.id) { mutableStateOf(0) }
+    var sortNote by remember(m.id) { mutableStateOf(m.privateSort) }
+    var showSort by remember(m.id) { mutableStateOf(false) }
     val ctx = LocalContext.current
     val k = kern
     // The server fits the email to the theme (no white sheet; dark mail keeps its colors), like the web app.
@@ -1164,6 +1169,8 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
                             onClick = { menu = false; nav.go("mail/compose?msg=${m.id}&mode=reply_all") })
                         DropdownMenuItem(text = { Text("Forward") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Forward, null) },
                             onClick = { menu = false; nav.go("mail/compose?msg=${m.id}&mode=forward") })
+                        if (sortNote != null) DropdownMenuItem(text = { Text("Why it was sorted here…") }, leadingIcon = { Icon(Icons.Outlined.Shield, null) },
+                            onClick = { menu = false; showSort = true })
                         val b = body
                         if (b?.html != null && (original || b.colors in setOf("adapted", "dark", "light"))) {
                             DropdownMenuItem(text = { Text(if (original) "Fit colors to the theme" else "Show original colors") },
@@ -1174,6 +1181,9 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
                             DropdownMenuItem(text = { Text("Load images") }, leadingIcon = { Icon(Icons.Outlined.Image, null) },
                                 onClick = { menu = false; images = true })
                         }
+                    }
+                    sortNote?.takeIf { showSort }?.let { note ->
+                        PrivateSortDialog(ws, m, note, onDismiss = { showSort = false }, onSorted = { sortNote = it })
                     }
                 }
             } else {
@@ -1380,6 +1390,9 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
         // is sized from the page's own content height, read after the page (and its pictures) load.
         var heightPx by remember { mutableIntStateOf(0) }
         val density = LocalDensity.current.density
+        // Read the page's height again whenever it may have grown: as it lays out, and as each picture
+        // finishes loading (a picture has no height until then, so the page gets taller).
+        fun measure(v: WebView) { heightPx = (v.contentHeight * v.scale).toInt() }
         AndroidView(factory = { c ->
             WebView(c).apply {
                 settings.javaScriptEnabled = false
@@ -1393,11 +1406,8 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                 setBackgroundColor(if (asSent) android.graphics.Color.WHITE else android.graphics.Color.TRANSPARENT)
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String?) {
-                        // contentHeight is in CSS pixels; scale turns it into device pixels. Pictures arrive
-                        // after the page, so measure again a few times as they land.
-                        fun measure() { heightPx = (view.contentHeight * view.scale).toInt() }
-                        measure()
-                        listOf(400L, 1200L, 3000L).forEach { view.postDelayed({ measure() }, it) }
+                        measure(view)
+                        listOf(300L, 900L, 2000L, 4000L).forEach { view.postDelayed({ measure(view) }, it) }
                     }
 
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -1422,7 +1432,16 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                             val type = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() ?: ""
                             if (!res.isSuccessful || !type.startsWith("image/") || type.contains("svg")) {
                                 res.close(); refused()
-                            } else android.webkit.WebResourceResponse(type, null, res.body!!.byteStream())
+                            } else {
+                                // Measure again once the WebView has read the picture (it closes the stream then).
+                                val picture = object : java.io.FilterInputStream(res.body!!.byteStream()) {
+                                    override fun close() {
+                                        super.close()
+                                        view.postDelayed({ measure(view) }, 100)
+                                    }
+                                }
+                                android.webkit.WebResourceResponse(type, null, picture)
+                            }
                         } catch (_: Exception) {
                             refused()
                         }
@@ -1432,6 +1451,79 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
             }
         }, modifier = Modifier.fillMaxWidth().height(if (heightPx > 0) (heightPx / density).dp else 120.dp))
     }
+}
+
+/** Where the private model put this message and why, with the owner's way to teach it (the web's "Why it was sorted here…"). */
+@Composable
+private fun PrivateSortDialog(ws: Workspace, m: MailMessage, note: PrivateSort, onDismiss: () -> Unit, onSorted: (PrivateSort) -> Unit) {
+    val k = kern
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<PrivateFeedback?>(null) }
+    val junk = note.verdict == "junk"
+    val headline = when (note.verdict) {
+        "junk" -> "Moved to Junk"
+        "unclear" -> "Could not decide, so it stayed in the Inbox"
+        else -> "Kept in the Inbox"
+    }
+    fun send() {
+        busy = true
+        error = ""
+        scope.launch {
+            runCatching { ws.kern.mailPrivateFeedback(m.id, text.trim()) }
+                .onSuccess { r ->
+                    result = r
+                    r.verdict?.let { onSorted(PrivateSort(it, r.reason)) }
+                }
+                .onFailure { error = it.message ?: "Couldn't save that." }
+            busy = false
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = k.surface,
+        title = { Text("Private model") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (junk) Icons.Outlined.GppMaybe else Icons.Outlined.Shield, null,
+                        tint = if (junk) k.danger else k.accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(headline, fontWeight = FontWeight.SemiBold, color = k.text)
+                }
+                Text(note.reason.ifBlank { "It gave no reason." }, color = k.text2, fontSize = 14.sp, lineHeight = 20.sp)
+                val r = result
+                if (r == null) {
+                    KField(text, { text = it }, "Tell it what it should know", singleLine = false, minLines = 3,
+                        placeholder = if (junk) "e.g. These are my bank statements, always keep them."
+                                      else "e.g. I don't use LinkedIn, so their normal emails can go to Junk.")
+                    Text("It becomes a rule the model reads before sorting every email, together with who sent this one.",
+                        color = k.text3, fontSize = 12.sp, lineHeight = 17.sp)
+                    if (error.isNotEmpty()) Text(error, color = k.danger, fontSize = 13.sp)
+                } else {
+                    when (r.verdict) {
+                        "junk" -> Text("Sorted again: moved to Junk. ${r.reason}", color = k.text2, fontSize = 14.sp)
+                        "inbox" -> Text("Sorted again: kept in the Inbox. ${r.reason}", color = k.text2, fontSize = 14.sp)
+                        else -> Text("The model could not answer just now. The rule applies to the next email it sorts.", color = k.text3, fontSize = 13.sp)
+                    }
+                    Text("Saved. Your private model reads this before every email from now on:", color = k.text3, fontSize = 12.sp)
+                    Text(r.rule, color = k.text, fontSize = 13.sp, lineHeight = 18.sp)
+                    Text("Rules learned this way are listed under Settings → Mail → Private model, where you can remove them.",
+                        color = k.text3, fontSize = 12.sp, lineHeight = 17.sp)
+                }
+            }
+        },
+        confirmButton = {
+            if (result == null) androidx.compose.material3.TextButton(onClick = { send() }, enabled = !busy && text.isNotBlank()) {
+                Text(if (busy) "Saving…" else "Save feedback", color = k.accent)
+            } else androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Done", color = k.accent) }
+        },
+        dismissButton = {
+            if (result == null) androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close", color = k.text2) }
+        },
+    )
 }
 
 private fun refused() = android.webkit.WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))

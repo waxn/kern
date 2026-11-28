@@ -128,7 +128,17 @@ data class MailMessage(
     val isDraft: Boolean = false,
     val attachments: List<MailAttachment> = emptyList(),
     val risk: MailRisk = MailRisk(),
+    /** The private model's placement of this message, with its reason (null when it hasn't sorted it). */
+    val privateSort: PrivateSort? = null,
 )
+
+/** [verdict] is "junk", "inbox" or "unclear". */
+@Serializable
+data class PrivateSort(val verdict: String? = null, val reason: String = "")
+
+/** The server's answer to a correction: the rule it learned, and the message sorted again (verdict null when the model couldn't answer). */
+@Serializable
+data class PrivateFeedback(val rule: String = "", val verdict: String? = null, val reason: String = "")
 
 @Serializable
 data class MailThreadDetail(
