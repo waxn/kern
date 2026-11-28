@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.ts';
+	import type { AiConfig } from './ai.svelte.ts';
 
 	export interface ModelInfo {
 		name: string;

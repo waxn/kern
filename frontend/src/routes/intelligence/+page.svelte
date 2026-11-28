@@ -4,11 +4,6 @@
 	import { ArrowUp, MessageSquarePlus, PanelLeft, Settings, Trash2 } from '@lucide/svelte';
 	import { onMount, tick } from 'svelte';
 	import { api, ApiError } from '#lib/api.ts';
-	import { ai } from '#lib/ai/ai.svelte.ts';
-	import ModelSelector from '#lib/ai/ModelSelector.svelte';
-	import ChatThread from '#lib/ai/ChatThread.svelte';
-	import { answerPermission, revokeGrant, sendChat, type Chat, type ChatScope, type ChatSummary, type PermissionAnswer } from '#lib/ai/chat.ts';
-	import type { AiConfig } from '#lib/ai/ai.svelte.ts';
 	import ChatThread from '#lib/ai/ChatThread.svelte';
 	import Sparkle from '#lib/ai/Sparkle.svelte';
 	import { ui } from '#lib/state/ui.svelte.ts';
@@ -18,38 +13,10 @@
 	let draft = $state('');
 	let sending = $state(false);
 	let pendingText = $state('');
-	let answering = $state<PermissionAnswer | null>(null);
+	let answering = $state<Chat['granted'] | null>(null);
 	let listOpen = $state(true);
 	let input = $state<HTMLTextAreaElement>();
 	let scroller = $state<HTMLDivElement>();
-
-	// Model selector state
-	let modelConfig = $state<AiConfig | null>(null);
-	const defaultProviders: Record<string, ModelInfo> = {
-		anthropic: { name: 'Anthropic', description: 'Claude (default)' },
-		gemini: { name: 'Google' },
-		openai: { name: 'OpenAI' },
-		ollama: { name: 'Ollama' },
-		lmstudio: { name: 'LM Studio' },
-		custom: { name: 'Custom' }
-	};
-	let detectedModels = $state<string[]>([]);
-	let detecting = $state(false);
-
-	function updateModelConfig(c?: AiConfig) {
-		modelConfig = c;
-		if (c?.base_url && !detectedModels.length) void loadModels();
-	}
-
-	const suggestions = [
-		'What do I have due this week?',
-		'Move “Essay” to Done on my Homework board',
-		'Make a group for Chemistry with a calendar and a notes page',
-		'Turn my most recent page into flashcards'
-	];
-
-	let current = $derived(page.url.searchParams.get('c'));
-	let configured = $derived(ai.config?.configured ?? true);
 
 	async function loadList() {
 		try {
@@ -71,36 +38,12 @@
 		} catch {
 			chat = null;
 			goto('/intelligence', { replaceState: true });
-		} finally {
-			// Load model config for this chat's intelligence session
-			try {
-				modelConfig = await ai.config;
-			} catch {
-				modelConfig = null;
-			}
 		}
 	}
 
 	$effect(() => {
-		openChat(current);
+		openChat(page.url.searchParams.get('c'));
 	});
-
-	async function loadModels() {
-		if (!modelConfig?.base_url || detecting) return;
-		try {
-			detecting = true;
-			const r = await api.post<{ models: string[] }>('/ai/models', {
-				provider: modelConfig.provider,
-				base_url: modelConfig.base_url,
-				api_key: ''
-			});
-			if (r.models) detectedModels = r.models;
-		} catch {
-			// Silently fail - models are optional
-		} finally {
-			detecting = false;
-		}
-	}
 
 	onMount(() => {
 		ai.load();
@@ -149,42 +92,13 @@
 	async function remove(c: ChatSummary, e: MouseEvent) {
 		e.stopPropagation();
 		const ok = await ui.confirm({
-			title: `Delete “${c.title}”?`, message: 'The conversation is removed. Changes it made to your pages stay.',
+			title: `Delete "${c.title}"?`, message: 'The conversation is removed. Changes it made to your pages stay.',
 			confirmLabel: 'Delete chat', danger: true
 		});
 		if (!ok) return;
 		await api.del(`/chats/${c.id}`).catch((err) => ui.error(err));
 		if (chat?.id === c.id) newChat();
 		loadList();
-	}
-
-	async function answer(a: PermissionAnswer) {
-		const c = chat;
-		if (!c?.pending || answering) return;
-		answering = a;
-		scrollDown();
-		try {
-			const updated = await answerPermission(c, a);
-			if (chat?.id === c.id) chat = updated;
-		} catch (e) {
-			ui.error(e);
-			// The request may have gone stale (answered in another tab): show what the server has.
-			api.get<Chat>(`/chats/${c.id}`).then((fresh) => { if (chat?.id === c.id) chat = fresh; }).catch(() => {});
-		} finally {
-			answering = null;
-			scrollDown();
-		}
-	}
-
-	async function revoke(scope: ChatScope) {
-		const c = chat;
-		if (!c) return;
-		try {
-			const updated = await revokeGrant(c, scope);
-			if (chat?.id === c.id) chat = updated;
-		} catch (e) {
-			ui.error(e);
-		}
 	}
 
 	function keydown(e: KeyboardEvent) {
@@ -239,7 +153,6 @@
 		<header class="bar">
 			<button class="icon-btn" title={listOpen ? 'Hide chats' : 'Show chats'} onclick={() => (listOpen = !listOpen)}><PanelLeft size={15} /></button>
 			<span class="title truncate">{chat?.title || 'Intelligence'}</span>
-			<ModelSelector config={modelConfig} providerOptions={defaultProviders} onreset={() => loadList()} />
 			{#if chat}
 				<button class="btn ghost" onclick={newChat}><MessageSquarePlus size={14} />New chat</button>
 			{/if}
@@ -251,30 +164,24 @@
 					<div class="mark"><Sparkle size={44} /></div>
 					<h1>Intelligence</h1>
 					<p class="muted">Ask about your notes, or have it change them: write and reorganise pages, move cards on a board, add calendar events, plan tasks, make flashcards.</p>
-					{#if !configured}
+					{#if !ai.config?.configured}
 						<a class="btn primary" href="/settings?s=ai"><Settings size={14} />Set up an AI provider</a>
 					{:else}
 						<div class="ideas">
-							{#each suggestions as s (s)}
+							{#each ['What do I have due this week?', 'Move "Essay" to Done on my Homework board', 'Make a group for Chemistry with a calendar and a notes page', 'Turn my most recent page into flashcards'] as s (s)}
 								<button class="idea" onclick={() => send(s)}>{s}</button>
 							{/each}
 						</div>
 					{/if}
 				</div>
 			{:else}
-				<div class="thread-wrap"><ChatThread messages={chat?.messages ?? []} {sending} {pendingText} pending={chat?.pending} granted={chat?.granted} {answering} onanswer={answer} onrevoke={revoke} /></div>
+				<div class="thread-wrap"><ChatThread messages={chat?.messages ?? []} {sending} {pendingText} pending={chat?.pending} granted={chat?.granted} answering={answering} onanswer={(a) => answer(a)} onrevoke={(scope) => revoke(scope)} /></div>
 			{/if}
 		</div>
 
 		<div class="composer-wrap">
 			<div class="composer">
-				<textarea
-					bind:this={input}
-					bind:value={draft}
-					rows="1"
-					placeholder={chat ? 'Reply…' : 'Ask Intelligence to find or change anything…'}
-					onkeydown={keydown}
-				></textarea>
+				<textarea bind:this={input} bind:value={draft} rows="1" placeholder={chat ? 'Reply…' : 'Ask Intelligence to find or change anything…'} onkeydown={keydown}></textarea>
 				<button class="send" title="Send (Enter)" disabled={!draft.trim() || sending || !!answering} onclick={() => send()}>
 					<ArrowUp size={16} strokeWidth={2.25} />
 				</button>
@@ -332,3 +239,18 @@
 		.thread-wrap, .composer-wrap { padding-left: 14px; padding-right: 14px; }
 	}
 </style>
+
+<function answer(a: Chat['granted']) {
+	chat?.pending && sendChat(chat, chat.pending!, null).then((c) => { if (c.id === chat?.id) chat = c; });
+}
+
+async function revoke(scope: ChatScope) {
+	const c = chat;
+	if (!c) return;
+	try {
+		const updated = await revokeGrant(c, scope);
+		if (chat?.id === c.id) chat = updated;
+	} catch (e) {
+		ui.error(e);
+	}
+}

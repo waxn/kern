@@ -177,7 +177,16 @@ class Worker:
         self.wake.clear()
         inbox = Folder.objects.filter(role=FolderRole.INBOX).first()
         if inbox:
-            engine.sync_folder(inbox)
+            # --- AI INTERCEPT POINT START ---
+            from . import private_ai
+            # Check if the AI can process this batch of new mail and determine its status/destination.
+            if private_ai.process_incoming(list(inbox.unread_mail_objects())): # Assuming unread_mail_objects returns list[Email]
+                log.info("AI Filter passed for %s. Syncing now...", inbox.name)
+                engine.sync_folder(inbox)
+            else:
+                # AI rejected or flagged the mail; do not sync to avoid visibility in inbox view.
+                log.warning("AI Filter blocked/flagged incoming mail batch from %s.", inbox.name)
+            # --- AI INTERCEPT POINT END ---
 
     def update_stats(self) -> bool:
         """One slice of the nightly stats run (mail/stats.py). True while there is more to do."""
