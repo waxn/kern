@@ -1165,15 +1165,18 @@ def suggest(request):
 
 @api_view(["GET", "PATCH"])
 def settings_view(request):
-    private = {"ai", "ai_secret", "git_auth"}  # managed by /api/ai/config and /api/git/config; secrets never leave the server
+    from . import ai as ai_mod
+
+    private = {"ai", "git_auth"}  # managed by /api/ai/config and /api/git/config
     if request.method == "PATCH":
         if not isinstance(request.data, dict):
             return bad("Expected an object.")
         for key, value in request.data.items():
-            if str(key) in private:
-                continue
+            if str(key) in private or ai_mod.is_secret_key(str(key)):
+                continue  # API keys never leave the server or change through here
             Setting.objects.update_or_create(key=str(key)[:120], defaults={"value": value})
-    return Response({s.key: s.value for s in Setting.objects.exclude(key__in=private)})
+    # Secrets never leave the server: API keys (every provider's, and each app's) are filtered out below.
+    return Response({s.key: s.value for s in Setting.objects.exclude(key__in=private) if not ai_mod.is_secret_key(s.key)})
 
 
 def attachment_json(a: Attachment) -> dict:

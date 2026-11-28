@@ -63,6 +63,11 @@ def _provider_secret_key(provider: str) -> str:
     return f"ai_secret:{provider}"
 
 
+def is_secret_key(key: str) -> bool:
+    """Setting rows that hold an API key. They are never returned or written by the generic settings API."""
+    return key.startswith("ai_secret") or (key.startswith("app:") and key.endswith(":ai_secret"))
+
+
 def api_key(app_slug: str | None = None, provider: str | None = None) -> str:
     """The key for ``provider`` (default: the app's or the workspace's). An app's own key wins. Each
     provider has its own saved key, so a chat can use another provider without its key being
@@ -74,12 +79,7 @@ def api_key(app_slug: str | None = None, provider: str | None = None) -> str:
     provider = provider or config(app_slug)["provider"]
     if not provider:
         return ""
-    own = _setting(_provider_secret_key(provider)).get("api_key", "")
-    if own:
-        return own
-    if provider == config()["provider"]:
-        return _setting("ai_secret").get("api_key", "")
-    return ""
+    return _setting(_provider_secret_key(provider)).get("api_key", "")
 
 
 def config(app_slug: str | None = None) -> dict:
@@ -126,20 +126,15 @@ def save_config(data: dict, app_slug: str | None = None) -> dict:
     if new["base_url"] and not re.match(r"^https?://", new["base_url"]):
         raise AIError("The base URL must start with http:// or https://.")
     Setting.objects.update_or_create(key=key, defaults={"value": new})
-    if app_slug:
-        secret_key = _app_secret_key(app_slug)
-        legacy = False
-    else:
-        secret_key = _provider_secret_key(provider) if provider else "ai_secret"
-        legacy = provider == current.get("provider")  # the key saved before keys were per provider
+    secret_key = _app_secret_key(app_slug) if app_slug else (_provider_secret_key(provider) if provider else None)
+    if secret_key is None:
+        return public_config(app_slug)
     if "api_key" in data:
         key_val = str(data["api_key"] or "").strip()
         if key_val:
             Setting.objects.update_or_create(key=secret_key, defaults={"value": {"api_key": key_val}})
     if data.get("clear_key"):
         Setting.objects.filter(key=secret_key).delete()
-        if legacy and not app_slug:
-            Setting.objects.filter(key="ai_secret").delete()
     return public_config(app_slug)
 
 

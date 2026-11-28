@@ -1899,3 +1899,66 @@ class ChatModelTests(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json()["ai"], {"provider": "anthropic", "model": "claude-opus-5-5"})
         self.assertNotIn("sk-ant", json.dumps(r.json()))
+
+
+class AIKeySafetyTests(TestCase):
+    """API keys stay on the server, and the old single key moves to the provider it belonged to."""
+
+    def setUp(self):
+        self.c = authed()
+
+    def test_keys_never_appear_in_the_generic_settings_api(self):
+        from notes.models import Setting
+
+        self.c.put("/api/ai/config", {"provider": "anthropic", "api_key": "sk-ant-test-123456789"}, format="json")
+        Setting.objects.update_or_create(key="app:notes:ai_secret", defaults={"value": {"api_key": "sk-app-999999999"}})
+        body = json.dumps(self.c.get("/api/settings").json())
+        self.assertNotIn("sk-ant", body)
+        self.assertNotIn("sk-app", body)
+        self.assertNotIn("ai_secret", body)
+        self.c.patch("/api/settings", {"ai_secret:anthropic": {"api_key": "evil"}}, format="json")
+        self.c.patch("/api/settings", {"app:notes:ai_secret": {"api_key": "evil"}}, format="json")
+        self.assertEqual(self.c.get("/api/ai/config").json()["key_hint"], "6789")
+        self.assertEqual(Setting.objects.get(key="app:notes:ai_secret").value, {"api_key": "sk-app-999999999"})
+
+    def test_legacy_key_moves_to_the_provider_it_was_saved_for(self):
+        import importlib
+        from django.apps import apps as global_apps
+        from notes.models import Setting
+
+        Setting.objects.update_or_create(key="ai", defaults={"value": {"provider": "anthropic", "model": "claude-opus-5-5", "base_url": ""}})
+        Setting.objects.update_or_create(key="ai_secret", defaults={"value": {"api_key": "sk-ant-legacy-12345"}})
+        migration = importlib.import_module("notes.migrations.0018_ai_key_per_provider")
+
+        class Editor:
+            class connection:
+                alias = "default"
+
+        migration.forward(global_apps, Editor)
+        self.assertFalse(Setting.objects.filter(key="ai_secret").exists())
+        self.assertEqual(Setting.objects.get(key="ai_secret:anthropic").value, {"api_key": "sk-ant-legacy-12345"})
+
+    def test_switching_to_a_local_provider_never_sends_the_cloud_key(self):
+        from unittest import mock
+        from notes.models import Setting
+
+        Setting.objects.update_or_create(key="ai", defaults={"value": {"provider": "anthropic", "model": "claude-opus-5-5", "base_url": ""}})
+        Setting.objects.update_or_create(key="ai_secret:anthropic", defaults={"value": {"api_key": "sk-ant-legacy-12345"}})
+        self.c.put("/api/ai/config", {"provider": "ollama", "model": "llama"}, format="json")
+        chat = self.c.post("/api/chats", {}, format="json").json()["id"]
+        seen = []
+
+        class Res:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
+
+        def fake(req, timeout=None):
+            seen.append(req)
+            return Res()
+
+        with mock.patch("urllib.request.urlopen", fake):
+            r = self.c.post(f"/api/chats/{chat}/message", {"text": "hi"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIsNone(seen[0].get_header("Authorization"))
+        self.assertEqual(self.c.get("/api/ai/config").json()["has_key"], False)
