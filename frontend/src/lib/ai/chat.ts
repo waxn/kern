@@ -12,7 +12,7 @@ export type ChatScope = 'mail.read' | 'bookmarks.write';
 export interface ChatPending { id: string; asks: { scope: ChatScope; title: string; detail: string }[]; scopes: ChatScope[] }
 /** A chat's own model choice; an empty one means the workspace's (backend notes/ai.py config_for_chat). */
 export interface ChatModel { provider?: string; model?: string; base_url?: string }
-export interface Chat extends ChatSummary { messages: ChatMessage[]; pending?: ChatPending | null; granted?: ChatScope[]; ai?: ChatModel }
+export interface Chat extends ChatSummary { messages: ChatMessage[]; pending?: ChatPending | null; granted?: ChatScope[]; ai?: ChatModel; resolved?: { provider: string; model: string } }
 export type PermissionAnswer = 'once' | 'chat' | 'deny';
 
 export const SCOPE_LABELS: Record<ChatScope, string> = {

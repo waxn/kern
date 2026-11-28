@@ -413,6 +413,9 @@ def chat_json(c: Chat, full=False) -> dict:
     out = {"id": str(c.id), "title": c.title or "New chat", "updated_at": c.updated_at.isoformat(),
            "created_at": c.created_at.isoformat(), "ai": dict(c.ai_override or {})}
     if full:
+        # The model this chat really uses, with the workspace's filled in where the chat chose none.
+        resolved = ai_mod.config_for_chat(c.ai_override)
+        out["resolved"] = {"provider": resolved["provider"], "model": resolved["model"]}
         out["messages"] = c.transcript
         out["pending"] = agent.pending_json(c)
         out["granted"] = agent._perms(c)["granted"]

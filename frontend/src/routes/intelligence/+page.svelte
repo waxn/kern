@@ -78,7 +78,7 @@
 	let modelError = $state('');
 	let modelBusy = $state(false);
 
-	const modelButtonText = $derived(chat?.ai?.model || ai.config?.model || 'Choose a model');
+	const modelButtonText = $derived(chat?.resolved?.model || ai.config?.model || 'Choose a model');
 	const modelCanSave = $derived(!modelBusy && (!!modelProvider || !!modelName.trim()));
 
 	function defaultBase(provider: string): string {
@@ -238,6 +238,11 @@
 	}
 </script>
 
+<svelte:window
+	onkeydown={(e) => { if (e.key === 'Escape') modelOpen = false; }}
+	onclick={(e) => { if (modelOpen && !(e.target as Element).closest('.model-anchor')) modelOpen = false; }}
+/>
+
 <div class="wrap">
 	{#if listOpen}
 		<aside class="chats">
@@ -271,7 +276,7 @@
 						<div class="model-panel" role="dialog" aria-label="Model for this chat">
 							<p class="model-note">Only this chat uses this model. The workspace model stays as it is.</p>
 							<label>Provider
-								<select class="input" bind:value={modelProvider} onchange={pickProvider}>
+								<select class="input" value={modelProvider} onchange={(e) => { modelProvider = e.currentTarget.value; pickProvider(); }}>
 									<option value="">Workspace{ai.config?.provider ? ` (${ai.config.providers[ai.config.provider]?.label ?? ai.config.provider})` : ''}</option>
 									{#each Object.entries(ai.config?.providers ?? {}) as [id, p] (id)}
 										<option value={id}>{p.label}</option>
