@@ -336,6 +336,8 @@ class Chat(models.Model):
     pending = models.JSONField(null=True, blank=True, default=None)
     # {"granted": [scopes allowed for the rest of this chat], "mail_seen": bool}
     permissions = models.JSONField(default=dict, blank=True)
+    # This chat's own model choice: {provider, model, base_url}; empty means the workspace's (notes/ai.py).
+    ai_override = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

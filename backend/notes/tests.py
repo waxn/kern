@@ -1843,3 +1843,59 @@ class MonitorTests(TestCase):
         self.assertEqual(b.json()["tags"], [t2["id"]])
         self.c.delete(f"/api/tags/{t2['id']}")
         self.assertEqual(self.c.get(f"/api/web/{a['id']}").json()["tags"], [t1["id"]])
+
+
+class ChatModelTests(TestCase):
+    """Each chat can use its own model; the workspace's stays as it was."""
+
+    def setUp(self):
+        self.c = authed()
+        self.c.put("/api/ai/config", {"provider": "ollama", "model": "llama"}, format="json")
+        self.chat = self.c.post("/api/chats", {}, format="json").json()["id"]
+
+    def _turn(self, text="hi"):
+        from unittest import mock
+
+        sent = []
+
+        class Res:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
+
+        def fake(req, timeout=None):
+            sent.append(json.loads(req.data))
+            return Res()
+
+        with mock.patch("urllib.request.urlopen", fake):
+            r = self.c.post(f"/api/chats/{self.chat}/message", {"text": text}, format="json")
+        return r, sent
+
+    def test_a_chat_can_use_another_model_than_the_workspace(self):
+        r = self.c.patch(f"/api/chats/{self.chat}", {"ai": {"model": "qwen-72b"}}, format="json")
+        self.assertEqual((r.status_code, r.json()["ai"]), (200, {"model": "qwen-72b"}))
+        resp, sent = self._turn()
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(sent[0]["model"], "qwen-72b")
+        self.assertEqual(self.c.get("/api/ai/config").json()["model"], "llama")
+
+    def test_clearing_the_choice_goes_back_to_the_workspace_model(self):
+        self.c.patch(f"/api/chats/{self.chat}", {"ai": {"model": "qwen-72b"}}, format="json")
+        r = self.c.patch(f"/api/chats/{self.chat}", {"ai": None}, format="json")
+        self.assertEqual(r.json()["ai"], {})
+        _, sent = self._turn()
+        self.assertEqual(sent[0]["model"], "llama")
+
+    def test_a_provider_without_a_key_is_refused_with_a_reason(self):
+        r = self.c.patch(f"/api/chats/{self.chat}", {"ai": {"provider": "openai", "model": "gpt-x"}}, format="json")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("OpenAI is not set up yet", r.json()["detail"])
+        self.assertEqual(self.c.get(f"/api/chats/{self.chat}").json()["ai"], {})
+
+    def test_each_provider_keeps_its_own_key(self):
+        self.c.put("/api/ai/config", {"provider": "anthropic", "api_key": "sk-ant-test-123456789"}, format="json")
+        self.c.put("/api/ai/config", {"provider": "ollama", "model": "llama"}, format="json")
+        r = self.c.patch(f"/api/chats/{self.chat}", {"ai": {"provider": "anthropic", "model": "claude-opus-5-5"}}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["ai"], {"provider": "anthropic", "model": "claude-opus-5-5"})
+        self.assertNotIn("sk-ant", json.dumps(r.json()))

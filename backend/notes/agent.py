@@ -678,8 +678,8 @@ def pending_json(chat: Chat) -> dict | None:
 
 
 def chat_turn(chat: Chat, text: str, page_id=None, mail_ok=False, mail_thread=None) -> Chat:
-    cfg = ai.config()
-    if not ai.public_config()["configured"]:
+    cfg = ai.config_for_chat(chat.ai_override)
+    if not ai.is_ready(cfg):
         raise ai.AIError("The AI assistant is not set up yet. Choose a provider in Settings → AI.", 409)
     if chat.pending:
         # A new message instead of an answer: the waiting request counts as declined.
@@ -719,8 +719,8 @@ def answer_permission(chat: Chat, pending_id: str, decision: str, mail_ok=False)
         raise ai.AIError("That request is no longer waiting for an answer.", 410)
     if decision not in ("once", "chat", "deny"):
         raise ai.AIError("Answer with once, chat or deny.", 400)
-    cfg = ai.config()
-    if not ai.public_config()["configured"]:
+    cfg = ai.config_for_chat(chat.ai_override)
+    if not ai.is_ready(cfg):
         raise ai.AIError("The AI assistant is not set up yet. Choose a provider in Settings → AI.", 409)
     family = p["family"]
     if family != ("anthropic" if cfg["provider"] == "anthropic" else "openai"):
@@ -801,7 +801,7 @@ def _strip_web(messages: list) -> None:
 def _anthropic_loop(cfg: dict, run: Run, state: dict):
     import anthropic
 
-    key = ai._get("ai_secret").get("api_key", "")
+    key = ai.api_key(None, cfg["provider"])
     client = anthropic.Anthropic(api_key=key, timeout=300.0, max_retries=2)
     messages = state["messages"]
     use_fallbacks = cfg["model"] in ("claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-sonnet-5-5")
@@ -884,7 +884,7 @@ def _openai_loop(cfg: dict, run: Run, state: dict):
     import urllib.request
     import urllib.error
 
-    key = ai._get("ai_secret").get("api_key", "")
+    key = ai.api_key(None, cfg["provider"])
     messages = state["messages"]
     while state["steps"] < MAX_STEPS:
         state["steps"] += 1

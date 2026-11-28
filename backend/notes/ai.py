@@ -59,13 +59,27 @@ def has_override(app_slug: str) -> bool:
     return bool(_setting(_app_key(app_slug)).get("provider"))
 
 
-def api_key(app_slug: str | None = None) -> str:
-    """The key saved for the app, else the workspace key (a key is never copied to an app by itself)."""
+def _provider_secret_key(provider: str) -> str:
+    return f"ai_secret:{provider}"
+
+
+def api_key(app_slug: str | None = None, provider: str | None = None) -> str:
+    """The key for ``provider`` (default: the app's or the workspace's). An app's own key wins. Each
+    provider has its own saved key, so a chat can use another provider without its key being
+    borrowed. The older single workspace key still covers the workspace provider."""
     if app_slug:
         own = _setting(_app_secret_key(app_slug))
         if own.get("api_key"):
             return own["api_key"]
-    return _setting("ai_secret").get("api_key", "")
+    provider = provider or config(app_slug)["provider"]
+    if not provider:
+        return ""
+    own = _setting(_provider_secret_key(provider)).get("api_key", "")
+    if own:
+        return own
+    if provider == config()["provider"]:
+        return _setting("ai_secret").get("api_key", "")
+    return ""
 
 
 def config(app_slug: str | None = None) -> dict:
@@ -83,7 +97,7 @@ def public_config(app_slug: str | None = None) -> dict:
     cfg = config(app_slug)
     key = api_key(app_slug)
     p = cfg["provider"]
-    ready = bool(p) and bool(cfg["model"]) and (bool(key) or p not in NEEDS_KEY) and (p == "anthropic" or bool(cfg["base_url"]))
+    ready = is_ready(cfg, key)
     out = {
         **cfg, "configured": ready, "has_key": bool(key), "key_hint": key[-4:] if len(key) > 8 else "",
         "web_search": ready,
@@ -112,14 +126,64 @@ def save_config(data: dict, app_slug: str | None = None) -> dict:
     if new["base_url"] and not re.match(r"^https?://", new["base_url"]):
         raise AIError("The base URL must start with http:// or https://.")
     Setting.objects.update_or_create(key=key, defaults={"value": new})
-    secret_key = _app_secret_key(app_slug) if app_slug else "ai_secret"
+    if app_slug:
+        secret_key = _app_secret_key(app_slug)
+        legacy = False
+    else:
+        secret_key = _provider_secret_key(provider) if provider else "ai_secret"
+        legacy = provider == current.get("provider")  # the key saved before keys were per provider
     if "api_key" in data:
         key_val = str(data["api_key"] or "").strip()
         if key_val:
             Setting.objects.update_or_create(key=secret_key, defaults={"value": {"api_key": key_val}})
     if data.get("clear_key"):
         Setting.objects.filter(key=secret_key).delete()
+        if legacy and not app_slug:
+            Setting.objects.filter(key="ai_secret").delete()
     return public_config(app_slug)
+
+
+def is_ready(cfg: dict, key: str | None = None) -> bool:
+    """Whether a provider config (provider, model, base_url) can be called right now."""
+    p = cfg.get("provider")
+    if not p or not cfg.get("model"):
+        return False
+    if p == "anthropic":
+        return bool(key if key is not None else api_key(None, p))
+    if not cfg.get("base_url"):
+        return False
+    return p not in NEEDS_KEY or bool(key if key is not None else api_key(None, p))
+
+
+def config_for_chat(override: dict | None) -> dict:
+    """The provider, model and address one chat uses: its own choice where it made one, else the
+    workspace's. A chat may pick any provider; its key is the one saved for that provider."""
+    base = config()
+    o = override or {}
+    p = o.get("provider") or base["provider"]
+    if p == base["provider"]:
+        return {"provider": p, "model": o.get("model") or base["model"], "base_url": o.get("base_url") or base["base_url"]}
+    d = PROVIDERS.get(p, {"model": "", "base_url": ""})
+    return {"provider": p, "model": o.get("model") or d["model"], "base_url": o.get("base_url") or d["base_url"]}
+
+
+def chat_override(data: dict | None) -> dict:
+    """Validate a chat's model choice from the browser: {provider, model, base_url}; empty means the workspace's."""
+    data = data or {}
+    p = str(data.get("provider") or "").strip()
+    if p and p not in PROVIDERS:
+        raise AIError("Unknown provider.")
+    model = str(data.get("model") or "").strip()[:200]
+    base_url = str(data.get("base_url") or "").strip().rstrip("/")[:500]
+    if base_url and not re.match(r"^https?://", base_url):
+        raise AIError("The base URL must start with http:// or https://.")
+    out = {k: v for k, v in {"provider": p, "model": model, "base_url": base_url}.items() if v}
+    if out:
+        resolved = config_for_chat(out)
+        if not is_ready(resolved, api_key(None, resolved["provider"])):
+            name = PROVIDERS.get(resolved["provider"], {}).get("label", "That provider")
+            raise AIError(f"{name} is not set up yet. Add its API key in Settings → AI first, or pick a provider that is.", 409)
+    return out
 
 
 # -------------------------------------------------------------- providers
@@ -134,7 +198,7 @@ def list_models(provider: str, base_url: str = "", key_value: str = "", app_slug
     provider = provider if provider in PROVIDERS else ""
     if not provider:
         raise AIError("Choose a provider first.")
-    key = key_value or api_key(app_slug)
+    key = key_value or api_key(app_slug, provider)
     if provider == "anthropic":
         url = "https://api.anthropic.com/v1/models?limit=1000"
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}

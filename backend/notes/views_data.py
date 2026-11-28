@@ -411,7 +411,7 @@ from .models import Chat  # noqa: E402
 
 def chat_json(c: Chat, full=False) -> dict:
     out = {"id": str(c.id), "title": c.title or "New chat", "updated_at": c.updated_at.isoformat(),
-           "created_at": c.created_at.isoformat()}
+           "created_at": c.created_at.isoformat(), "ai": dict(c.ai_override or {})}
     if full:
         out["messages"] = c.transcript
         out["pending"] = agent.pending_json(c)
@@ -448,8 +448,15 @@ def chat_detail(request, chat_id):
         c.delete()
         return Response(status=204)
     if request.method == "PATCH":
-        c.title = str(request.data.get("title") or "")[:200]
-        c.save(update_fields=["title"])
+        if "title" in request.data:
+            c.title = str(request.data.get("title") or "")[:200]
+        if "ai" in request.data:
+            # This chat's own model; null or {} goes back to the workspace's.
+            try:
+                c.ai_override = ai_mod.chat_override(request.data.get("ai"))
+            except ai_mod.AIError as e:
+                return _ai_error(e)
+        c.save(update_fields=["title", "ai_override", "updated_at"])
     return Response(chat_json(c, True))
 
 
