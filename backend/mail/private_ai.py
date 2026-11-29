@@ -279,7 +279,8 @@ REASON: one short plain sentence (under 20 words) saying why.
 Tabs: primary is mail from real people and anything personal or important; promotions is marketing, offers and
 newsletters; social is social-network notifications (friend requests, comments, follows); updates is receipts,
 orders, shipping, bills, statements, account and security notices, and automatic alerts; forums is mailing
-lists and discussion groups. Pick a tab even for junk."""
+lists and discussion groups. Pick a tab even for junk.
+The owner's own rules, when given with the email, always beat these general categories."""
 
 TABS = ("primary", "promotions", "social", "updates", "forums")
 
@@ -334,6 +335,17 @@ def rules_text(c: dict | None = None) -> str:
     return "\n".join(x for x in ((c.get("guidance") or "").strip(), "\n".join(c.get("learned") or [])) if x)
 
 
+def split_rules(rules: str, from_addr: str) -> tuple[list[str], list[str]]:
+    """The owner's rule lines split into those that name this sender's address and all the others."""
+    addr = (from_addr or "").strip().lower()
+    mine, other = [], []
+    for line in (x.strip() for x in (rules or "").splitlines()):
+        if not line:
+            continue
+        (mine if addr and addr in line.lower() else other).append(line)
+    return mine, other
+
+
 def classify(message, body_text: str, *, test: bool = False, timeout: int | None = None) -> tuple[str, str] | None:
     """("junk" | "inbox" | "unclear", why), or None when the endpoint is off (or was a moment ago)."""
     who = {"from": message.from_addr, "subject": (message.subject or "")[:120]}
@@ -345,13 +357,24 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
         return None
     c = _cfg()
     snippet = " ".join((body_text or "").split())[:BODY_CHARS]
-    rules = rules_text(c)
     # The owner's rules go in the user turn, right before the email: a small model weighs what is
-    # closest to the mail more than a long system prompt's general categories.
-    rules_part = (f"The owner's rules, which override the general guidance above. If a rule names this sender "
-                  f"or subject, follow it:\n{rules}\n\n") if rules else ""
+    # closest to the mail more than a long system prompt's general categories. Rules that name this
+    # sender come first and are spelled out as the deciding factor; the rest follow as general notes.
+    mine, other = split_rules(rules_text(c), message.from_addr)
+    rules_part = ""
+    if mine:
+        rules_part += (f"THE OWNER HAS ALREADY TOLD YOU WHAT TO DO WITH MAIL FROM THIS SENDER ({message.from_addr}). "
+                       "These rules decide the verdict and beat the general guidance:\n" + "\n".join(mine) + "\n"
+                       "Read them as the owner correcting an earlier placement. Wanting less of this mail (useless, "
+                       "unwanted, don't show it, don't approve it, stop, junk, spam) means VERDICT: junk. Wanting it "
+                       "kept (important, needed, keep, should be in the inbox) means VERDICT: inbox. Do not overrule "
+                       "them because the mail looks like an account alert, notification or update, and quote only "
+                       "rules written above in your REASON.\n\n")
+    if other:
+        rules_part += ("Other rules from the owner, which override the general guidance. Apply any that fit this "
+                       "email:\n" + "\n".join(other) + "\n\n")
     prompt = (rules_part + f"From: {message.from_name} <{message.from_addr}>\nSubject: {message.subject}\n\n{snippet}\n\n"
-              "Reply in the two-line format.")
+              "Reply in the three-line format.")
     meta: dict = {}
     try:
         answer = complete(SORT_SYSTEM, prompt, max_tokens=int(c.get("max_tokens") or DEFAULT_TOKENS), meta=meta,

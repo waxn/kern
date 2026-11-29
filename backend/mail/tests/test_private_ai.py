@@ -405,3 +405,26 @@ def test_judging_before_delivery_has_a_time_budget(loaded, on, reachable, engine
     assert len(asked) == 1
     assert Message.objects.get(message_id="pa41@stranger.test").pipeline["private-sort"] == 0
     assert Message.objects.get(message_id="pa42@stranger.test").folder.role == FolderRole.INBOX
+
+
+def test_rules_naming_the_sender_come_first_and_say_how_to_read_them(loaded, on, api, monkeypatch):
+    """Learned rules that only say "useless" or "don't approve" still reach the model as a verdict-deciding block."""
+    c = private_ai._cfg()
+    c["learned"] = [
+        '- About mail from LinkedIn <notifications-noreply@linkedin.com> (like "You have 2 new messages"), '
+        "which you put in the Inbox: These are just useless please dont approve them for now",
+        '- About mail from Railway <hello@notify.railway.app> (like "Deployment crashed"), which you put in the Inbox: '
+        "These railway notifications are useless bc i dont use railway",
+    ]
+    private_ai._save(c)
+    prompts = []
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: prompts.append(p) or "VERDICT: junk\nREASON: Rule.")
+    m = Message.objects.filter(folder__role=FolderRole.INBOX).first()
+    m.from_addr, m.from_name, m.subject = "hello@notify.railway.app", "Railway", "Deployment crashed for roamly"
+    private_ai.classify(m, "Your deployment crashed")
+    p = prompts[-1]
+    assert "ALREADY TOLD YOU" in p and "means VERDICT: junk" in p
+    head = p[:p.index("From:")]
+    assert "railway notifications are useless" in head.split("Other rules")[0]
+    assert "linkedin.com" not in head.split("Other rules")[0]  # the LinkedIn rule is only a general note here
+    assert "notifications-noreply@linkedin.com" in head.split("Other rules")[1]
