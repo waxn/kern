@@ -17,21 +17,22 @@ def sort_existing_inbox(apps, schema_editor):
     Message = apps.get_model("mail", "Message")
     ThreadFolder = apps.get_model("mail", "ThreadFolder")
     Correspondent = apps.get_model("mail", "Correspondent")
-    wrote = set(Correspondent.objects.filter(sent_count__gt=0).values_list("address", flat=True))
+    db = schema_editor.connection.alias  # the tenant router has no user during a migration
+    wrote = set(Correspondent.objects.using(db).filter(sent_count__gt=0).values_list("address", flat=True))
     newest: dict[tuple[int, int], tuple] = {}
-    qs = Message.objects.filter(folder__role="inbox", thread__isnull=False).only(
+    qs = Message.objects.using(db).filter(folder__role="inbox", thread__isnull=False).only(
         "id", "from_addr", "subject", "headers", "folder_id", "thread_id", "sort_date")
     for m in qs.iterator(chunk_size=500):
         got = None if m.from_addr in wrote else scan(m.from_addr, m.subject, m.headers or {})
         cat = got[0] if got else ""
         if cat:
-            Message.objects.filter(pk=m.pk).update(category=cat)
+            Message.objects.using(db).filter(pk=m.pk).update(category=cat)
         key = (m.folder_id, m.thread_id)
         if key not in newest or (m.sort_date, m.id) > newest[key][0]:
             newest[key] = ((m.sort_date, m.id), cat)
     for (fid, tid), (_, cat) in newest.items():
         if cat:
-            ThreadFolder.objects.filter(folder_id=fid, thread_id=tid).update(category=cat)
+            ThreadFolder.objects.using(db).filter(folder_id=fid, thread_id=tid).update(category=cat)
 
 
 class Migration(migrations.Migration):
