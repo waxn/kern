@@ -30,7 +30,7 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 30s
+      start_period: 300s  # first boot after an update can spend minutes in kern_boot (migrations) before gunicorn listens
       start_interval: 2s
 
   # Keeps every connected mailbox in sync (Settings → Mail): IMAP IDLE for new mail,
