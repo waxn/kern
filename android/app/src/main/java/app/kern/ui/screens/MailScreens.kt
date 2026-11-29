@@ -236,6 +236,8 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var unreadOnly by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(ctx.app.settings.mailTab) }
+    var tabs by remember { mutableStateOf<Map<String, app.kern.data.MailTab>>(emptyMap()) }
     val threads = remember { mutableStateListOf<MailThread>() }
     var next by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
