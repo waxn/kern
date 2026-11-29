@@ -91,6 +91,14 @@ class Api(context: Context, private val settings: Settings) {
         .writeTimeout(120, TimeUnit.SECONDS)
         .build()
 
+    /** Mail pictures: the same session, plus a disk cache so a picture is fetched once (the server marks them cacheable). */
+    val imageHttp: OkHttpClient by lazy {
+        http.newBuilder()
+            .cache(okhttp3.Cache(java.io.File(context.cacheDir, "mail-img"), 50L * 1024 * 1024))
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val _signedOut = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val signedOut = _signedOut.asSharedFlow()
 

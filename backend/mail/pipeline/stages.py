@@ -181,6 +181,29 @@ class SpamFilterStage(Stage):
         spamfilter.log.info("spam filter (%s) moved message %s to Junk", got[0], m.pk)
 
 
+class CategoryStage(Stage):
+    """Inbox tabs by the normal scan (mail/categorize.py): rules over the sender, list headers and
+    subject. Runs on every Inbox message, a first sync's backlog included, so the tabs are full from the
+    start. Mail from anyone you have written to stays Primary. The private model, when on, decides after
+    this stage and its answer replaces this one."""
+
+    name = "category"
+    version = 1
+
+    def applies(self, ctx: Context) -> bool:
+        return not ctx.from_me and ctx.message.folder.role == FolderRole.INBOX
+
+    def run(self, ctx: Context) -> None:
+        from .. import categorize, private_ai
+
+        m = ctx.message
+        if private_ai.wrote_to(m.from_addr):
+            categorize.apply(m, "", "You have written to this sender.", "rules")
+            return
+        got = categorize.scan(m.from_addr, m.subject, ctx.parsed.headers or {})
+        categorize.apply(m, *(got or ("", "")), "rules")
+
+
 class PrivateSortStage(Stage):
     """Your private model (mail/private_ai.py) sorts new mail before you hear about it. Ingest asks it
     before the mail is stored (see ingest.py); this stage files the answer: junk moves to Junk and never
@@ -206,6 +229,11 @@ class PrivateSortStage(Stage):
             return PENDING  # the model was off or busy: the sorting thread asks it later
         verdict, why = got
         private_ai.record(m, verdict, why)
+        cat = getattr(got, "category", None)
+        if cat is not None and verdict != "junk":
+            from .. import categorize
+
+            categorize.apply(m, cat, why, "private-model")
         if verdict == "junk":
             actions.move_messages([m], actions.role_folder(FolderRole.JUNK))
         return None

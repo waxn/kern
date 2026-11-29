@@ -16,7 +16,7 @@ from django.utils.http import content_disposition_header
 
 from .. import mute as mute_mod
 from .. import preferences as prefs_mod
-from .. import actions, followups, imgproxy, labels as labels_mod, parsing, private_ai, risk, sanitize, search, sending, snooze, spam, store
+from .. import actions, categorize, followups, imgproxy, labels as labels_mod, parsing, private_ai, risk, sanitize, search, sending, snooze, spam, store
 from ..identity import my_addresses
 from ..models import (
     Attachment, BlockRule, Correspondent, Draft, DraftStatus, Folder, FolderRole, Label, Message,
@@ -324,8 +324,16 @@ def folders(request):
     )
     fs = sorted(Folder.objects.filter(selectable=True), key=lambda f: (ROLE_ORDER.get(f.role, 7), f.name.lower()))
     starred = Thread.objects.filter(starred=True).count()
+    inbox = next((f for f in fs if f.role == FolderRole.INBOX), None)
+    tabs = {c or "primary": {"unread": 0, "total": 0} for c in ("", *categorize.CATEGORIES)}
+    if inbox is not None:
+        for cat, n, u in (ThreadFolder.objects.filter(folder=inbox).values("category")
+                          .annotate(n=Count("id"), u=Count("id", filter=Q(unread=True))).values_list("category", "n", "u")):
+            if (cat or "primary") in tabs:
+                tabs[cat or "primary"] = {"unread": u, "total": n}
     return {
         "folders": [folder_json(f, unread.get(f.id, 0), totals.get(f.id, 0)) for f in fs],
+        "tabs": tabs,
         "labels": [label_json(lb) for lb in Label.objects.all()],
         "starred": starred,
     }
@@ -402,9 +410,19 @@ def resolve_view(view: str) -> str:
     return view
 
 
-def _folder_page(fid: int | None, unread_only: bool, cursor: str | None, limit: int) -> list[Thread]:
+def tab_of(value) -> str | None:
+    """The Inbox tab a request asks for: "" for Primary, a category name, or None for no tab filter."""
+    v = str(value or "").strip().lower()
+    if v == "primary":
+        return ""
+    return v if v in categorize.CATEGORIES else None
+
+
+def _folder_page(fid: int | None, unread_only: bool, cursor: str | None, limit: int, tab: str | None = None) -> list[Thread]:
     """A folder's conversations, newest first, read from the ThreadFolder index."""
     rows = ThreadFolder.objects.filter(folder_id=fid)
+    if tab is not None:
+        rows = rows.filter(category=tab)
     if unread_only:
         rows = rows.filter(unread=True)
     if cursor:
@@ -441,9 +459,11 @@ def _thread_queryset(view: str, q: str):
     raise ApiError("Unknown view.")
 
 
-def _view_total(view: str, q: str, unread_only: bool) -> int:
+def _view_total(view: str, q: str, unread_only: bool, tab: str | None = None) -> int:
     if view.startswith("folder:") and not q:
         rows = ThreadFolder.objects.filter(folder_id=int_or_none(view.split(":", 1)[1]))
+        if tab is not None:
+            rows = rows.filter(category=tab)
         return (rows.filter(unread=True) if unread_only else rows).count()
     qs = _thread_queryset(view, q)
     if unread_only:
@@ -474,6 +494,7 @@ def threads(request):
     view = resolve_view(request.GET.get("view", ""))
     q = request.GET.get("q", "").strip()[:500]
     unread_only = request.GET.get("unread") == "1"
+    tab = None if q else tab_of(request.GET.get("category"))  # Inbox tabs; a search looks everywhere
     cursor = request.GET.get("cursor")
     by_relevance = bool(q) and request.GET.get("sort") == "relevance"
     next_cursor = None
@@ -492,7 +513,7 @@ def threads(request):
         total = len(ranked) if not cursor else None
     else:
         if view.startswith("folder:") and not q:
-            page = _folder_page(int_or_none(view.split(":", 1)[1]), unread_only, cursor, PAGE + 1)
+            page = _folder_page(int_or_none(view.split(":", 1)[1]), unread_only, cursor, PAGE + 1, tab)
         else:
             qs = _thread_queryset(view, q)
             if unread_only:
@@ -506,7 +527,7 @@ def threads(request):
         page = page[:PAGE]
         next_cursor = f"{page[-1].last_date.isoformat()}|{page[-1].id}" if more and page[-1].last_date else None
         # How many there are in all ("Select all 1,234 conversations"): first page only.
-        total = None if cursor else (len(page) if not more else _view_total(view, q, unread_only))
+        total = None if cursor else (len(page) if not more else _view_total(view, q, unread_only, tab))
     return {"threads": _threads_json(page, q), "next": next_cursor, "total": total}
 
 
@@ -584,10 +605,12 @@ THREAD_ACTIONS = {"read", "unread", "star", "unstar", "archive", "trash", "move"
 MAX_BULK = 20000
 
 
-def _view_thread_ids(view: str, q: str, unread_only: bool) -> list[int]:
+def _view_thread_ids(view: str, q: str, unread_only: bool, tab: str | None = None) -> list[int]:
     view = resolve_view(view) if view else view
     if view.startswith("folder:") and not q:
         rows = ThreadFolder.objects.filter(folder_id=int_or_none(view.split(":", 1)[1]))
+        if tab is not None:
+            rows = rows.filter(category=tab)
         if unread_only:
             rows = rows.filter(unread=True)
         return list(rows.order_by("-last_date").values_list("thread_id", flat=True)[:MAX_BULK])
@@ -608,7 +631,8 @@ def thread_actions(request):
         # "Select all N conversations in this view" (not just the loaded page).
         if action in ("delete_forever", "snooze", "move", "spam"):
             raise ApiError("Select conversations one page at a time for this action.")
-        ids = _view_thread_ids(str(scope.get("view", "")), str(scope.get("q", ""))[:500], bool(scope.get("unread")))
+        ids = _view_thread_ids(str(scope.get("view", "")), str(scope.get("q", ""))[:500], bool(scope.get("unread")),
+                               tab_of(scope.get("category")))
     else:
         ids = ids_of(data.get("ids"))
     context = Folder.objects.filter(pk=int_or_none(data.get("context"))).first() if data.get("context") else None
@@ -729,9 +753,11 @@ def message_body(request, pk: int):
     raw = store.get(m.blob_id)
     pm = parsing.parse_message(raw)
     trusted = TrustedImageSender.objects.filter(address=m.from_addr).exists()
-    load = request.GET.get("images") == "1" or trusted or bool(prefs_mod.get()["load_images"])
+    # images=auto: the phone app's default (like Gmail, pictures just show, through the proxy).
+    asked = request.GET.get("images")
+    load = asked in ("1", "auto") or trusted or bool(prefs_mod.get()["load_images"])
     # Never auto-load images for risky mail, even from a "trusted" sender.
-    if m.risk_level == "high" and request.GET.get("images") != "1":
+    if m.risk_level == "high" and asked != "1":
         load = False
     cid_map = {a.content_id: a.id for a in m.attachments.all() if a.content_id}
     # colors=dark|light fits the email to Kern's page in that theme; anything else: as sent.
@@ -868,6 +894,8 @@ def image_proxy(request):
     resp = HttpResponse(fetched.body, content_type=fetched.content_type)
     resp["Content-Security-Policy"] = "sandbox; default-src 'none'"
     resp["X-Content-Type-Options"] = "nosniff"
+    # The URL is signed and its picture never changes under it: let the phone/browser keep it.
+    resp["Cache-Control"] = "private, max-age=604800, immutable"
     return resp
 
 

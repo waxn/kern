@@ -7,7 +7,21 @@ import { route, navigate } from './router.svelte.js';
 import { inverseOf as undoInverse } from './undo.js';
 
 export const info = $state({ address: '', fromName: '', undoSeconds: 8, worker: { state: 'offline' }, pendingOps: 0, failedOps: 0, maxAttachmentBytes: 0 });
-export const mailbox = $state({ folders: [], labels: [], starred: 0, loaded: false });
+export const mailbox = $state({ folders: [], labels: [], starred: 0, loaded: false, tabs: null });
+// The Inbox's tabs (Primary, Promotions, ...): 'all' shows everything. Kept on this device.
+export const TABS = [['all', 'All'], ['primary', 'Primary'], ['promotions', 'Promotions'], ['social', 'Social'], ['updates', 'Updates'], ['forums', 'Forums']];
+let savedTab = 'all';
+try { savedTab = localStorage.getItem('kern.mail.tab') || 'all'; } catch { /* private window */ }
+if (!TABS.some(([k]) => k === savedTab)) savedTab = 'all';
+export const tab = $state({ current: savedTab });
+export function setTab(t) {
+  tab.current = t;
+  try { localStorage.setItem('kern.mail.tab', t); } catch { /* ignore */ }
+}
+// The tab to ask the server for: only the Inbox has tabs.
+export function activeTab(view = route.view) {
+  return view === 'inbox' && tab.current !== 'all' ? tab.current : undefined;
+}
 // selectedAll: every conversation in the view is selected, not only the loaded ones.
 export const list = $state({ key: '', threads: [], next: null, total: null, loading: false, error: '', selected: new Set(), selectedAll: false, focusIndex: -1, unreadOnly: false, checkedAt: 0, sort: 'date' });
 export const current = $state({ thread: null, messages: [], packages: [], scheduled: [], tasks: [], loading: false, error: '' });
@@ -223,6 +237,7 @@ function applyFolders(data) {
   mailbox.folders = data.folders;
   mailbox.labels = data.labels;
   mailbox.starred = data.starred;
+  mailbox.tabs = data.tabs || null;
   mailbox.loaded = true;
 }
 if (typeof window !== 'undefined') {
@@ -239,7 +254,7 @@ if (typeof window !== 'undefined') {
 export async function loadFolders() {
   const data = await api.get('/folders');
   applyFolders(data);
-  writeCache('folders', { folders: data.folders, labels: data.labels, starred: data.starred });
+  writeCache('folders', { folders: data.folders, labels: data.labels, starred: data.starred, tabs: data.tabs });
 }
 
 export function folderByRole(role) {
@@ -289,7 +304,7 @@ export function viewTitle(view = route.view) {
 }
 
 function listKey() {
-  return route.view === 'search' ? 'search:' + route.q + ':' + list.sort + (list.unreadOnly ? ':unread' : '') : 'view:' + route.view + (list.unreadOnly ? ':unread' : '');
+  return route.view === 'search' ? 'search:' + route.q + ':' + list.sort + (list.unreadOnly ? ':unread' : '') : 'view:' + route.view + (activeTab() ? ':tab-' + activeTab() : '') + (list.unreadOnly ? ':unread' : '');
 }
 
 let listSeq = 0;
@@ -317,7 +332,7 @@ export async function loadThreads({ more = false, quiet = false } = {}) {
   try {
     const params = route.view === 'search'
       ? { q: route.q, sort: list.sort === 'relevance' ? 'relevance' : undefined, unread: list.unreadOnly ? 1 : undefined }
-      : { view, unread: list.unreadOnly ? 1 : undefined };
+      : { view, unread: list.unreadOnly ? 1 : undefined, category: activeTab() };
     if (more && list.next) params.cursor = list.next;
     const data = await api.get('/threads', params);
     if (seq !== listSeq) return;
@@ -412,7 +427,7 @@ function patchListLocal(ids, action) {
 
 // "Select all N conversations in <view>": the server applies it to the whole view.
 export async function viewAction(action) {
-  const scope = route.view === 'search' ? { view: 'all', q: route.q, unread: list.unreadOnly } : { view: listView(), unread: list.unreadOnly };
+  const scope = route.view === 'search' ? { view: 'all', q: route.q, unread: list.unreadOnly } : { view: listView(), unread: list.unreadOnly, category: activeTab() };
   const ids = list.threads.map((t) => t.id);
   patchListLocal(ids, action);
   list.selected = new Set();

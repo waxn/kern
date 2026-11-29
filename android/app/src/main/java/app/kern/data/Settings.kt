@@ -147,6 +147,11 @@ class Settings(context: Context) {
         get() = p.getString("mail_inbox", null)
         set(v) = p.edit().putString("mail_inbox", v).apply()
 
+    /** The Inbox tab last shown: "all", "primary", "promotions", "social", "updates" or "forums". */
+    var mailTab: String
+        get() = p.getString("mail_tab", "all") ?: "all"
+        set(v) = p.edit().putString("mail_tab", v).apply()
+
     var recentSearches: List<String>
         get() = p.getString("recent_searches", "")!!.split("\n").filter { it.isNotBlank() }
         set(v) = p.edit().putString("recent_searches", v.take(8).joinToString("\n")).apply()

@@ -55,21 +55,22 @@ jobs:
         run: |
           ver="${GITHUB_REF_NAME#android-v}"
           [ "$GITHUB_REF_TYPE" = tag ] || ver="${GITHUB_SHA::7}"
-          mkdir -p dist
+          mkdir -p dist dist/debug
           cp app/build/outputs/apk/kern/release/app-kern-release.apk "dist/kern-$ver.apk"
-          cp app/build/outputs/apk/kern/debug/app-kern-debug.apk "dist/kern-$ver-debug.apk"
+          cp app/build/outputs/apk/kern/debug/app-kern-debug.apk "dist/debug/kern-$ver-debug.apk"
           cp app/build/outputs/apk/mail/release/app-mail-release.apk "dist/kern-mail-$ver.apk"
-          cp app/build/outputs/apk/mail/debug/app-mail-debug.apk "dist/kern-mail-$ver-debug.apk"
+          cp app/build/outputs/apk/mail/debug/app-mail-debug.apk "dist/debug/kern-mail-$ver-debug.apk"
           ls -la dist
 
       - uses: actions/upload-artifact@v4
         with:
           name: kern-android
-          path: android/dist/*.apk
+          path: android/dist/**/*.apk
           if-no-files-found: error
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/android-v')
         uses: softprops/action-gh-release@v2
         with:
+          # The release-signed APKs only: the debug builds (dist/debug/) stay in the run's artifacts.
           files: android/dist/*.apk

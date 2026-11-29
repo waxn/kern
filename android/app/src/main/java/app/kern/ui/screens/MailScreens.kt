@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -141,6 +142,49 @@ import java.time.ZonedDateTime
 
 private val ROLE_ORDER = listOf("inbox", "starred", "snoozed", "drafts", "sent", "archive", "all", "junk", "trash")
 
+/** A folder chip in the Gmail style: 36dp tall, 14sp, filled when selected, outlined otherwise. */
+@Composable
+private fun FolderChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val k = kern
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+    Box(
+        Modifier.heightIn(min = 36.dp).clip(shape)
+            .background(if (selected) k.tint(k.accent) else androidx.compose.ui.graphics.Color.Transparent)
+            .border(1.dp, if (selected) k.accent.copy(alpha = 0.5f) else k.border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) k.accent else k.text2, maxLines = 1)
+    }
+}
+
+private val INBOX_TABS = listOf("all" to "All", "primary" to "Primary", "promotions" to "Promotions",
+    "social" to "Social", "updates" to "Updates", "forums" to "Forums")
+
+/** Gmail's Inbox tabs: Primary, Promotions, Social, Updates, Forums (plus All), each with its unread count. */
+@Composable
+private fun InboxTabs(selected: String, counts: Map<String, app.kern.data.MailTab>, onPick: (String) -> Unit) {
+    val k = kern
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+        INBOX_TABS.forEach { (key, label) ->
+            val on = key == selected
+            val n = if (key == "all") 0 else counts[key]?.unread ?: 0
+            Column(Modifier.clickable { onPick(key) }.padding(horizontal = 14.dp).heightIn(min = 44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.heightIn(min = 41.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (on) k.accent else k.text2, maxLines = 1)
+                    if (n > 0) Text(if (n > 99) "99+" else "$n", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = k.accent,
+                        modifier = Modifier.padding(start = 6.dp))
+                }
+                Box(Modifier.height(3.dp).fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                    .background(if (on) k.accent else androidx.compose.ui.graphics.Color.Transparent))
+            }
+        }
+    }
+}
+
 /** Shown instead of mail when something is missing. Null when mail can be used. */
 @Composable
 private fun MailGate(ws: Workspace, status: MailStatus): Boolean {
@@ -213,16 +257,18 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     /** Loads the list (or its next page); [counts] also refreshes the folders and their unread numbers. */
     suspend fun load(more: Boolean = false, counts: Boolean = false) {
         val asked = Triple(view, unreadOnly, query.takeIf { searching && it.isNotBlank() })
-        // False once another folder, filter or search was picked while this was on its way.
-        fun current() = asked == Triple(view, unreadOnly, query.takeIf { searching && it.isNotBlank() })
+        val askedTab = if (view == "inbox" && !searching && tab != "all") tab else null
+        // False once another folder, tab, filter or search was picked while this was on its way.
+        fun current() = asked == Triple(view, unreadOnly, query.takeIf { searching && it.isNotBlank() }) &&
+            askedTab == (if (view == "inbox" && !searching && tab != "all") tab else null)
         try {
             val r = kotlinx.coroutines.coroutineScope {
-                val f = if (folders.isEmpty() || counts) async { runCatching { ws.kern.mailFolders().folders }.getOrNull() } else null
+                val f = if (folders.isEmpty() || counts) async { runCatching { ws.kern.mailFolders() }.getOrNull() } else null
                 val t = async {
                     ws.kern.mailThreads(apiView(view), q = asked.third, cursor = if (more) next else null,
-                        unread = unreadOnly && !searching && view !in setOf("snoozed", "sent", "drafts"))
+                        unread = unreadOnly && !searching && view !in setOf("snoozed", "sent", "drafts"), category = askedTab)
                 }
-                f?.await()?.let { folders = it }
+                f?.await()?.let { folders = it.folders; tabs = it.tabs }
                 t.await()
             }
             if (!current()) return
@@ -232,7 +278,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
             threads.addAll(r.threads.filter { shown.add(it.id) })
             next = r.next
             error = null
-            if (!more && view == "inbox" && !searching && !unreadOnly) runCatching {
+            if (!more && view == "inbox" && !searching && !unreadOnly && askedTab == null) runCatching {
                 ctx.app.settings.mailInboxCache = app.kern.data.KernJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(MailThread.serializer()), r.threads)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -249,7 +295,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     LaunchedEffect(Unit) {
         status = runCatching { ws.kern.mailStatus() }.getOrElse { error = it.message; null }
     }
-    LaunchedEffect(status, view, unreadOnly) {
+    LaunchedEffect(status, view, unreadOnly, tab) {
         val s = status ?: return@LaunchedEffect
         if (s.twoFactor.enabled && s.twoFactor.sessionVerified && (s.connected || !s.account?.str("address").isNullOrBlank())) {
             loading = true
@@ -405,8 +451,8 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                 MailGate(ws, s) -> {}
                 else -> {
                     if (!searching) {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val chips = ROLE_ORDER.mapNotNull { r ->
                                 when (r) {
                                     "starred" -> "starred" to "Starred"
@@ -415,7 +461,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                 }
                             } + folders.filter { it.role.isBlank() }.map { "f${it.id}" to it.displayName }
                             chips.forEach { (v, label) ->
-                                Pill(label, if (v == view) kern.accent else kern.text2, onClick = {
+                                FolderChip(label, v == view, onClick = {
                                     pinned = true
                                     if (v != view) {
                                         // Not the last folder's mail under this one's name while it loads.
@@ -425,7 +471,15 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                     }
                                 })
                             }
-                            Pill("Packages" + if (parcels.isNotEmpty()) " ${parcels.size}" else "", kern.text2, onClick = { nav.go("mail/packages") })
+                            FolderChip("Packages" + if (parcels.isNotEmpty()) " ${parcels.size}" else "", false, onClick = { nav.go("mail/packages") })
+                        }
+                    }
+                    if (!searching && view == "inbox") InboxTabs(tab, tabs) { t ->
+                        if (t != tab) {
+                            threads.clear(); next = null; error = null; loading = true
+                            if (t == "all") cachedInbox()?.let { threads.addAll(it) }
+                            tab = t
+                            ctx.app.settings.mailTab = t
                         }
                     }
                     PullToRefreshBox(
@@ -1392,7 +1446,14 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
         // again when the page lays out later: the email came out empty or cut short. So the view
         // is sized from the page's own content height, read after the page (and its pictures) load.
         var heightPx by remember { mutableIntStateOf(0) }
+        var pendingLink by remember { mutableStateOf<String?>(null) }
         val density = LocalDensity.current.density
+        pendingLink?.let { url ->
+            LinkConfirm(url, onBack = { pendingLink = null }, onContinue = {
+                pendingLink = null
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            })
+        }
         // Read the page's height again whenever it may have grown: as it lays out, and as each picture
         // finishes loading (a picture has no height until then, so the page gets taller).
         fun measure(v: WebView) { heightPx = (v.contentHeight * v.scale).toInt() }
@@ -1419,9 +1480,8 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
 
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val u = request.url
-                        if (u.scheme in setOf("http", "https", "mailto")) {
-                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        }
+                        // Never open straight away: the person sees where it goes first (the text of a link can lie).
+                        if (u.scheme in setOf("http", "https", "mailto")) pendingLink = u.toString()
                         return true
                     }
 
@@ -1435,7 +1495,7 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                         if (!ours) return refused()
                         return try {
                             val url = api.base + path + (u.encodedQuery?.let { "?$it" } ?: "")
-                            val res = api.http.newCall(okhttp3.Request.Builder().url(url).header("Accept", "image/*").build()).execute()
+                            val res = api.imageHttp.newCall(okhttp3.Request.Builder().url(url).header("Accept", "image/*").build()).execute()
                             val type = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() ?: ""
                             if (!res.isSuccessful || !type.startsWith("image/") || type.contains("svg")) {
                                 res.close(); refused()
@@ -1458,6 +1518,30 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
             }
         }, modifier = Modifier.fillMaxWidth().height(if (heightPx > 0) (heightPx / density).dp else 120.dp))
     }
+}
+
+/** Shown before a link in an email opens: its real destination (host first), then Continue or Back. */
+@Composable
+private fun LinkConfirm(url: String, onBack: () -> Unit, onContinue: () -> Unit) {
+    val k = kern
+    val uri = android.net.Uri.parse(url)
+    val mail = uri.scheme == "mailto"
+    val host = if (mail) uri.schemeSpecificPart.substringBefore('?') else (uri.host ?: url)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onBack,
+        containerColor = k.surface,
+        title = { Text(if (mail) "Write to this address?" else "Open this link?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(host, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = k.text)
+                if (!mail) Text(url.take(600) + if (url.length > 600) "…" else "", fontSize = 12.5.sp, lineHeight = 17.sp, color = k.text2,
+                    modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
+                if (uri.scheme == "http") Text("Not encrypted (http).", fontSize = 12.5.sp, color = k.danger)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onContinue) { Text("Continue", color = k.accent) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onBack) { Text("Back", color = k.text2) } },
+    )
 }
 
 /** Where the private model put this message and why, with the owner's way to teach it (the web's "Why it was sorted here…"). */

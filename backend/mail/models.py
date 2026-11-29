@@ -142,6 +142,9 @@ class Message(models.Model):
     auth_results = models.JSONField(default=dict)
     # Which pipeline stages (name -> version) have processed this message.
     pipeline = models.JSONField(default=dict)
+    # Inbox tab ("" = Primary): promotions, social, updates or forums. Set by mail/categorize.py and,
+    # when the private model is on, by its answer.
+    category = models.CharField(max_length=12, blank=True, default="")
     routed_by_block = models.ForeignKey(
         "BlockRule", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -170,6 +173,7 @@ class ThreadFolder(models.Model):
     folder = models.ForeignKey(Folder, on_delete=models.CASCADE, related_name="thread_rows")
     last_date = models.DateTimeField(null=True)  # copy of Thread.last_date: the sort key
     unread = models.BooleanField(default=False)  # an unseen message of the thread is in this folder
+    category = models.CharField(max_length=12, blank=True, default="")  # the folder's newest message's category
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["folder", "thread"], name="threadfolder_unique")]

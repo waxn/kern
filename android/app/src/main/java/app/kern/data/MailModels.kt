@@ -24,7 +24,11 @@ data class MailFolder(
 )
 
 @Serializable
-data class MailFolders(val folders: List<MailFolder> = emptyList(), val starred: Int = 0)
+data class MailTab(val unread: Int = 0, val total: Int = 0)
+
+/** [tabs]: the Inbox's tabs by name (primary, promotions, social, updates, forums) with their counts. */
+@Serializable
+data class MailFolders(val folders: List<MailFolder> = emptyList(), val starred: Int = 0, val tabs: Map<String, MailTab> = emptyMap())
 
 @Serializable
 data class MailThread(

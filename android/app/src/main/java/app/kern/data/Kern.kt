@@ -180,17 +180,17 @@ class Kern(val api: Api) {
     suspend fun mailStatus(): MailStatus = api.get("/mail/account/status")
     suspend fun mailToday(): MailToday = api.get("/mail/today")
     suspend fun mailFolders(): MailFolders = api.get("/mail/folders")
-    suspend fun mailThreads(view: String, q: String? = null, cursor: String? = null, unread: Boolean = false): MailThreads =
-        api.get("/mail/threads" + qs("view" to (if (q.isNullOrBlank()) view else null), "q" to q, "cursor" to cursor, "unread" to (if (unread) "1" else null)))
+    suspend fun mailThreads(view: String, q: String? = null, cursor: String? = null, unread: Boolean = false, category: String? = null): MailThreads =
+        api.get("/mail/threads" + qs("view" to (if (q.isNullOrBlank()) view else null), "q" to q, "cursor" to cursor, "unread" to (if (unread) "1" else null), "category" to category))
     suspend fun mailThread(id: Long): MailThreadDetail = api.get("/mail/threads/$id")
     /** The change feed; with [wait] the server holds the request until something happens (long poll). */
     suspend fun mailChanges(since: Long?, wait: Int? = null): MailChanges =
         api.get("/mail/changes" + qs("since" to since, "wait" to wait))
     suspend fun mailCheckNow(): JsonObject = api.post("/mail/check")
     /** colors: "dark" or "light" fits the email to the theme on the server; null shows it as sent. */
-    /** images: load this message's remote images through the server's image proxy (the "Load images" button). */
+    /** images: true forces remote images through the server's image proxy (the "Load images" button, even for risky mail); otherwise "auto": pictures show by default, except in high-risk mail. */
     suspend fun mailBody(id: Long, colors: String? = null, images: Boolean = false): MailBody =
-        api.get("/mail/messages/$id/body" + qs("colors" to colors, "images" to if (images) 1 else null))
+        api.get("/mail/messages/$id/body" + qs("colors" to colors, "images" to if (images) "1" else "auto"))
     /** The owner's correction on how the private model sorted a message; the message is sorted again. */
     suspend fun mailPrivateFeedback(id: Long, text: String): PrivateFeedback = api.post("/mail/messages/$id/private-feedback", jsonOf("text" to text))
     suspend fun mailPackages(): MailPackages = api.get("/mail/packages")

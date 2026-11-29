@@ -122,6 +122,7 @@ MAIL_PIPELINE = [
     "mail.pipeline.stages.ContactsStage",
     "mail.pipeline.stages.BlockListStage",
     "mail.pipeline.stages.SpamFilterStage",
+    "mail.pipeline.stages.CategoryStage",
     "mail.pipeline.stages.PrivateSortStage",
     "mail.pipeline.stages.PackageStage",
     "mail.pipeline.stages.MuteStage",

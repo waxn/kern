@@ -38,8 +38,29 @@ TIMEOUT = 8
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
+# Senders' servers often label pictures with a generic type; trust the bytes, not the label.
+GENERIC_TYPES = {"", "application/octet-stream", "binary/octet-stream", "application/binary", "application/x-download"}
+
+
 class ProxyError(Exception):
     pass
+
+
+def sniff(body: bytes) -> str | None:
+    """Raster image type from the file's first bytes (never SVG)."""
+    if body.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if body.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if body[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
+        return "image/webp"
+    if body[4:12] in (b"ftypavif", b"ftypavis"):
+        return "image/avif"
+    if body[:2] == b"BM":
+        return "image/bmp"
+    return None
 
 
 def _key() -> bytes:
@@ -137,7 +158,7 @@ def fetch(url: str, *, resolver=resolve_public) -> Fetched:
             if resp.status != 200:
                 raise ProxyError(f"upstream status {resp.status}")
             ctype = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
-            if ctype not in ALLOWED_TYPES:
+            if ctype not in ALLOWED_TYPES and ctype not in GENERIC_TYPES:
                 raise ProxyError(f"type {ctype!r} not allowed")
             limit = settings.IMAGE_PROXY_MAX_BYTES
             declared = resp.getheader("Content-Length")
@@ -146,6 +167,10 @@ def fetch(url: str, *, resolver=resolve_public) -> Fetched:
             body = resp.read(limit + 1)
             if len(body) > limit:
                 raise ProxyError("too large")
+            if ctype in GENERIC_TYPES:
+                ctype = sniff(body) or ""
+                if not ctype:
+                    raise ProxyError("not a picture")
             return Fetched(ctype, body)
         except (OSError, http.client.HTTPException) as exc:
             raise ProxyError(f"fetch failed: {exc.__class__.__name__}") from exc

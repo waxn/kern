@@ -121,6 +121,23 @@ on the local network** (off by default, see Security).
   Restoring clears the local copy and downloads it again. A password saved on another server
   can't be decrypted here (different key), so you enter it again.
 
+### Inbox tabs
+
+The Inbox can be filtered into **Primary, Promotions, Social, Updates and Forums** (web and Android; "All" shows
+everything and is the default). Each message's tab is stored in `Message.category` (`""` is Primary) and the
+conversation's tab is its newest Inbox message's, kept in `ThreadFolder.category`. Two things decide it:
+
+- **The normal scan** (`mail/categorize.py`, the `category` pipeline stage): rules over the sender's domain, the
+  list headers (`List-Id`, `List-Unsubscribe`, `Precedence`) and the subject. No model, nothing leaves the server.
+  Anyone you have written to stays Primary. Mail already in the Inbox is sorted by migration 0008; re-run it with
+  `manage.py reprocess --stage category`.
+- **The private model**, when on, also names a tab (a `CATEGORY:` line in its answer) and its choice replaces the
+  scan's. Junk is still decided as before; ordinary marketing the model calls junk goes to Junk, not to Promotions,
+  unless your rules in Settings tell it to keep such mail.
+
+`GET /api/threads?view=inbox&category=promotions` lists one tab (`primary` for Primary), the same `category` goes in
+the `all` scope of `POST /api/threads/actions`, and `GET /api/folders` returns `tabs` with each tab's unread and total.
+
 ## Security
 
 Mail makes Kern a much more valuable target, so these are deliberate:

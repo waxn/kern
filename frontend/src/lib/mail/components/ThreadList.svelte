@@ -3,7 +3,7 @@
   import { navLink, navigate, route } from '../router.svelte.js';
   import {
     agenda, checkNow, clearedToday, contextFolder, syncProgress, errorToast, folderById, info, labelById, list, loadAgenda, loadFolders, loadThreads,
-    mailbox, openMailSearch, parcels, threadAction, toast, ui, viewAction, viewTitle,
+    mailbox, openMailSearch, parcels, setTab, TABS, tab, threadAction, toast, ui, viewAction, viewTitle,
   } from '../state.svelte.js';
   import { displayName, highlight, participantsLabel, searchWords, shortDate, snoozeLabel, timeGroup } from '../format.js';
   import { ago } from '../when.js';
@@ -283,6 +283,16 @@
   </div>
 {/if}
 
+{#if route.view === 'inbox' && !isSearch}
+  <div class="filters tabs" role="tablist" aria-label="Inbox tabs">
+    {#each TABS as [key, label] (key)}
+      {@const n = key === 'all' ? 0 : (mailbox.tabs?.[key]?.unread ?? 0)}
+      <button role="tab" class:on={tab.current === key} aria-selected={tab.current === key}
+              onclick={() => { if (tab.current !== key) { setTab(key); loadThreads(); } }}>{label}{#if n > 0}<span class="n">{n > 999 ? '999+' : n}</span>{/if}</button>
+    {/each}
+  </div>
+{/if}
+
 {#snippet selectBox()}
   <div class="selbox">
     <input type="checkbox" checked={allSelected && list.threads.length > 0} indeterminate={selecting && !allSelected} onchange={toggleAll} disabled={!list.threads.length}
@@ -522,6 +532,8 @@
   }
   .filters { display: flex; gap: 4px; padding: 7px var(--mail-pad) 7px 24px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); flex: none; }
   .filters button { flex: none; padding: 2px 10px; border-radius: 12px; color: var(--text-2); font-size: 12px; border: 1px solid var(--line); white-space: nowrap; }
+  .tabs button { padding: 4px 12px; font-size: 13px; }
+  .tabs .n { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--accent); }
   .filters button:hover { background: var(--bg-hover); color: var(--text); }
   .filters button.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
   .parcels { display: flex; gap: 6px; padding: 8px var(--mail-pad) 8px 24px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }

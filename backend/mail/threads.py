@@ -143,8 +143,10 @@ def refresh_thread(thread_id: int | None) -> None:
 def _index_folders(thread_id: int, msgs: list[Message], last_date) -> None:
     """Keep ThreadFolder in step: one row per folder the thread has mail in."""
     want: dict[int, bool] = {}
-    for m in msgs:
+    cats: dict[int, str] = {}  # the folder's newest message decides the conversation's tab
+    for m in sorted(msgs, key=lambda m: (m.sort_date, m.id)):
         want[m.folder_id] = want.get(m.folder_id, False) or not m.seen
+        cats[m.folder_id] = m.category
     have = {r.folder_id: r for r in ThreadFolder.objects.filter(thread_id=thread_id)}
     gone = [fid for fid in have if fid not in want]
     if gone:
@@ -153,9 +155,9 @@ def _index_folders(thread_id: int, msgs: list[Message], last_date) -> None:
     for fid, unread in want.items():
         row = have.get(fid)
         if row is None:
-            new.append(ThreadFolder(thread_id=thread_id, folder_id=fid, last_date=last_date, unread=unread))
-        elif row.unread != unread or row.last_date != last_date:
-            ThreadFolder.objects.filter(pk=row.pk).update(unread=unread, last_date=last_date)
+            new.append(ThreadFolder(thread_id=thread_id, folder_id=fid, last_date=last_date, unread=unread, category=cats[fid]))
+        elif row.unread != unread or row.last_date != last_date or row.category != cats[fid]:
+            ThreadFolder.objects.filter(pk=row.pk).update(unread=unread, last_date=last_date, category=cats[fid])
     if new:
         ThreadFolder.objects.bulk_create(new, ignore_conflicts=True)
 
@@ -167,10 +169,14 @@ def rebuild_thread_index() -> int:
         ThreadFolder.objects.all().delete()
         dates = dict(Thread.objects.values_list("id", "last_date"))
         rows: dict[tuple[int, int], bool] = {}
-        for tid, fid, seen in Message.objects.filter(thread__isnull=False).values_list("thread_id", "folder_id", "seen"):
+        cats: dict[tuple[int, int], str] = {}
+        for tid, fid, seen, cat in (Message.objects.filter(thread__isnull=False).order_by("sort_date", "id")
+                                    .values_list("thread_id", "folder_id", "seen", "category")):
             rows[(fid, tid)] = rows.get((fid, tid), False) or not seen
+            cats[(fid, tid)] = cat
         ThreadFolder.objects.bulk_create(
-            [ThreadFolder(folder_id=f, thread_id=t, last_date=dates.get(t), unread=u) for (f, t), u in rows.items()],
+            [ThreadFolder(folder_id=f, thread_id=t, last_date=dates.get(t), unread=u, category=cats[(f, t)])
+             for (f, t), u in rows.items()],
             batch_size=2000,
         )
     return len(rows)
