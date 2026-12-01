@@ -1,7 +1,8 @@
 """Kern CI: pipeline runs for hosted git repositories (docs/git-ci.md).
 
 * A push listener queues a run for every pushed branch/tag whose commit has a ``.kern/ci.yml``
-  matching its ``on`` section; the UI can queue manual runs and re-runs.
+  matching its ``on`` section (or, without one, GitHub workflows in ``.github/workflows/`` that match;
+  see ``ci_gha``); the UI can queue manual runs and re-runs.
 * ``manage.py ci_worker`` (:class:`Worker`) executes queued runs of every user, one at a time by default
   (``KERN_CI_CONCURRENCY``), through a runner from ``ci_runner`` (docker or shell).
 * Logs and artifacts live in the user's data folder under ``ci/<run id>/``; only the newest
@@ -27,6 +28,7 @@ from django.utils import timezone
 
 from kern import secretbox, tenancy
 
+from . import ci_gha as gha
 from . import ci_pipeline as pl
 from . import ci_runner as rn
 from . import gitevents
@@ -37,6 +39,10 @@ log = logging.getLogger("kern.ci")
 
 MAX_SECRETS = 100
 MAX_SECRET_BYTES = 64 * 1024
+# Variables Kern sets for every job (see _kern_env); secrets cannot use these names. Other KERN_*
+# names are allowed, e.g. KERN_KEYSTORE_B64 for GitHub workflows that use such secrets.
+RESERVED_ENV = {"CI", "KERN_CI", "KERN_REPO", "KERN_REF", "KERN_BRANCH", "KERN_TAG", "KERN_SHA", "KERN_RUN_ID",
+                "KERN_JOB", "KERN_TRIGGER"}
 REF_RE = re.compile(r"^[A-Za-z0-9._/@+-]{1,200}$")
 
 
@@ -149,29 +155,81 @@ def prune(repo: str):
 # --------------------------------------------------------------- pipelines
 
 
-def load_pipeline(path: Path, sha: str):
-    """(pipeline, error) of the commit: (None, None) when it has no pipeline file."""
+def _blob(path: Path, sha: str, fname: str) -> tuple[bytes | None, str | None]:
+    """(contents, error) of a file of the commit; (None, None) when it does not exist."""
+    entry = g.text(path, "ls-tree", "-l", sha, "--", fname, check=False).strip()
+    if not entry:
+        return None, None
+    meta, _, _name = entry.partition("\t")
+    fields = meta.split()
+    if len(fields) < 4 or fields[1] != "blob" or fields[0] not in ("100644", "100755"):
+        return None, f"{fname} must be a regular file."
+    try:
+        if int(fields[3]) > pl.MAX_FILE_BYTES:
+            return None, f"{fname} is larger than 256 KB."
+    except ValueError:
+        pass
+    return g.git(path, "cat-file", "blob", fields[2], check=False), None
+
+
+def _changed_files(path: Path, before: str | None, sha: str) -> list[str] | None:
+    """Files changed by a push, or None when that cannot be told (new branch, unreadable diff)."""
+    if not before or not g.SHA_RE.match(before) or set(before) == {"0"}:
+        return None
+    try:
+        out = g.git(path, "diff", "--name-only", "-z", "--no-renames", before, sha, "--", check=True)
+    except g.GitError:
+        return None
+    return [x for x in out.decode(errors="replace").split("\0") if x]
+
+
+def _workflows(path: Path, sha: str) -> list[dict]:
+    """The GitHub workflow files of the commit, loaded (``on`` parsed). Raises PipelineError."""
+    listing = g.text(path, "ls-tree", "--name-only", sha, "--", gha.WORKFLOW_DIR + "/", check=False)
+    names = sorted(n for n in listing.splitlines() if n.endswith((".yml", ".yaml")))
+    if len(names) > gha.MAX_WORKFLOWS:
+        raise pl.PipelineError(f"At most {gha.MAX_WORKFLOWS} workflow files are supported.")
+    out = []
+    for fname in names:
+        data, error = _blob(path, sha, fname)
+        if error:
+            raise pl.PipelineError(error)
+        if data is None:
+            continue
+        try:
+            out.append(gha.load(data, fname))
+        except pl.PipelineError as e:
+            raise pl.PipelineError(f"{fname}: {e}")
+    return out
+
+
+def load_pipeline(path: Path, sha: str, *, event: str = "manual", branch: str | None = None,
+                  tag: str | None = None, before: str | None = None):
+    """(pipeline, error) of the commit: (None, None) when it has no pipeline file.
+
+    ``.kern/ci.yml`` wins. Without one, the GitHub workflows started by ``event`` ("push" for the
+    ``branch``/``tag`` moved from ``before``, or "manual") are translated into one pipeline; for a
+    push that none of them matches the result is (None, None)."""
     if not g.SHA_RE.match(sha):
         return None, None
     for fname in pl.PIPELINE_FILES:
-        entry = g.text(path, "ls-tree", "-l", sha, "--", fname, check=False).strip()
-        if not entry:
+        data, error = _blob(path, sha, fname)
+        if error:
+            return None, error
+        if data is None:
             continue
-        meta, _, _name = entry.partition("\t")
-        fields = meta.split()
-        if len(fields) < 4 or fields[1] != "blob" or fields[0] not in ("100644", "100755"):
-            return None, f"{fname} must be a regular file."
-        try:
-            if int(fields[3]) > pl.MAX_FILE_BYTES:
-                return None, f"{fname} is larger than 256 KB."
-        except ValueError:
-            pass
-        data = g.git(path, "cat-file", "blob", fields[2], check=False)
         try:
             return pl.parse(data), None
         except pl.PipelineError as e:
             return None, f"{fname}: {e}"
-    return None, None
+    try:
+        workflows = _workflows(path, sha)
+        if not workflows:
+            return None, None
+        changed = _changed_files(path, before, sha) if event == "push" and branch is not None else None
+        return gha.select(workflows, event=event, branch=branch, tag=tag, changed=changed), None
+    except pl.PipelineError as e:
+        return None, str(e)
 
 
 def _subject(path: Path, sha: str) -> str:
@@ -210,7 +268,8 @@ def on_push(event: gitevents.PushEvent):
         if up.deleted or not (up.branch or up.tag):
             continue
         try:
-            pipeline, error = load_pipeline(event.path, up.new)
+            pipeline, error = load_pipeline(event.path, up.new, event="push", branch=up.branch, tag=up.tag,
+                                            before=None if up.created else up.old)
             if pipeline is None and not error:
                 continue
             if pipeline is not None and not pl.push_matches(pipeline, up.branch, up.tag):
@@ -237,8 +296,10 @@ def start_manual(repo: str, path: Path, ref: str, who: str) -> Run:
     full, sha = resolve_ref(path, ref)
     pipeline, error = load_pipeline(path, sha)
     if pipeline is None and not error:
-        raise g.GitError("That commit has no .kern/ci.yml pipeline file.")
+        raise g.GitError("That commit has no .kern/ci.yml pipeline file and no GitHub workflows.")
     if pipeline is not None and not pipeline["on"]["manual"]:
+        if pipeline.get("format") == "github":
+            raise g.GitError("None of the GitHub workflows can be started by hand (add on: workflow_dispatch).")
         raise g.GitError("Manual runs are turned off in the pipeline file (on: manual: false).")
     return create_run(repo, path, full, sha, "manual", who, pipeline, error or "")
 
@@ -249,7 +310,8 @@ def start_rerun(run: Run, path: Path, who: str) -> Run:
     pipeline = run.pipeline
     error = ""
     if pipeline is None:
-        pipeline, error = load_pipeline(path, run.sha)
+        event = "manual" if run.trigger == "manual" else "push"
+        pipeline, error = load_pipeline(path, run.sha, event=event, branch=run.branch, tag=run.tag)
         if pipeline is None and not error:
             raise g.GitError("That commit has no pipeline file any more.")
     return create_run(run.repo, path, run.ref, run.sha, "rerun", who, pipeline, error or "")
@@ -284,8 +346,9 @@ def secret_names(repo: str) -> list[dict]:
 
 
 def set_secret(repo: str, name: str, value: str):
-    if not pl.ENV_RE.match(name or "") or name.startswith("KERN_"):
-        raise g.GitError("Secret names use letters, digits and underscores (max 64) and cannot start with KERN_.")
+    if not pl.ENV_RE.match(name or "") or name in RESERVED_ENV:
+        raise g.GitError("Secret names use letters, digits and underscores (max 64) and cannot be one of the "
+                         "variables Kern sets (CI, KERN_REPO, KERN_SHA, ...).")
     if not isinstance(value, str) or not value:
         raise g.GitError("The secret needs a value.")
     if len(value.encode()) > MAX_SECRET_BYTES or "\0" in value:
@@ -351,7 +414,10 @@ def _checkout(path: Path, sha: str, dest: Path):
 
 
 def _kern_env(run: Run, job_name: str) -> dict:
-    env = {"CI": "1", "KERN_CI": "1", "KERN_REPO": run.repo, "KERN_REF": run.ref, "KERN_SHA": run.sha,
+    env = {}
+    if (run.pipeline or {}).get("format") == "github":
+        env = gha.env(run, run.pipeline)
+    env |= {"CI": "1", "KERN_CI": "1", "KERN_REPO": run.repo, "KERN_REF": run.ref, "KERN_SHA": run.sha,
            "KERN_RUN_ID": str(run.id), "KERN_JOB": job_name, "KERN_TRIGGER": run.trigger}
     if run.branch:
         env["KERN_BRANCH"] = run.branch
@@ -404,7 +470,7 @@ def execute(run: Run, runner_factory=None) -> Run:
                 if blocker:
                     _mark(row, Job.SKIPPED, f"needs {blocker}, which did not succeed")
                     lg.line(f"[kern-ci] skipped: needs {blocker}, which did not succeed")
-                elif not pl.job_enabled(j, run.branch, run.tag):
+                elif not pl.job_enabled(j, run.branch, run.tag) or not gha.evaluate(j.get("gh_if"), gha.context(run, pipeline)):
                     _mark(row, Job.SKIPPED, "condition not met")
                     lg.line("[kern-ci] skipped: the if condition does not match this ref")
                 else:
@@ -460,9 +526,24 @@ def _run_job(run: Run, j: dict, row: Job, tar: Path, lg: rn.LogWriter, runner_fa
         return _mark(row, Job.ERROR, str(e), start=row.started)
     missing = [s for s in j["secrets"] if s not in wanted]
     lg.set_secrets(list(wanted.values()))
-    if missing:
+    if missing and j.get("optional_secrets"):
+        # GitHub workflows see a secret that is not set as empty text.
+        lg.line(f"[kern-ci] not set for this repository, so empty: {', '.join(missing)}")
+    elif missing:
         lg.line(f"[kern-ci] the secret(s) {', '.join(missing)} are not set for this repository (Settings → CI secrets)")
         return _mark(row, Job.FAILED, f"secret {missing[0]} is not set", start=row.started)
+    if any(s.get("if") for s in j["steps"]):
+        ctx = gha.context(run, run.pipeline or {}, wanted)
+        kept = []
+        for s in j["steps"]:
+            if gha.evaluate(s.get("if"), ctx):
+                kept.append(s)
+            else:
+                lg.line(f"[kern-ci] step skipped, its condition is false: {s['name']}")
+        if not kept:
+            lg.line("[kern-ci] every step was skipped")
+            return _mark(row, Job.SUCCESS, "every step skipped", 0, start=row.started)
+        j = j | {"steps": kept}
     spec = _job_spec(run, j, wanted)
     try:
         runner = runner_factory()
@@ -496,9 +577,17 @@ def _publish(run: Run) -> None:
     """After a run: attach `release: true` jobs' artifacts to the tag's release (successful tag
     runs only), then tell the repository's webhooks (event "ci_run")."""
     if run.status == Run.SUCCESS and run.tag and run.pipeline:
-        wanted = {j["name"] for j in run.pipeline.get("jobs", []) if j.get("release")}
+        ctx = gha.context(run, run.pipeline)
+        rel = {j["name"]: j for j in run.pipeline.get("jobs", [])
+               if j.get("release") and gha.evaluate(j.get("release_if"), ctx)}
+        wanted = set(rel)
         ok = {j.name for j in run.jobs.all() if j.status == Job.SUCCESS}
-        files = [f for f in run_artifacts(run) if f.job in wanted & ok]
+
+        def chosen(f):  # release_files (GitHub workflows): only those of the job's artifacts
+            pats = rel[f.job].get("release_files")
+            return not pats or any(pl.matches_path(pl.glob_regex(p), f.name) for p in pats)
+
+        files = [f for f in run_artifacts(run) if f.job in wanted & ok and chosen(f)]
         if files:
             from . import git_releases
             for f in files:

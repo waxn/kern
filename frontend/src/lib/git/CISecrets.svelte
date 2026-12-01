@@ -21,7 +21,9 @@
 		return () => (stale = true);
 	});
 
-	const valid = $derived(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name.trim()) && !name.trim().startsWith('KERN_') && value.length > 0);
+	// Variables Kern sets for every job (backend: ci.RESERVED_ENV).
+	const RESERVED = new Set(['CI', 'KERN_CI', 'KERN_REPO', 'KERN_REF', 'KERN_BRANCH', 'KERN_TAG', 'KERN_SHA', 'KERN_RUN_ID', 'KERN_JOB', 'KERN_TRIGGER']);
+	const valid = $derived(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name.trim()) && !RESERVED.has(name.trim()) && value.length > 0);
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();

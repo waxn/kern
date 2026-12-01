@@ -241,11 +241,11 @@
 		</button>
 	</div>
 	{#if pipe && !pipe.found}
-		<p class="hint">There is no <code>.kern/ci.yml</code> on <b>{runRef}</b>. Add one and push to start running pipelines.</p>
+		<p class="hint">There is no <code>.kern/ci.yml</code> and no GitHub workflow (<code>.github/workflows/*.yml</code>) on <b>{runRef}</b>. Add one and push to start running pipelines.</p>
 	{:else if pipe?.error}
 		<p class="hint bad">The pipeline file on <b>{runRef}</b> has a problem: {pipe.error}</p>
 	{:else if pipe && !pipe.manual}
-		<p class="hint">Manual runs are turned off in the pipeline file of <b>{runRef}</b>.</p>
+		<p class="hint">Manual runs are turned off in the pipeline file of <b>{runRef}</b> (GitHub workflows: add <code>on: workflow_dispatch</code>).</p>
 	{/if}
 
 	{#if listError}

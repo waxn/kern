@@ -1,0 +1,749 @@
+"""Kern CI: running GitHub Actions workflows (``.github/workflows/*.yml``).
+
+A repository without a ``.kern/ci.yml`` can keep its GitHub workflows: :func:`select` translates the
+ones whose ``on`` matches a push or manual run into the normalized pipeline dict of
+:mod:`notes.ci_pipeline`, so the rest of CI (runs, jobs, logs, artifacts, releases) is unchanged.
+
+The translation compiles to plain shell: ``env`` and ``working-directory`` become a prelude of each
+step, ``${{ github.* }}`` / ``${{ secrets.X }}`` / ``${{ env.X }}`` become shell variables, and
+``$GITHUB_ENV`` / ``$GITHUB_PATH`` are carried from step to step by that prelude. ``if:`` conditions
+are evaluated by Kern when the job (or step) is reached (:func:`evaluate`). A few well-known actions
+are understood (checkout, upload-artifact, action-gh-release, setup-*); anything else is an error with
+a message, never silently ignored. See docs/git-ci.md for the supported subset.
+"""
+from __future__ import annotations
+
+import os
+import re
+
+import yaml
+
+from . import ci_pipeline as pl
+from .ci_pipeline import PipelineError
+
+WORKFLOW_DIR = ".github/workflows"
+MAX_WORKFLOWS = 20
+
+TOP_KEYS = {"name", "run-name", "on", "env", "defaults", "jobs", "permissions", "concurrency"}
+JOB_KEYS = {"name", "runs-on", "needs", "if", "env", "defaults", "steps", "timeout-minutes", "container",
+            "permissions", "concurrency", "environment"}
+STEP_KEYS = {"id", "name", "run", "uses", "with", "env", "if", "working-directory", "shell", "timeout-minutes"}
+CONTAINER_KEYS = {"image", "env"}
+PUSH_KEYS = {"branches", "branches-ignore", "tags", "tags-ignore", "paths", "paths-ignore"}
+GH_JOB_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,99}$")
+EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+
+# github.<name> → the variable Kern sets for it (see ci._kern_env).
+GITHUB_VARS = {
+    "ref": "GITHUB_REF", "ref_name": "GITHUB_REF_NAME", "ref_type": "GITHUB_REF_TYPE", "sha": "GITHUB_SHA",
+    "repository": "GITHUB_REPOSITORY", "workspace": "GITHUB_WORKSPACE", "event_name": "GITHUB_EVENT_NAME",
+    "run_id": "GITHUB_RUN_ID", "run_number": "GITHUB_RUN_NUMBER", "run_attempt": "GITHUB_RUN_ATTEMPT",
+    "actor": "GITHUB_ACTOR", "triggering_actor": "GITHUB_ACTOR", "job": "GITHUB_JOB",
+    "workflow": "GITHUB_WORKFLOW", "server_url": "GITHUB_SERVER_URL",
+}
+RUNNER_VARS = {"temp": "RUNNER_TEMP", "os": "RUNNER_OS", "arch": "RUNNER_ARCH"}
+
+# Actions that need nothing from Kern: the step only notes that it was skipped.
+NOOP_ACTIONS = {
+    "actions/checkout": "the commit is already checked out (without a .git folder)",
+    "actions/cache": "Kern CI has no cache",
+    "actions/setup-java": "the job's image must provide the tool",
+    "actions/setup-node": "the job's image must provide the tool",
+    "actions/setup-python": "the job's image must provide the tool",
+    "actions/setup-go": "the job's image must provide the tool",
+    "actions/setup-dotnet": "the job's image must provide the tool",
+    "gradle/actions/setup-gradle": "the job's image must provide the tool",
+    "gradle/gradle-build-action": "the job's image must provide the tool",
+}
+UPLOAD_ACTIONS = {"actions/upload-artifact"}
+RELEASE_ACTIONS = {"softprops/action-gh-release"}
+
+
+def default_image() -> str:
+    img = os.environ.get("KERN_CI_GHA_IMAGE", "").strip()
+    return img if pl.IMAGE_RE.match(img) else "catthehacker/ubuntu:act-latest"
+
+
+# ------------------------------------------------------------ expressions
+
+
+_TOKEN_RE = re.compile(r"""\s*(?:
+    (?P<str>'(?:[^']|'')*')
+  | (?P<num>-?\d+(?:\.\d+)?)
+  | (?P<op>==|!=|&&|\|\||<=|>=|[!()<>,])
+  | (?P<ident>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_*][A-Za-z0-9_-]*)*)
+)""", re.X)
+
+FUNCS = {"startswith": 2, "endswith": 2, "contains": 2, "success": 0, "always": 0}
+
+
+def _tokens(src: str) -> list[tuple[str, str]]:
+    out, i = [], 0
+    while i < len(src):
+        if src[i:].strip() == "":
+            break
+        m = _TOKEN_RE.match(src, i)
+        if not m or m.end() == i:
+            raise PipelineError(f"cannot read the expression {src.strip()!r} near {src[i:].strip()[:20]!r}.")
+        kind = m.lastgroup
+        out.append((kind, m.group(kind)))
+        i = m.end()
+    return out
+
+
+class _Parser:
+    """Recursive descent over a small subset of GitHub's expression language. Produces a tuple tree:
+    ("lit", v) | ("ctx", "github.ref") | ("not", x) | ("and"/"or", a, b) | ("cmp", op, a, b) | ("call", f, args)."""
+
+    def __init__(self, src: str):
+        self.src = src
+        self.t = _tokens(src)
+        self.i = 0
+
+    def peek(self):
+        return self.t[self.i] if self.i < len(self.t) else (None, None)
+
+    def take(self, val=None):
+        tok = self.peek()
+        if tok[0] is None or (val is not None and tok[1] != val):
+            raise PipelineError(f"cannot read the expression {self.src.strip()!r}" + (f" (expected {val!r})." if val else "."))
+        self.i += 1
+        return tok
+
+    def parse(self):
+        node = self.or_()
+        if self.i != len(self.t):
+            raise PipelineError(f"cannot read the expression {self.src.strip()!r} near {self.t[self.i][1]!r}.")
+        return node
+
+    def or_(self):
+        a = self.and_()
+        while self.peek()[1] == "||":
+            self.take()
+            a = ("or", a, self.and_())
+        return a
+
+    def and_(self):
+        a = self.cmp()
+        while self.peek()[1] == "&&":
+            self.take()
+            a = ("and", a, self.cmp())
+        return a
+
+    def cmp(self):
+        a = self.unary()
+        if self.peek()[1] in ("==", "!=", "<", ">", "<=", ">="):
+            op = self.take()[1]
+            a = ("cmp", op, a, self.unary())
+        return a
+
+    def unary(self):
+        if self.peek()[1] == "!":
+            self.take()
+            return ("not", self.unary())
+        return self.atom()
+
+    def atom(self):
+        kind, val = self.take()
+        if val == "(" and kind == "op":
+            node = self.or_()
+            self.take(")")
+            return node
+        if kind == "str":
+            return ("lit", val[1:-1].replace("''", "'"))
+        if kind == "num":
+            return ("lit", float(val))
+        if kind == "ident":
+            low = val.lower()
+            if low in ("true", "false"):
+                return ("lit", low == "true")
+            if low == "null":
+                return ("lit", None)
+            if self.peek()[1] == "(":
+                if low not in FUNCS:
+                    raise PipelineError(f"the function {val}() is not supported (supported: startsWith, endsWith, "
+                                        f"contains, success, always).")
+                self.take("(")
+                args = []
+                if self.peek()[1] != ")":
+                    args.append(self.or_())
+                    while self.peek()[1] == ",":
+                        self.take()
+                        args.append(self.or_())
+                self.take(")")
+                if len(args) != FUNCS[low]:
+                    raise PipelineError(f"{val}() takes {FUNCS[low]} argument(s).")
+                return ("call", low, args)
+            return ("ctx", val)
+        raise PipelineError(f"cannot read the expression {self.src.strip()!r} near {val!r}.")
+
+
+def _strip_wrapper(expr: str) -> str:
+    s = expr.strip()
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", s, re.S)
+    return m.group(1) if m else s
+
+
+def _check_ctx(node, allowed: set[str], where: str):
+    if node[0] == "ctx":
+        head, _, rest = node[1].partition(".")
+        if head == "github" and rest in GITHUB_VARS:
+            return
+        if head == "secrets" and "secrets" in allowed and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", rest):
+            return
+        raise PipelineError(f"{where}: {node[1]!r} is not supported in conditions (use github.ref, github.ref_name, "
+                            f"github.ref_type, github.event_name, github.sha" +
+                            (", secrets.NAME" if "secrets" in allowed else "") + ").")
+    for child in node[1:]:
+        if isinstance(child, tuple):
+            _check_ctx(child, allowed, where)
+        elif isinstance(child, list):
+            for c in child:
+                _check_ctx(c, allowed, where)
+
+
+def _check_if(v, where: str, *, step: bool) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if not isinstance(v, str) or not v.strip():
+        raise PipelineError(f"{where} must be an expression.")
+    expr = _strip_wrapper(v)
+    try:
+        node = _Parser(expr).parse()
+    except PipelineError as e:
+        raise PipelineError(f"{where}: {e}")
+    _check_ctx(node, {"secrets"} if step else set(), where)
+    return expr
+
+
+def _num(v):
+    if v is None:
+        return 0.0
+    if isinstance(v, bool):
+        return 1.0 if v else 0.0
+    if isinstance(v, float):
+        return v
+    try:
+        return float(str(v).strip() or 0)
+    except ValueError:
+        return float("nan")
+
+
+def _str(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float):
+        return str(int(v)) if v.is_integer() else str(v)
+    return str(v)
+
+
+def _truthy(v) -> bool:
+    if isinstance(v, float):
+        return v != 0
+    return bool(v)
+
+
+def _eval(node, ctx: dict):
+    kind = node[0]
+    if kind == "lit":
+        return node[1]
+    if kind == "ctx":
+        head, _, rest = node[1].partition(".")
+        return (ctx.get(head) or {}).get(rest, "")
+    if kind == "not":
+        return not _truthy(_eval(node[1], ctx))
+    if kind == "and":
+        a = _eval(node[1], ctx)
+        return _eval(node[2], ctx) if _truthy(a) else a
+    if kind == "or":
+        a = _eval(node[1], ctx)
+        return a if _truthy(a) else _eval(node[2], ctx)
+    if kind == "cmp":
+        op, a, b = node[1], _eval(node[2], ctx), _eval(node[3], ctx)
+        if isinstance(a, str) and isinstance(b, str):
+            a, b = a.lower(), b.lower()  # GitHub compares strings ignoring case
+        elif type(a) is not type(b):
+            a, b = _num(a), _num(b)
+        try:
+            return {"==": a == b, "!=": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
+        except TypeError:
+            return False
+    if kind == "call":
+        f, args = node[1], [_eval(a, ctx) for a in node[2]]
+        if f in ("success", "always"):
+            return True  # a step is only reached when everything before it succeeded
+        a, b = _str(args[0]).lower(), _str(args[1]).lower()
+        return {"startswith": a.startswith(b), "endswith": a.endswith(b), "contains": b in a}[f]
+    raise PipelineError("invalid expression")
+
+
+def evaluate(expr: str | None, ctx: dict) -> bool:
+    """Truth of a (validated) ``if:`` expression. ``ctx`` is {"github": {...}, "secrets": {...}}."""
+    if expr is None:
+        return True
+    return _truthy(_eval(_Parser(expr).parse(), ctx))
+
+
+# ------------------------------------------------------- shell rendering
+
+
+def _shell_var(ref: str, secrets: set[str], where: str) -> str:
+    head, _, rest = ref.partition(".")
+    if head == "github" and rest in GITHUB_VARS:
+        return GITHUB_VARS[rest]
+    if head == "runner" and rest in RUNNER_VARS:
+        return RUNNER_VARS[rest]
+    if head in ("secrets", "env") and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", rest):
+        if head == "secrets" and rest != "GITHUB_TOKEN":
+            secrets.add(rest)
+        return rest
+    raise PipelineError(f"{where}: ${{{{ {ref} }}}} is not supported (use github.*, runner.temp, secrets.NAME "
+                        f"or env.NAME).")
+
+
+def _substitute(text: str, secrets: set[str], where: str, *, quoted: bool) -> str:
+    """``${{ ref }}`` → ``${VAR}``. With ``quoted`` the literal parts are escaped for a double-quoted
+    shell string (environment values); in ``run`` scripts they are left as written."""
+    out, pos = [], 0
+    for m in EXPR_RE.finditer(text):
+        lit = text[pos:m.start()]
+        out.append(_dq(lit) if quoted else lit)
+        ref = m.group(1).strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*", ref):
+            raise PipelineError(f"{where}: only plain references like ${{{{ github.ref }}}} or ${{{{ secrets.NAME }}}} "
+                                f"are supported, not ${{{{ {ref} }}}}.")
+        out.append("${" + _shell_var(ref, secrets, where) + "}")
+        pos = m.end()
+    tail = text[pos:]
+    out.append(_dq(tail) if quoted else tail)
+    return "".join(out)
+
+
+def _dq(s: str) -> str:
+    return re.sub(r'([\\"$`])', r"\\\1", s)
+
+
+def _sq(s: str) -> str:
+    return "'" + s.replace("'", "'\"'\"'") + "'"
+
+
+def _env_exports(env: dict, secrets: set[str], where: str) -> list[str]:
+    lines = []
+    for k, v in env.items():
+        if v is None:
+            v = ""
+        elif isinstance(v, bool):
+            v = "true" if v else "false"
+        elif isinstance(v, (dict, list)):
+            raise PipelineError(f"{where}.{k} must be a single value.")
+        v = str(v)
+        lines.append(f'export {k}="{_substitute(v, secrets, f"{where}.{k}", quoted=True)}"')
+    return lines
+
+
+# Runs before every step: GitHub's workspace and temp folder, then whatever earlier steps wrote to
+# $GITHUB_ENV (NAME=value or NAME<<DELIMITER blocks) and $GITHUB_PATH.
+PRELUDE = r"""export GITHUB_WORKSPACE="$(pwd)"
+export RUNNER_TEMP="${GITHUB_WORKSPACE%/*}/.kern-gha"
+mkdir -p "$RUNNER_TEMP" 2>/dev/null || { RUNNER_TEMP="${TMPDIR:-/tmp}/kern-gha-$KERN_RUN_ID"; mkdir -p "$RUNNER_TEMP"; }
+export GITHUB_ENV="$RUNNER_TEMP/env" GITHUB_PATH="$RUNNER_TEMP/path" GITHUB_OUTPUT="$RUNNER_TEMP/output" GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary" GITHUB_STATE="$RUNNER_TEMP/state"
+touch "$GITHUB_ENV" "$GITHUB_PATH" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY" "$GITHUB_STATE"
+__kd=; __kn=; __kv=; __kf=
+while IFS= read -r __kl || [ -n "$__kl" ]; do
+  if [ -n "$__kd" ]; then
+    if [ "$__kl" = "$__kd" ]; then export "$__kn=$__kv"; __kd=
+    elif [ -n "$__kf" ]; then __kv="$__kv
+$__kl"
+    else __kv="$__kl"; __kf=1; fi
+  else
+    case "$__kl" in
+      *"<<"*) __kn="${__kl%%<<*}"; __kd="${__kl#*<<}"; __kv=; __kf= ;;
+      *=*) export "${__kl%%=*}=${__kl#*=}" ;;
+    esac
+  fi
+done < "$GITHUB_ENV"
+while IFS= read -r __kl || [ -n "$__kl" ]; do if [ -n "$__kl" ]; then PATH="$__kl:$PATH"; fi; done < "$GITHUB_PATH"
+export PATH
+unset __kd __kn __kv __kf __kl
+"""
+
+
+# --------------------------------------------------------------- triggers
+
+
+def _filter(patterns: list[str], name: str, *, path: bool = False) -> bool:
+    """GitHub filter patterns (``*`` stays inside one folder, ``**`` crosses folders), in order: a
+    leading ``!`` excludes again what an earlier pattern matched."""
+    hit = False
+    for p in patterns:
+        neg = p.startswith("!")
+        if pl.glob_regex(p[1:] if neg else p).match(name):
+            hit = not neg
+    return hit
+
+
+def _list(v, where) -> list[str]:
+    return pl._str_list(v, where)
+
+
+def _parse_on(raw) -> dict:
+    """GitHub ``on`` → {"push": None | {branches, branches_ignore, tags, tags_ignore, paths, paths_ignore},
+    "manual": bool}. Events Kern cannot fire (pull_request, schedule, ...) are dropped."""
+    if raw is None:
+        raise PipelineError("on is missing.")
+    if isinstance(raw, str):
+        raw = [raw]
+    if isinstance(raw, list):
+        raw = {str(e): None for e in raw}
+    if not isinstance(raw, dict):
+        raise PipelineError("on must be an event name, a list or a mapping.")
+    on = {"push": None, "manual": "workflow_dispatch" in raw}
+    if "push" in raw:
+        p = raw["push"]
+        if p is None:
+            p = {}
+        if not isinstance(p, dict):
+            raise PipelineError("on.push must be a mapping.")
+        pl._unknown(p, PUSH_KEYS, "on.push")
+        for a, b in (("branches", "branches-ignore"), ("tags", "tags-ignore"), ("paths", "paths-ignore")):
+            if a in p and b in p:
+                raise PipelineError(f"on.push cannot have both {a} and {b}.")
+        f = {k.replace("-", "_"): _list(p[k], f"on.push.{k}") for k in PUSH_KEYS if k in p}
+        has_b = "branches" in f or "branches_ignore" in f
+        has_t = "tags" in f or "tags_ignore" in f
+        # Only branch filters: no tags. Only tag filters: no branches. Neither: both.
+        f["want_branches"] = has_b or not has_t
+        f["want_tags"] = has_t or not has_b
+        on["push"] = f
+    return on
+
+
+def push_matches(on: dict, branch: str | None, tag: str | None, changed: list[str] | None) -> bool:
+    p = on["push"]
+    if p is None:
+        return False
+    if branch is not None:
+        if not p["want_branches"]:
+            return False
+        if "branches" in p and not _filter(p["branches"], branch):
+            return False
+        if "branches_ignore" in p and _filter(p["branches_ignore"], branch):
+            return False
+    elif tag is not None:
+        if not p["want_tags"]:
+            return False
+        if "tags" in p and not _filter(p["tags"], tag):
+            return False
+        if "tags_ignore" in p and _filter(p["tags_ignore"], tag):
+            return False
+        return True  # path filters do not apply to tags
+    else:
+        return False
+    if changed is None:  # new branch, or the diff could not be read: run
+        return True
+    if "paths" in p and not any(_filter(p["paths"], f, path=True) for f in changed):
+        return False
+    if "paths_ignore" in p and changed and all(_filter(p["paths_ignore"], f, path=True) for f in changed):
+        return False
+    return True
+
+
+# -------------------------------------------------------------- workflows
+
+
+def load(text: str | bytes, fname: str) -> dict:
+    """YAML of one workflow → {"file", "stem", "raw", "on"} (``on`` parsed, jobs not yet translated)."""
+    if isinstance(text, bytes):
+        try:
+            text = text.decode("utf-8")
+        except UnicodeDecodeError:
+            raise PipelineError("not valid UTF-8.")
+    try:
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
+        raise PipelineError(f"Invalid YAML{where}: {getattr(e, 'problem', None) or 'invalid YAML'}.")
+    if not isinstance(raw, dict):
+        raise PipelineError("a workflow must be a mapping with on and jobs.")
+    if True in raw and "on" not in raw:  # YAML 1.1 reads a bare `on:` key as true
+        raw["on"] = raw.pop(True)
+    for k in raw:
+        if not isinstance(k, str):
+            raise PipelineError(f"unexpected key {k!r}.")
+    pl._unknown(raw, TOP_KEYS, "workflow")
+    stem = re.sub(r"[^A-Za-z0-9_.-]", "-", fname.rsplit("/", 1)[-1].rsplit(".", 1)[0]).strip(".-") or "workflow"
+    if not stem[0].isalnum():
+        stem = "w" + stem
+    return {"file": fname, "stem": stem, "raw": raw, "on": _parse_on(raw.get("on"))}
+
+
+def _defaults_run(v, where) -> dict:
+    if v is None:
+        return {}
+    if not isinstance(v, dict):
+        raise PipelineError(f"{where} must be a mapping.")
+    pl._unknown(v, {"run"}, where)
+    run = v.get("run") or {}
+    if not isinstance(run, dict):
+        raise PipelineError(f"{where}.run must be a mapping.")
+    pl._unknown(run, {"shell", "working-directory"}, f"{where}.run")
+    return run
+
+
+def _shell(v, where) -> str:
+    if v is None:
+        return "bash"
+    if v not in ("bash", "sh"):
+        raise PipelineError(f"{where}: only bash and sh are supported, not {v!r}.")
+    return v
+
+
+def _with_paths(v, where) -> list[str]:
+    if not isinstance(v, str) or not v.strip():
+        raise PipelineError(f"{where} needs at least one path.")
+    out = []
+    for line in v.splitlines():
+        line = line.strip()
+        if line and not line.startswith("!"):  # exclusions cannot be expressed; extra files are kept
+            out.append(line.removeprefix("./"))
+    if not out:
+        raise PipelineError(f"{where} needs at least one path.")
+    return out
+
+
+def _env_map(v, where) -> dict:
+    if v is None:
+        return {}
+    if not isinstance(v, dict):
+        raise PipelineError(f"{where} must be a mapping of NAME: value.")
+    for k in v:
+        if not pl.ENV_RE.match(str(k)):
+            raise PipelineError(f"{where}: {str(k)!r} is not a valid variable name.")
+    return {str(k): val for k, val in v.items()}
+
+
+def _timeout(v, where):
+    if v is None:
+        return None
+    if isinstance(v, str) and "${{" in v:
+        raise PipelineError(f"{where} must be a number.")
+    return pl._timeout(v, where)
+
+
+def _job(wf: dict, jid: str, j, names: dict) -> dict:
+    raw = wf["raw"]
+    where = f"jobs.{jid}"
+    if not isinstance(j, dict):
+        raise PipelineError(f"{where} must be a mapping.")
+    if "uses" in j:
+        raise PipelineError(f"{where}: reusable workflows (uses) are not supported.")
+    for k in ("strategy", "services", "outputs", "continue-on-error"):
+        if k in j:
+            raise PipelineError(f"{where}.{k} is not supported by Kern CI.")
+    pl._unknown(j, JOB_KEYS, where)
+
+    container = j.get("container")
+    image, cont_env = None, {}
+    if isinstance(container, str):
+        image = container
+    elif isinstance(container, dict):
+        pl._unknown(container, CONTAINER_KEYS, f"{where}.container")
+        image, cont_env = container.get("image"), _env_map(container.get("env"), f"{where}.container.env")
+    elif container is not None:
+        raise PipelineError(f"{where}.container must be an image name or a mapping with image.")
+    if image is not None:
+        image = pl._image(image, f"{where}.container.image")
+    else:
+        labels = j.get("runs-on")
+        if isinstance(labels, dict):
+            labels = labels.get("labels")
+        labels = _list(labels, f"{where}.runs-on")
+        if not labels:
+            raise PipelineError(f"{where}: runs-on is missing.")
+        for lab in labels:
+            low = lab.lower()
+            if not (low.startswith("ubuntu-") or low in ("linux", "x64")):
+                raise PipelineError(f"{where}: runs-on {lab!r} is not available; Kern runs Linux jobs in containers "
+                                    f"(use ubuntu-latest, or container: <image>).")
+        image = default_image()
+
+    secrets: set[str] = set()
+    dflt = _defaults_run(raw.get("defaults"), "defaults") | _defaults_run(j.get("defaults"), f"{where}.defaults")
+    env_lines = (_env_exports(_env_map(raw.get("env"), "env"), secrets, "env")
+                 + _env_exports(cont_env, secrets, f"{where}.container.env")
+                 + _env_exports(_env_map(j.get("env"), f"{where}.env"), secrets, f"{where}.env"))
+
+    steps_raw = j.get("steps")
+    if not isinstance(steps_raw, list) or not steps_raw:
+        raise PipelineError(f"{where}.steps must be a list with at least one step.")
+    if len(steps_raw) > pl.MAX_STEPS:
+        raise PipelineError(f"{where}: at most {pl.MAX_STEPS} steps are allowed.")
+    steps, artifacts, release_files, release_if = [], [], [], None
+    for i, s in enumerate(steps_raw):
+        sw = f"{where}.steps[{i}]"
+        if not isinstance(s, dict):
+            raise PipelineError(f"{sw} must be a mapping.")
+        pl._unknown(s, STEP_KEYS, sw)
+        cond = _check_if(s.get("if"), f"{sw}.if", step=True)
+        if cond:
+            secrets.update(n for n in re.findall(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)", cond) if n != "GITHUB_TOKEN")
+        name = s.get("name")
+        if name is not None and not isinstance(name, (str, int, float)):
+            raise PipelineError(f"{sw}.name must be text.")
+        if ("run" in s) == ("uses" in s):
+            raise PipelineError(f"{sw} needs either run or uses.")
+        if "uses" in s:
+            uses = s["uses"]
+            if not isinstance(uses, str) or not uses.strip():
+                raise PipelineError(f"{sw}.uses must be an action like owner/name@version.")
+            action = uses.strip().split("@", 1)[0].lower()
+            w = s.get("with") or {}
+            if not isinstance(w, dict):
+                raise PipelineError(f"{sw}.with must be a mapping.")
+            if action in NOOP_ACTIONS:
+                script = f"echo '[kern-ci] {uses.strip()}: skipped, {NOOP_ACTIONS[action]}'"
+            elif action in UPLOAD_ACTIONS:
+                artifacts += _with_paths(w.get("path"), f"{sw}.with.path")
+                script = "echo '[kern-ci] the files are kept as artifacts of this job when it ends'"
+            elif action in RELEASE_ACTIONS:
+                if release_files:
+                    raise PipelineError(f"{sw}: a job can attach files to a release only once.")
+                release_files = _with_paths(w.get("files"), f"{sw}.with.files")
+                artifacts += release_files
+                release_if = cond
+                cond = None
+                script = "echo '[kern-ci] the files are attached to the release of the tag when the run succeeds'"
+            else:
+                raise PipelineError(f"{sw}: the action {uses.strip()!r} is not supported by Kern CI (supported: "
+                                    f"actions/checkout, actions/upload-artifact, softprops/action-gh-release and "
+                                    f"setup actions); write it as a run step.")
+            steps.append({"name": str(name or uses.strip())[:120], "run": script, "env": {}, "timeout": None, "if": cond})
+            continue
+        if "with" in s:
+            raise PipelineError(f"{sw}.with only belongs to uses steps.")
+        run = s["run"]
+        if not isinstance(run, str) or not run.strip():
+            raise PipelineError(f"{sw}.run must be a non-empty script.")
+        shell = _shell(s.get("shell", dflt.get("shell")), f"{sw}.shell")
+        wd = s.get("working-directory", dflt.get("working-directory"))
+        lines = [PRELUDE.rstrip("\n")]
+        if shell == "bash":
+            lines.append("set -o pipefail 2>/dev/null || true")
+        lines += env_lines + _env_exports(_env_map(s.get("env"), f"{sw}.env"), secrets, f"{sw}.env")
+        if wd:
+            if not isinstance(wd, str):
+                raise PipelineError(f"{sw}.working-directory must be a path.")
+            lines.append(f'cd -- "{_substitute(wd, secrets, f"{sw}.working-directory", quoted=True)}"')
+        lines.append(_substitute(run, secrets, f"{sw}.run", quoted=False))
+        script = "\n".join(lines) + "\n"
+        if len(script) > 64 * 1024:
+            raise PipelineError(f"{sw}.run is too long.")
+        steps.append({"name": str(name or run.strip().splitlines()[0])[:120], "run": script, "env": {},
+                      "timeout": _timeout(s.get("timeout-minutes"), f"{sw}.timeout-minutes"), "if": cond})
+
+    needs = _list(j.get("needs"), f"{where}.needs")
+    for n in needs:
+        if n not in names:
+            raise PipelineError(f"{where}.needs: there is no job named {n!r}.")
+        if n == jid:
+            raise PipelineError(f"{where} cannot need itself.")
+    title = str(j.get("name") or jid)
+    wf_name = str(raw.get("name") or wf["file"].rsplit("/", 1)[-1])
+    return {
+        "name": names[jid],
+        "title": f"{wf_name} / {title}"[:120],
+        "image": image,
+        "env": {"GITHUB_JOB": jid, "GITHUB_WORKFLOW": wf_name[:200]},
+        "needs": list(dict.fromkeys(names[n] for n in needs)),
+        "if": None,
+        "gh_if": _check_if(j.get("if"), f"{where}.if", step=False),
+        "secrets": sorted(secrets),
+        "optional_secrets": True,
+        "steps": steps,
+        "artifacts": list(dict.fromkeys(artifacts)),
+        "timeout": _timeout(j.get("timeout-minutes"), f"{where}.timeout-minutes"),
+        "release": bool(release_files),
+        "release_files": release_files,
+        "release_if": release_if,
+    }
+
+
+def translate(wf: dict) -> list[dict]:
+    """Jobs of one loaded workflow in Kern's normalized form, named ``<file stem>.<job id>``."""
+    jobs_raw = wf["raw"].get("jobs")
+    if not isinstance(jobs_raw, dict) or not jobs_raw:
+        raise PipelineError("jobs must be a mapping with at least one job.")
+    names = {}
+    for jid in jobs_raw:
+        jid = str(jid)
+        if not GH_JOB_RE.match(jid):
+            raise PipelineError(f"jobs.{jid}: job ids use letters, digits, dashes and underscores.")
+        full = f"{wf['stem']}.{jid}"
+        if not pl.JOB_RE.match(full):
+            raise PipelineError(f"jobs.{jid}: {full!r} is longer than 64 characters; use a shorter file name or job id.")
+        names[jid] = full
+    return [_job(wf, str(jid), j, names) for jid, j in jobs_raw.items()]
+
+
+def select(workflows: list[dict], *, event: str, branch: str | None = None, tag: str | None = None,
+           changed: list[str] | None = None) -> dict | None:
+    """Pipeline of the workflows that ``event`` ("push" or "manual") starts, or None if none does.
+    For "manual" with no workflow_dispatch anywhere, a pipeline with ``on.manual`` false (and no jobs)."""
+    if event == "manual":
+        chosen = [w for w in workflows if w["on"]["manual"]]
+    else:
+        chosen = [w for w in workflows if push_matches(w["on"], branch, tag, changed)]
+    if not chosen:
+        if event == "manual":
+            return {"format": "github", "event": "workflow_dispatch", "on": {"push": None, "manual": False},
+                    "workflows": [], "jobs": []}
+        return None
+    jobs = []
+    for w in chosen:
+        try:
+            jobs += translate(w)
+        except PipelineError as e:
+            raise PipelineError(f"{w['file']}: {e}")
+    if len(jobs) > pl.MAX_JOBS:
+        raise PipelineError(f"At most {pl.MAX_JOBS} jobs are allowed (all workflows together).")
+    seen = set()
+    for j in jobs:
+        if j["name"] in seen:
+            raise PipelineError(f"Two workflow files make a job named {j['name']!r}; rename one of the files.")
+        seen.add(j["name"])
+    pl._check_cycles(jobs)
+    return {"format": "github", "event": "workflow_dispatch" if event == "manual" else "push",
+            "on": {"push": {"branches": ["*"], "tags": ["*"]}, "manual": any(w["on"]["manual"] for w in chosen)},
+            "workflows": [w["file"] for w in chosen], "jobs": jobs}
+
+
+def context(run, pipeline: dict, secrets: dict | None = None) -> dict:
+    """What ``github.*`` (and ``secrets.*``) mean for conditions of this run."""
+    ref_type = "tag" if run.tag else "branch"
+    return {
+        "github": {
+            "ref": run.ref, "ref_name": run.tag or run.branch or "", "ref_type": ref_type, "sha": run.sha,
+            "repository": run.repo, "event_name": pipeline.get("event") or "push", "run_id": str(run.id),
+            "run_number": str(run.id), "run_attempt": "1", "actor": run.pusher, "triggering_actor": run.pusher,
+            "workspace": "", "job": "", "workflow": "", "server_url": "",
+        },
+        "secrets": secrets or {},
+    }
+
+
+def env(run, pipeline: dict) -> dict:
+    """The GITHUB_* / RUNNER_* variables of a job of this run (GITHUB_WORKSPACE and RUNNER_TEMP are
+    set by the step prelude)."""
+    g = context(run, pipeline)["github"]
+    return {
+        "GITHUB_ACTIONS": "true", "GITHUB_REF": g["ref"], "GITHUB_REF_NAME": g["ref_name"],
+        "GITHUB_REF_TYPE": g["ref_type"], "GITHUB_SHA": g["sha"], "GITHUB_REPOSITORY": g["repository"],
+        "GITHUB_EVENT_NAME": g["event_name"], "GITHUB_RUN_ID": g["run_id"], "GITHUB_RUN_NUMBER": g["run_number"],
+        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_ACTOR": g["actor"], "RUNNER_OS": "Linux",
+        "RUNNER_ARCH": "ARM64" if os.uname().machine in ("aarch64", "arm64") else "X64",
+    }

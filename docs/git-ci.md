@@ -52,6 +52,34 @@ jobs:
 - A mistake in the file (bad YAML, unknown key, unknown `needs`, circle) makes a run with state *error* and
   the message as its reason, instead of running anything.
 
+## GitHub Actions workflows
+
+A repository with no `.kern/ci.yml` can use its `.github/workflows/*.yml` (and `.yaml`) as they are.
+`.kern/ci.yml` always wins: add one (even `on: {push: false}` with a dummy job) to stop Kern running the
+workflows. Each push runs every workflow whose `on` matches, together in one run; jobs are named
+`<file name>.<job id>` (`android.build`). They are translated into the pipeline above, so runs, logs,
+secrets, artifacts and releases work the same way.
+
+| Supported | How |
+|---|---|
+| `on: push` with `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` (`!` patterns too) | as on GitHub: only branch filters means no tags and vice versa; path filters use the push's diff (a new branch always runs; tags ignore paths) |
+| `on: workflow_dispatch` | the **Run** button (inputs are not supported). `pull_request`, `schedule` etc. never fire |
+| `runs-on: ubuntu-*` | the image `KERN_CI_GHA_IMAGE` (default `catthehacker/ubuntu:act-latest`); `container:` (`image`, `env`) picks one per job. Other runners are an error |
+| `env`, `defaults.run`, `working-directory`, `shell: bash\|sh`, `timeout-minutes`, `needs`, `name` | step prelude; bash steps use `pipefail` |
+| `${{ github.* }}`, `${{ secrets.X }}`, `${{ env.X }}`, `${{ runner.temp\|os\|arch }}` in `run`, `env`, `working-directory` | become shell variables (`${GITHUB_SHA}`), so they do not expand inside single quotes. Only plain references, no functions |
+| `if:` on jobs and steps | `==` `!=` `&&` `\|\|` `!`, `startsWith`, `endsWith`, `contains`, `success()`, `always()` over `github.ref`, `ref_name`, `ref_type`, `sha`, `event_name`, … (steps also `secrets.X`). A step is only reached when the ones before it succeeded, so `always()` does not run after a failure; `failure()` is an error |
+| `$GITHUB_ENV` (incl. `NAME<<EOF` blocks), `$GITHUB_PATH`, `$GITHUB_OUTPUT`, `$RUNNER_TEMP` | carried from step to step (outputs are written but cannot be read with `steps.x.outputs`) |
+| `GITHUB_ACTIONS`, `GITHUB_REF`, `GITHUB_REF_NAME`, `GITHUB_REF_TYPE`, `GITHUB_SHA`, `GITHUB_REPOSITORY`, `GITHUB_EVENT_NAME`, `GITHUB_RUN_ID`, `GITHUB_ACTOR`, `GITHUB_JOB`, `GITHUB_WORKFLOW`, `GITHUB_WORKSPACE`, `RUNNER_OS` | set for every job, next to the `KERN_*` variables |
+| Secrets | set them under **Settings → CI secrets** with the same names. As on GitHub, a secret that is not set is empty (the log says so); `GITHUB_TOKEN` is always empty |
+| `actions/checkout` | nothing to do: the commit is already there, **without `.git`** (so no `git describe`) |
+| `actions/setup-*`, `gradle/actions/setup-gradle`, `actions/cache` | skipped with a note: the job's image must already have the tool (use `container:`) |
+| `actions/upload-artifact` (`path`) | the job's artifacts (`!` exclusions are ignored, so extra files may be kept) |
+| `softprops/action-gh-release` (`files`, with its `if:`) | on a successful tag run, those files are attached to the tag's release |
+
+Anything else is an error run that names it: other actions (write them as `run` steps), `strategy`/matrix,
+`services`, job `outputs`, `continue-on-error`, reusable workflows, `needs.*`/`matrix.*`/`inputs.*`/`vars.*`
+expressions, non-Linux runners. A workflow whose `on` does not match the push is not read beyond `on`.
+
 ## What a job sees
 
 The files of the pushed commit (no `.git` folder) in the working directory, plus
@@ -61,7 +89,7 @@ is passed on. A run only ever sees its own repository and the secrets of that re
 
 ## Secrets
 
-Repository → **Settings → CI secrets**. Names are letters, digits and `_`. Values are stored encrypted,
+Repository → **Settings → CI secrets**. Names are letters, digits and `_`, and not one of the variables Kern sets (`CI`, `KERN_REPO`, `KERN_SHA`, …). Values are stored encrypted,
 never returned by the API, injected only into jobs that list them, and replaced by `***` in logs (also when
 split over several lines of output). A job listing a secret that is not set fails with a message.
 

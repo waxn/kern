@@ -478,8 +478,9 @@ jobs:
 
     def test_secret_validation_and_delete(self):
         self.make_repo("sv")
-        for name in ("bad-name", "1x", "KERN_X", "a" * 70):
+        for name in ("bad-name", "1x", "KERN_REPO", "CI", "a" * 70):
             self.assertEqual(self.c.put(f"/api/git/repos/sv/ci/secrets/{name}", {"value": "v"}, format="json").status_code, 400, name)
+        self.assertEqual(self.c.put("/api/git/repos/sv/ci/secrets/KERN_KEYSTORE_B64", {"value": "v"}, format="json").status_code, 200)
         self.assertEqual(self.c.put("/api/git/repos/sv/ci/secrets/OK", {"value": ""}, format="json").status_code, 400)
         self.assertEqual(self.c.put("/api/git/repos/sv/ci/secrets/OK", {"value": "v"}, format="json").status_code, 200)
         self.assertEqual(self.c.delete("/api/git/repos/sv/ci/secrets/OK").status_code, 204)
