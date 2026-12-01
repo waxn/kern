@@ -297,6 +297,10 @@ def restore(zip_path, safety: bool = True) -> dict:
                 extract(z, "media/", media_tmp)
                 if git_tmp:
                     extract(z, "git/", git_tmp)
+                    from . import gitrepo
+                    for entry in os.scandir(git_tmp):  # a backup is untrusted input: make its repositories inert
+                        if entry.is_dir(follow_symlinks=False):
+                            gitrepo.sanitize_repo(entry.path)
                 extract(z, RELEASES + "/", rel_tmp)
             db_file = os.path.join(tmpdir, "kern.sqlite3")
             check = sqlite3.connect(db_file)

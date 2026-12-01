@@ -75,6 +75,12 @@
 	function onBeforeInput(e: Event) {
 		if (!mine(e)) return;
 		const el = editableFrom(e.target);
+		// The browser's own undo (Edit menu, a key the handler missed) must use the page's history, not the DOM's.
+		const kind = (e as InputEvent).inputType;
+		if (el && (kind === 'historyUndo' || kind === 'historyRedo')) {
+			e.preventDefault();
+			return void (kind === 'historyUndo' ? doc.undo() : doc.redo());
+		}
 		const id = el && blockIdOf(el);
 		if (el && id) doc.noteCaret(id, caretOffset(el));
 	}
@@ -803,7 +809,7 @@
 	// ------------------------------------------------------- drag & drop
 
 	function startDrag(id: string, e: DragEvent) {
-		dragIds = doc.selected.includes(id) ? [...doc.selected] : [id];
+		dragIds = doc.withSections(doc.selected.includes(id) ? [...doc.selected] : [id]);
 		e.dataTransfer!.effectAllowed = 'move';
 		e.dataTransfer!.setData('application/x-kern-drag', '1');
 		const row = (e.currentTarget as HTMLElement).closest('.row');
@@ -834,6 +840,18 @@
 		const inset = where === 'inside' ? 24 : 0;
 		indicator = { top: (where === 'before' ? r.top : r.bottom) - rr.top - 1, left: r.left - rr.left + inset, width: r.width - inset };
 		dropTarget = { id, where };
+	}
+
+	/** Ctrl+Z with nothing focused (after clicking beside the page, or on the empty tail) still undoes the page. */
+	function windowUndo(e: KeyboardEvent) {
+		if (rootId || rootIds || !root?.isConnected || e.defaultPrevented || e.altKey || !mod(e)) return;
+		const k = e.key.toLowerCase();
+		if (k !== 'z' && k !== 'y') return;
+		const a = document.activeElement;
+		if (a && a !== document.body && a !== root && !(a as HTMLElement).classList?.contains('tail')) return;
+		e.preventDefault();
+		if (k === 'y' || e.shiftKey) doc.redo();
+		else doc.undo();
 	}
 
 	function endDrag() {
@@ -928,7 +946,7 @@
 	}
 </script>
 
-<svelte:window onmouseup={() => { dragFrom = null; crossSelecting = false; }} />
+<svelte:window onmouseup={() => { dragFrom = null; crossSelecting = false; }} onkeydown={windowUndo} />
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 <div class="editor" bind:this={root} data-editor={doc.id} tabindex="-1" role="document"

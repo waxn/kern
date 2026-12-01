@@ -17,9 +17,14 @@ if [ "$(id -u)" = "0" ]; then
 		exec setpriv --reuid=kern --regid=kern --init-groups --inh-caps="$caps" --ambient-caps="$caps" \
 			--bounding-set="-all,$caps" "$0" "$@"
 	fi
-	sock="${KERN_DOCKER_SOCKET:-/var/run/docker.sock}"
-	if [ "${1:-}" = "ci-worker" ] && [ -S "$sock" ]; then
-		# The CI worker needs the Docker socket, which belongs to the host's docker group.
+	if [ "${1:-}" = "ci-worker" ] || [ "${1:-}" = "ci-guard" ]; then
+		# The guard's socket lives in a volume shared by the guard and the CI worker (docker-compose.yml).
+		gdir="$(dirname "${KERN_DOCKER_GUARD_SOCKET:-/run/kern-docker/docker.sock}")"
+		if [ -d "$gdir" ]; then chown kern:kern "$gdir" && chmod 750 "$gdir"; fi
+	fi
+	sock="${KERN_DOCKER_UPSTREAM:-/var/run/docker.sock}"
+	if [ "${1:-}" = "ci-guard" ] && [ -S "$sock" ]; then
+		# Only the guard holds the Docker socket, which belongs to the host's docker group.
 		groups="--groups=$(stat -c %g "$sock"),$(id -g kern)"
 	fi
 	exec setpriv --reuid=kern --regid=kern "$groups" "$0" "$@"
@@ -41,6 +46,10 @@ fi
 if [ "${1:-}" = "ci-worker" ]; then
 	# The ci service (docker-compose.yml): runs queued CI pipelines of the git server.
 	exec python manage.py ci_worker
+fi
+if [ "${1:-}" = "ci-guard" ]; then
+	# The docker-guard service: the only holder of the host's Docker socket (notes/dockerguard.py).
+	exec python -m notes.dockerguard
 fi
 if [ "${1:-}" = "apps-worker" ]; then
 	# The apps service (docker-compose.yml): runs your apps and serves them at /<path>/.

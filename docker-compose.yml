@@ -78,9 +78,9 @@ services:
       - "host.docker.internal:host-gateway"
 
   # Runs the CI pipelines of the git server (.kern/ci.yml, see docs/git-ci.md). Each job runs in a
-  # sibling container started through the host's Docker socket, so mounting it gives this service
-  # (and the code you run in your pipelines) control of Docker on the host: only for your own repos.
-  # Don't need CI? Remove this service.
+  # sibling container started through the host's Docker. This service does NOT hold the Docker socket:
+  # it talks to docker-guard below, which only lets it create, run and remove its own labelled job
+  # containers (no privileged mode, mounts or host namespaces). Don't need CI? Remove both services.
   ci:
     build: ./backend
     command: ["ci-worker"]
@@ -88,16 +88,39 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+      docker-guard:
+        condition: service_healthy
     environment:
       KERN_DATA_DIR: /data
       KERN_CI_RUNNER: docker
+      KERN_DOCKER_SOCKET: /run/kern-docker/docker.sock
+      KERN_DOCKER_GUARD_SOCKET: /run/kern-docker/docker.sock
       # KERN_CI_CONCURRENCY: 1          # runs at the same time
       # KERN_CI_DEFAULT_TIMEOUT_MIN: 30 # per job unless the pipeline says otherwise
       # KERN_CI_MAX_TIMEOUT_MIN: 360    # upper limit for any timeout
       # KERN_CI_KEEP_RUNS: 50           # runs (with logs and artifacts) kept per repository
     volumes:
       - kern_data:/data
+      - ci_socket:/run/kern-docker
+
+  # The only service with the host's Docker socket (see notes/dockerguard.py): a small filter that
+  # passes on just the calls the CI worker makes, and only for containers it created itself.
+  docker-guard:
+    build: ./backend
+    command: ["ci-guard"]
+    restart: unless-stopped
+    environment:
+      KERN_DOCKER_GUARD_SOCKET: /run/kern-docker/docker.sock
+      KERN_DOCKER_UPSTREAM: /var/run/docker.sock
+    volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - ci_socket:/run/kern-docker
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket;s=socket.socket(socket.AF_UNIX);s.connect('/run/kern-docker/docker.sock');s.sendall(b'GET /_ping HTTP/1.0\\r\\n\\r\\n');assert b' 200 ' in s.recv(200)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   # Git over SSH with public keys (Git → SSH keys). Only git-upload-pack / git-receive-pack,
   # no shell. See docs/git-ssh.md; remove this service if you do not want an SSH port.
@@ -127,5 +150,7 @@ services:
       - "${KERN_BIND:-0.0.0.0}:${KERN_PORT:-8420}:80"
 
 volumes:
+  # The guard's socket, shared by docker-guard and ci only.
+  ci_socket:
   # SQLite database and uploaded files. Survives rebuilds and `docker compose down`.
   kern_data:

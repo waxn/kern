@@ -122,6 +122,11 @@ class Settings(context: Context) {
         get() = p.getBoolean("mail_details", true)
         set(v) = p.edit().putBoolean("mail_details", v).apply()
 
+    /** Notify only for Primary mail: promotions, social, updates and forums stay quiet. */
+    var mailPrimaryOnly: Boolean
+        get() = p.getBoolean("mail_primary_only", true)
+        set(v) = p.edit().putBoolean("mail_primary_only", v).apply()
+
     /** Dark email bodies in the dark theme (each message can switch back to its colors). */
     var mailDarkEmails: Boolean
         get() = p.getBoolean("mail_dark", true)

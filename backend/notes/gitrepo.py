@@ -39,6 +39,10 @@ SAFE_CONFIG = {
     "uploadpack.allowFilter": "true",
     "uploadpack.allowAnySHA1InWant": "false",
     "gc.auto": "0",
+    # A repository's own config must never name a program to run (a restored backup could carry one).
+    "credential.helper": "",
+    "core.pager": "cat",
+    "core.askPass": "",
 }
 
 
@@ -62,6 +66,42 @@ def valid_name(name: str) -> bool:
         and not name.lower().endswith(".git")
         and not name.endswith(".lock")
     )
+
+
+# The only settings a repository's own config file may keep when it comes from outside (a restored backup).
+KEEP_CONFIG = ("core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
+               "extensions.objectformat", "extensions.refstorage")
+
+
+def sanitize_repo(path: Path) -> None:
+    """Make a repository that came from outside (a restored backup) inert: keep only plain storage
+    settings in its config and drop hooks, attribute files and alternates. Otherwise its config could
+    name programs git runs (textconv, credential helpers, ...) as the user Kern runs as, which would
+    let one user run code that can read every other user's data."""
+    path = Path(path)
+    try:
+        listed = subprocess.run(["git", "config", "-f", str(path / "config"), "--no-includes", "--null", "--list"],
+                                capture_output=True, env=env(), timeout=30).stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.SubprocessError):
+        listed = ""
+    keep = {}
+    for entry in listed.split("\0"):
+        k, _, v = entry.partition("\n")
+        if k.lower() in KEEP_CONFIG and "\n" not in v and len(v) < 64:
+            keep[k.lower()] = v
+    if keep.get("core.repositoryformatversion") not in ("0", "1"):
+        keep["core.repositoryformatversion"] = "0"
+    keep["core.bare"] = "true"
+    (path / "config").unlink(missing_ok=True)
+    for k, v in keep.items():
+        subprocess.run(["git", "config", "-f", str(path / "config"), k, v], capture_output=True, env=env(), timeout=30, check=True)
+    for rel in ("hooks", "info/attributes", "objects/info/alternates", "objects/info/http-alternates",
+                "config.worktree", "worktrees", "modules"):
+        t = path / rel
+        if t.is_dir() and not t.is_symlink():
+            shutil.rmtree(t, ignore_errors=True)
+        elif t.exists() or t.is_symlink():
+            t.unlink(missing_ok=True)
 
 
 def repo_path(name: str, must_exist=True) -> Path:
@@ -432,9 +472,9 @@ def commit(path: Path, sha: str) -> dict:
         raise GitError("Commit not found.", 404)
     c = c[0]
     if c["parents"]:
-        raw_diff = text(path, "diff", "--no-color", "--no-ext-diff", "-M", "--end-of-options", c["parents"][0], sha, timeout=120)
+        raw_diff = text(path, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--end-of-options", c["parents"][0], sha, timeout=120)
     else:
-        raw_diff = text(path, "diff-tree", "-p", "-r", "-M", "--root", "--no-commit-id", "--no-color", "--no-ext-diff", "--end-of-options", sha, timeout=120)
+        raw_diff = text(path, "diff-tree", "-p", "-r", "-M", "--root", "--no-commit-id", "--no-color", "--no-ext-diff", "--no-textconv", "--end-of-options", sha, timeout=120)
     files, truncated = parse_diff(raw_diff)
     c["files"] = files
     c["truncated"] = truncated

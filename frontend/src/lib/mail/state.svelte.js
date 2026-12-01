@@ -8,11 +8,11 @@ import { inverseOf as undoInverse } from './undo.js';
 
 export const info = $state({ address: '', fromName: '', undoSeconds: 8, worker: { state: 'offline' }, pendingOps: 0, failedOps: 0, maxAttachmentBytes: 0 });
 export const mailbox = $state({ folders: [], labels: [], starred: 0, loaded: false, tabs: null });
-// The Inbox's tabs (Primary, Promotions, ...): 'all' shows everything. Kept on this device.
+// The Inbox's tabs (Primary, Promotions, ...): Primary is the default; 'all' shows everything. Kept on this device.
 export const TABS = [['all', 'All'], ['primary', 'Primary'], ['promotions', 'Promotions'], ['social', 'Social'], ['updates', 'Updates'], ['forums', 'Forums']];
-let savedTab = 'all';
-try { savedTab = localStorage.getItem('kern.mail.tab') || 'all'; } catch { /* private window */ }
-if (!TABS.some(([k]) => k === savedTab)) savedTab = 'all';
+let savedTab = 'primary';
+try { savedTab = localStorage.getItem('kern.mail.tab') || 'primary'; } catch { /* private window */ }
+if (!TABS.some(([k]) => k === savedTab)) savedTab = 'primary';
 export const tab = $state({ current: savedTab });
 export function setTab(t) {
   tab.current = t;
@@ -578,6 +578,8 @@ export function scheduleRefresh({ thread = false } = {}) {
   }, 400);
 }
 
+// The count in the browser tab's title: Primary only, so promotions and the like never light it up.
 export function unreadInbox() {
-  return folderByRole('inbox')?.unread || 0;
+  const primary = mailbox.tabs?.primary?.unread;
+  return primary ?? folderByRole('inbox')?.unread ?? 0;
 }

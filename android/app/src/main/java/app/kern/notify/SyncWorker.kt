@@ -122,10 +122,11 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val t = runCatching { ctx.app.kern.mailToday() }.getOrNull()
             if (t == null || !t.connected) { s.mailUnread = null; return }
             val before = s.mailUnread
-            if (before != null && t.unread > before) Notifications.showMail(ctx, t.unread - before)
-            if (t.unread == 0) Notifications.cancel(ctx, Notifications.ID_MAIL) // read elsewhere
-            if (t.unread == 0) Notifications.cancel(ctx, Notifications.ID_MAIL)
-            s.mailUnread = t.unread
+            // Primary only (a setting): count just the Primary tab's unread conversations.
+            val unread = if (s.mailPrimaryOnly) runCatching { ctx.app.kern.mailFolders().tabs["primary"]?.unread }.getOrNull() ?: return else t.unread
+            if (before != null && unread > before) Notifications.showMail(ctx, unread - before)
+            if (unread == 0) Notifications.cancel(ctx, Notifications.ID_MAIL) // read elsewhere
+            s.mailUnread = unread
         }
 
         /** Polls the watched bookmarks and notifies about each one with a new change. */

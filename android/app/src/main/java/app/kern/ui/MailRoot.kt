@@ -190,6 +190,7 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
     val s = ctx.app.settings
     var push by remember { mutableStateOf(s.mailPush) }
     var details by remember { mutableStateOf(s.mailShowDetails) }
+    var primaryOnly by remember { mutableStateOf(s.mailPrimaryOnly) }
     var dark by remember { mutableStateOf(s.mailDarkEmails) }
     val theme by s.theme.collectAsState()
     val user by ws.session.collectAsState()
@@ -214,6 +215,9 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
                 push = it; s.mailPush = it; MailPushService.sync(ctx)
             }
             row("Show sender and subject", "On the lock screen notifications only ever say “New mail”.", details) { details = it; s.mailShowDetails = it }
+            row("Only Primary mail", "Promotions, Social, Updates and Forums won’t notify you. Turn off to be told about everything in the Inbox.", primaryOnly) {
+                primaryOnly = it; s.mailPrimaryOnly = it; s.mailUnread = null
+            }
             Text("READING", style = MaterialTheme.typography.labelSmall, color = k.text3, modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp))
             row("Dark emails", "In the dark theme, show emails as light text on dark. Each email can switch back to its original colors.", dark) { dark = it; s.mailDarkEmails = it }
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {

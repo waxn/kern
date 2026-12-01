@@ -76,7 +76,9 @@ split over several lines of output). A job listing a secret that is not set fail
 ## Running it
 
 `docker compose up -d` starts the `ci` service (`entrypoint.sh ci-worker` → `manage.py ci_worker`). It
-mounts `/var/run/docker.sock` and starts one sibling container per job: the checkout is copied *into* the
+does not hold the Docker socket itself: the `docker-guard` service does, and passes on only the calls CI
+needs, only for containers carrying the `kern.ci` label (no privileged mode, mounts, devices, added
+capabilities or host namespaces; see `notes/dockerguard.py`). The worker starts one sibling container per job: the checkout is copied *into* the
 container (the worker's own paths mean nothing to the host's Docker), logs are streamed, artifacts copied
 out, and the container removed. Missing images are pulled. Containers carry the label `kern.ci=1`; leftovers
 of a crash are removed when the worker starts, and runs left *running* by a crash become *error*.
@@ -91,7 +93,7 @@ The image used must have `sh`.
 | `KERN_CI_KEEP_RUNS` | `50` | runs kept per repository |
 | `KERN_CI_DEFAULT_IMAGE` | `debian:stable-slim` | image of jobs that name none |
 | `KERN_CI_MAX_LOG_MB` / `KERN_CI_MAX_ARTIFACT_MB` | `20` / `500` | per job log, per job artifacts |
-| `KERN_DOCKER_SOCKET` | `/var/run/docker.sock` | |
+| `KERN_DOCKER_SOCKET` | `/run/kern-docker/docker.sock` | the guard's socket (the `ci` service); the guard itself forwards to `KERN_DOCKER_UPSTREAM` (`/var/run/docker.sock`) |
 | `KERN_CI_DOCKER_MEMORY_MB`, `KERN_CI_DOCKER_NETWORK` | unset | optional container limits |
 
 ## API

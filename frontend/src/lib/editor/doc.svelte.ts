@@ -156,7 +156,10 @@ export class EditorDoc {
 			kids[key].push(b.id);
 		}
 		for (const ids of Object.values(kids)) ids.sort((a, b) => blocks[a].position - blocks[b].position);
-		if (this.status === 'ready' && JSON.stringify([blocks, kids]) === JSON.stringify([this.blocks, this.kids])) return;
+		// Same blocks in the same places with the same text: nothing changed, so keep what is here, undo history included.
+		const sig = (bl: Record<string, Block>, ks: Record<string, string[]>) =>
+			JSON.stringify([Object.keys(bl).sort().map((k) => [k, bl[k].parent, bl[k].type, bl[k].html, bl[k].props?.checked ?? null]), Object.keys(ks).sort().map((k) => [k, ks[k]])]);
+		if (this.status === 'ready' && sig(blocks, kids) === sig(this.blocks, this.kids)) return;
 		this.blocks = blocks;
 		this.kids = kids;
 		this.undoStack = [];
@@ -673,6 +676,24 @@ export class EditorDoc {
 			if (dir < 0 && first > 0) this.moveTo(list[first - 1], parent, last + 1);
 			else if (dir > 0 && last < list.length - 1) this.moveTo(list[last + 1], parent, first);
 		});
+	}
+
+	/** A heading drags with its section: every block after it, up to the next heading of the same or a higher level
+	 *  (an h2 takes its h3s and text until the next h2 or h1). Blocks nested inside them come along as usual. */
+	withSections(ids: string[]): string[] {
+		const rank = (id: string) => ({ h1: 1, h2: 2, h3: 3 })[this.blocks[id]?.type as string] ?? 0;
+		const out = new Set(ids);
+		for (const id of ids) {
+			const r = rank(id);
+			if (!r) continue;
+			const list = this.list(this.blocks[id].parent);
+			for (let i = list.indexOf(id) + 1; i > 0 && i < list.length; i++) {
+				const next = rank(list[i]);
+				if (next && next <= r) break;
+				out.add(list[i]);
+			}
+		}
+		return [...out];
 	}
 
 	/** Drag and drop. */

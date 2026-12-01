@@ -157,14 +157,16 @@ class MailPushService : Service() {
         if (fresh.isEmpty() && notified.none { it in touched } && !generic) return
         // One request for the Inbox's newest conversations covers both: what to show, and what was read elsewhere.
         val inbox = runCatching { k.mailThreads("inbox").threads }.getOrNull() ?: return
-        val byId = inbox.associateBy { it.id }
+        // Primary only: a conversation outside Primary is treated as not there (no alert, and an old one clears).
+        val shown = if (app.settings.mailPrimaryOnly) runCatching { k.mailThreads("inbox", category = "primary").threads }.getOrNull() ?: return else inbox
+        val byId = shown.associateBy { it.id }
         val show = fresh.mapNotNull { byId[it] }.filter { it.unread > 0 && !it.muted }
         if (show.isNotEmpty()) Notifications.showMailThreads(ctx, show)
         // Read, archived or deleted somewhere else: take its notification away.
         val gone = notified.filter { id -> id in touched && (byId[id]?.unread ?: 0) == 0 }
         gone.forEach { Notifications.cancelMailThread(ctx, it) }
         // Everything read elsewhere: the plain "New mail" from the periodic check goes too.
-        if (generic && inbox.none { it.unread > 0 }) Notifications.cancel(ctx, Notifications.ID_MAIL)
+        if (generic && shown.none { it.unread > 0 }) Notifications.cancel(ctx, Notifications.ID_MAIL)
         cacheInbox(inbox)
     }
 
