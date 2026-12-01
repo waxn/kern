@@ -90,6 +90,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -1412,7 +1413,12 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
     val server = remember(api.base) { runCatching { android.net.Uri.parse(api.base) }.getOrNull() }
     val origin = server?.let { "${it.scheme}://${it.encodedAuthority}" } ?: ""
     val prefix = server?.encodedPath?.trimEnd('/') ?: ""
-    val inner = b.html ?: b.textHtml ?: android.text.Html.escapeHtml(b.text ?: "")
+    // Plain text keeps its line breaks, tabs and runs of spaces (pre-wrap); text laid out in columns
+    // with tabs or spaces is shown in a monospace font so the columns still line up.
+    val inner = b.html ?: run {
+        val text = b.textHtml ?: android.text.Html.escapeHtml(b.text ?: "")
+        "<div class=\"kern-plain${if (looksAligned(b.text ?: "")) " kern-mono" else ""}\">$text</div>"
+    }
     fun hex(c: androidx.compose.ui.graphics.Color) = String.format("#%06X", 0xFFFFFF and c.toArgb())
     // The email sits on the app's own background: the server already fitted its colors to the theme
     // (backend/mail/colors.py), so nothing is inverted here. Original colors: as sent, on white.
@@ -1429,21 +1435,27 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
         b.html != null -> "2px 12px 12px"
         else -> "2px 16px 12px"
     }
-    val page = """<!doctype html><html style="color-scheme:$scheme"><head><meta charset="utf-8">
+    // The email lays out at its own width (no forced widths or fixed table layout: those squeezed
+    // columns into slivers), then a newsletter wider than the phone is scaled down to fit (zoom),
+    // the way Gmail shows it. overflow-wrap:break-word (not "anywhere") lets table cells keep the
+    // width of their words.
+    fun page(zoom: Float) = """<!doctype html><html style="color-scheme:$scheme${if (zoom < 1f) ";zoom:$zoom" else ""}"><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src $origin data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">
         <meta name="color-scheme" content="$scheme">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="referrer" content="no-referrer">
         <style>html,body{margin:0;background:$bg;color:$fg}
-        body{padding:$pad!important;font:15px/1.55 sans-serif;overflow-wrap:anywhere;word-break:break-word}
-        img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}
-        table{width:100%!important;max-width:100%!important;table-layout:fixed!important}
-        table,td,th,div,p,h1,h2,h3,h4,h5,h6,center,blockquote,section,article{max-width:100%!important;box-sizing:border-box}
-        img{max-width:100%!important;height:auto!important}img:not([src]){display:none!important}
+        body{padding:$pad!important;font:15px/1.55 sans-serif;overflow-wrap:break-word}
+        img{max-width:100%;height:auto}pre{white-space:pre-wrap}img:not([src]){display:none!important}
+        a{overflow-wrap:anywhere}
+        .kern-plain{white-space:pre-wrap;tab-size:8;overflow-wrap:anywhere}
+        .kern-mono{font:13.5px/1.5 monospace}
         blockquote{margin:0 0 0 .6em;padding-left:.8em;border-left:2px solid $quote;color:$muted}a{color:$link}</style>
         </head><body>$inner</body></html>"""
     val attachment = remember { Regex("^/api/mail/messages/\\d+/attachments/\\d+$") }
-    key(page) {
+    key(page(1f)) {
+        var zoom by remember { mutableFloatStateOf(1f) }
+        var fits by remember { mutableIntStateOf(0) }
         // A WebView in a lazy list is measured with no height limit, and Compose never measures it
         // again when the page lays out later: the email came out empty or cut short. So the view
         // is sized from the page's own content height, read after the page (and its pictures) load.
@@ -1458,9 +1470,18 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
         }
         // Read the page's height again whenever it may have grown: as it lays out, and as each picture
         // finishes loading (a picture has no height until then, so the page gets taller).
-        fun measure(v: WebView) { heightPx = (v.contentHeight * v.scale).toInt() }
+        // Also scale a page wider than the phone down to fit (a few times at most, as pictures load).
+        fun measure(v: WebView) {
+            heightPx = (v.contentHeight * v.scale).toInt()
+            val wide = (v as? MailWebView)?.contentWidth() ?: 0
+            if (v.width > 0 && wide > v.width + 4 && fits < 4 && zoom > 0.3f) {
+                fits++
+                zoom = maxOf(0.3f, zoom * v.width / wide)
+                v.loadDataWithBaseURL(if (origin.isNotEmpty()) "$origin/" else null, page(zoom), "text/html", "utf-8", null)
+            }
+        }
         AndroidView(factory = { c ->
-            WebView(c).apply {
+            MailWebView(c).apply {
                 settings.javaScriptEnabled = false
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
@@ -1492,14 +1513,20 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                         // The email page itself (loadDataWithBaseURL below) arrives here as a data: main frame.
                         if (request.isForMainFrame && u.scheme == "data") return null
                         val path = (u.encodedPath ?: "").let { p -> if (prefix.isNotEmpty() && p.startsWith("$prefix/")) p.removePrefix(prefix) else p }
-                        val ours = origin.isNotEmpty() && request.method == "GET" && "${u.scheme}://${u.encodedAuthority}" == origin &&
+                        val ours = server != null && request.method == "GET" && sameServer(u, server) &&
                             (path == "/api/mail/img" || attachment.matches(path))
-                        if (!ours) return refused()
+                        if (!ours) {
+                            android.util.Log.w("KernMail", "picture refused (not Kern's): ${u.scheme}://${u.host}${u.encodedPath}")
+                            return refused()
+                        }
                         return try {
                             val url = api.base + path + (u.encodedQuery?.let { "?$it" } ?: "")
                             val res = api.imageHttp.newCall(okhttp3.Request.Builder().url(url).header("Accept", "image/*").build()).execute()
-                            val type = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() ?: ""
+                            var type = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() ?: ""
+                            // Inline pictures attached with a generic type: trust the bytes, like a browser does.
+                            if (res.isSuccessful && !type.startsWith("image/")) type = sniffImage(res.peekBody(16).bytes()) ?: type
                             if (!res.isSuccessful || !type.startsWith("image/") || type.contains("svg")) {
+                                android.util.Log.w("KernMail", "picture failed: HTTP ${res.code} $type for $path")
                                 res.close(); refused()
                             } else {
                                 // Measure again once the WebView has read the picture (it closes the stream then).
@@ -1511,12 +1538,13 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                                 }
                                 android.webkit.WebResourceResponse(type, null, picture)
                             }
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            android.util.Log.w("KernMail", "picture failed: $path", e)
                             refused()
                         }
                     }
                 }
-                loadDataWithBaseURL(if (origin.isNotEmpty()) "$origin/" else null, page, "text/html", "utf-8", null)
+                loadDataWithBaseURL(if (origin.isNotEmpty()) "$origin/" else null, page(zoom), "text/html", "utf-8", null)
             }
         }, modifier = Modifier.fillMaxWidth().height(if (heightPx > 0) (heightPx / density).dp else 120.dp))
     }
@@ -1619,7 +1647,34 @@ private fun PrivateSortDialog(ws: Workspace, m: MailMessage, note: PrivateSort, 
     )
 }
 
-private fun refused() = android.webkit.WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
+/** A WebView that can say how wide its content is (to scale a wide email down to fit). */
+private class MailWebView(c: android.content.Context) : WebView(c) {
+    fun contentWidth(): Int = computeHorizontalScrollRange()
+}
+
+/** Whether [u] is on the Kern server: scheme and host ignoring case, and the same port (default ports filled in). */
+internal fun sameServer(u: Uri, server: Uri): Boolean {
+    fun port(x: Uri) = if (x.port != -1) x.port else when (x.scheme?.lowercase()) { "https" -> 443; "http" -> 80; else -> -1 }
+    return u.scheme.equals(server.scheme, ignoreCase = true) && u.host.equals(server.host, ignoreCase = true) && port(u) == port(server)
+}
+
+/** Raster picture type from a file's first bytes (never SVG). */
+internal fun sniffImage(b: ByteArray): String? {
+    fun at(i: Int, vararg v: Int) = b.size >= i + v.size && v.indices.all { (b[i + it].toInt() and 0xFF) == v[it] }
+    return when {
+        at(0, 0x89, 0x50, 0x4E, 0x47) -> "image/png"
+        at(0, 0xFF, 0xD8, 0xFF) -> "image/jpeg"
+        at(0, 0x47, 0x49, 0x46, 0x38) -> "image/gif"
+        at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50) -> "image/webp"
+        else -> null
+    }
+}
+
+/** Plain text laid out in columns: a tab, or two or more spaces between words, on several lines. */
+internal fun looksAligned(t: String): Boolean =
+    t.lineSequence().count { line -> '\t' in line.trimStart() || Regex("\\S {2,}\\S").containsMatchIn(line) } >= 2
+
+private fun refused() =android.webkit.WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
 
 private fun textToHtml(t: String): String =
     t.trimEnd().split(Regex("\n{2,}")).joinToString("") { p -> "<p>" + android.text.Html.escapeHtml(p).replace("\n", "<br>") + "</p>" }
