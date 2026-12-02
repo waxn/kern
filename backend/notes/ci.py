@@ -29,6 +29,7 @@ from django.utils import timezone
 from kern import secretbox, tenancy
 
 from . import ci_gha as gha
+from . import ci_image as img
 from . import ci_pipeline as pl
 from . import ci_runner as rn
 from . import gitevents
@@ -429,7 +430,8 @@ def _kern_env(run: Run, job_name: str) -> dict:
 def _job_spec(run: Run, j: dict, secrets: dict) -> rn.JobSpec:
     lim = pl.limits()
     cap = lim["max"]
-    steps = [rn.StepSpec(s["name"], s["run"], min(s["timeout"] * 60, cap) if s["timeout"] else None, s["env"])
+    steps = [rn.StepSpec(s["name"], s["run"], min(s["timeout"] * 60, cap) if s["timeout"] else None, s["env"],
+                         build=s.get("build"))
              for s in j["steps"]]
     timeout = min((j["timeout"] * 60) if j["timeout"] else lim["default"], cap)
     return rn.JobSpec(
@@ -547,6 +549,17 @@ def _run_job(run: Run, j: dict, row: Job, tar: Path, lg: rn.LogWriter, runner_fa
             lg.line("[kern-ci] every step was skipped")
             return _mark(row, Job.SUCCESS, "every step skipped", 0, start=row.started)
         j = j | {"steps": kept}
+    if any(s.get("build") for s in j["steps"]):
+        ctx = gha.context(run, run.pipeline or {}, wanted)
+        try:
+            default_branch = g.text(g.repo_path(run.repo), "symbolic-ref", "--short", "HEAD", check=False).strip() or None
+            steps = [s | {"build": img.resolve(s["build"], j, ctx, branch=run.branch, tag=run.tag, sha=run.sha,
+                                                default_branch=default_branch)} if s.get("build") else s
+                     for s in j["steps"]]
+        except (pl.PipelineError, g.GitError) as e:
+            lg.line(f"[kern-ci] the image build cannot start: {e}")
+            return _mark(row, Job.ERROR, str(e), start=row.started)
+        j = j | {"steps": steps}
     spec = _job_spec(run, j, wanted)
     try:
         runner = runner_factory()

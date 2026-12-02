@@ -19,6 +19,7 @@ import shlex
 
 import yaml
 
+from . import ci_image as img
 from . import ci_pipeline as pl
 from .ci_pipeline import PipelineError
 
@@ -591,6 +592,7 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
     if len(steps_raw) > pl.MAX_STEPS:
         raise PipelineError(f"{where}: at most {pl.MAX_STEPS} steps are allowed.")
     steps, artifacts, release_files, release_if = [], [], [], None
+    logins, metas = [], {}
     for i, s in enumerate(steps_raw):
         sw = f"{where}.steps[{i}]"
         if not isinstance(s, dict):
@@ -612,8 +614,23 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
             w = s.get("with") or {}
             if not isinstance(w, dict):
                 raise PipelineError(f"{sw}.with must be a mapping.")
+            build = None
             if action in NOOP_ACTIONS:
                 script = f"echo '[kern-ci] {uses.strip()}: skipped, {NOOP_ACTIONS[action]}'"
+            elif action in img.SETUP_ACTIONS:
+                script = f"echo '[kern-ci] {uses.strip()}: skipped, Kern builds images with kaniko (no Docker needed)'"
+            elif action == img.LOGIN_ACTION:
+                logins.append(img.login(w, sw, secrets))
+                script = "echo '[kern-ci] the login is used by the image builds of this job'"
+            elif action == img.META_ACTION:
+                sid = s.get("id")
+                if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", sid):
+                    raise PipelineError(f"{sw}: give {img.META_ACTION} an id so a build step can use its outputs.")
+                metas[sid] = img.metadata(w, sw, secrets)
+                script = "echo '[kern-ci] image tags are worked out when the image is built'"
+            elif action == img.BUILD_ACTION:
+                build = img.build(w, sw, secrets, set(metas))
+                script = "echo '[kern-ci] image build'"
             elif action in UPLOAD_ACTIONS:
                 artifacts += _with_paths(w.get("path"), f"{sw}.with.path")
                 script = "echo '[kern-ci] the files are kept as artifacts of this job when it ends'"
@@ -627,9 +644,14 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
                 script = "echo '[kern-ci] the files are attached to the release of the tag when the run succeeds'"
             else:
                 raise PipelineError(f"{sw}: the action {uses.strip()!r} is not supported by Kern CI (supported: "
-                                    f"actions/checkout, actions/upload-artifact, softprops/action-gh-release and "
-                                    f"setup actions); write it as a run step.")
-            steps.append({"name": str(name or uses.strip())[:120], "run": script, "env": {}, "timeout": None, "if": cond})
+                                    f"actions/checkout, actions/upload-artifact, softprops/action-gh-release, "
+                                    f"docker/login-, metadata- and build-push-action and setup actions); write it "
+                                    f"as a run step.")
+            step = {"name": str(name or uses.strip())[:120], "run": script, "env": {}, "timeout": None, "if": cond}
+            if build is not None:
+                step["build"] = build
+                step["timeout"] = _timeout(s.get("timeout-minutes"), f"{sw}.timeout-minutes")
+            steps.append(step)
             continue
         if "with" in s:
             raise PipelineError(f"{sw}.with only belongs to uses steps.")
@@ -672,6 +694,8 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
         "release": bool(release_files),
         "release_files": release_files,
         "release_if": release_if,
+        "image_logins": logins,
+        "image_metas": metas,
     }
 
 

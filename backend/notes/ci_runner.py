@@ -49,6 +49,8 @@ class StepSpec:
     script: str
     timeout: float | None = None  # seconds; None = the job's
     env: dict = field(default_factory=dict)
+    # An image build instead of a script: concrete kaniko arguments from ci_image.resolve.
+    build: dict | None = None
 
 
 @dataclass
@@ -224,6 +226,10 @@ class Runner:
     def collect(self, job: JobSpec, sink: ArtifactSink): ...
     def teardown(self): ...
 
+    def build(self, job: JobSpec, step: StepSpec, timeout: float, log: LogWriter,
+              cancelled: Callable[[], bool]) -> ExecResult:
+        raise RunnerError("image builds need the Docker runner (KERN_CI_RUNNER=docker).")
+
     # -- shared
     def run(self, job: JobSpec, checkout: Path, log: LogWriter, cancelled: Callable[[], bool],
             artifacts_dir: Path) -> JobOutcome:
@@ -241,7 +247,10 @@ class Runner:
                     return JobOutcome("failed", note=f"timed out after {fmt_duration(job.timeout)}")
                 limit = min(step.timeout or job.timeout, remaining)
                 log.line(f"##[step {i}/{total}] {step.name}")
-                res = self.exec(job, step, job.env | step.env, limit, log, cancelled)
+                if step.build is not None:
+                    res = self.build(job, step, limit, log, cancelled)
+                else:
+                    res = self.exec(job, step, job.env | step.env, limit, log, cancelled)
                 if res.reason == "cancelled":
                     log.line("[kern-ci] cancelled")
                     return JobOutcome("cancelled", note="cancelled")
@@ -591,18 +600,21 @@ class DockerRunner(Runner):
                           headers={"Content-Type": "application/x-tar", "Content-Length": str(size)}, timeout=300)
 
     def exec(self, job, step, env, timeout, log, cancelled):
-        full = dict(env)
+        return self._run_in(self.cid, ["sh", "-c", 'exec "$(command -v bash || command -v sh)" -e -c "$0"', step.script],
+                            env, "/" + WORKDIR, timeout, log, cancelled)
+
+    def _run_in(self, cid, cmd, env, workdir, timeout, log, cancelled) -> ExecResult:
         create = {
             "AttachStdout": True, "AttachStderr": True, "Tty": False,
-            "WorkingDir": "/" + WORKDIR,
-            "Env": [f"{k}={v}" for k, v in full.items()],
-            "Cmd": ["sh", "-c", 'exec "$(command -v bash || command -v sh)" -e -c "$0"', step.script],
+            "WorkingDir": workdir,
+            "Env": [f"{k}={v}" for k, v in dict(env).items()],
+            "Cmd": cmd,
         }
-        eid = self.api.json("POST", f"/containers/{self.cid}/exec", create)["Id"]
+        eid = self.api.json("POST", f"/containers/{cid}/exec", create)["Id"]
         reason = self.api.exec_stream(eid, log.write, timeout, cancelled)
         if reason:
             try:  # the step is stuck or unwanted: the job ends here, so stop the whole container
-                self.api.call("POST", f"/containers/{self.cid}/kill", timeout=15)
+                self.api.call("POST", f"/containers/{cid}/kill", timeout=15)
             except DockerError:
                 pass
             return ExecResult(None, reason)
@@ -614,6 +626,81 @@ class DockerRunner(Runner):
                 break
             time.sleep(0.1)
         return ExecResult(code if code is not None else 1)
+
+    def build(self, job, step, timeout, log, cancelled):
+        """Build (and push) an image with kaniko: a container of its own next to the job (same network),
+        the job's workspace copied into it under /kaniko/ctx, then the executor. Nothing else is shared."""
+        b = step.build
+        image = kaniko_image()
+        self.api.ensure_image(image, log)
+        for n in b.get("notes", []):
+            log.line(f"[kern-ci] {n}")
+        name = f"kern-ci-{job.labels.get('kern.ci.run', 'x')}-{uuid.uuid4().hex[:8]}-build"
+        cfg = {"Image": image, "Entrypoint": [KANIKO_SHELL, "-c", "while :; do sleep 1; done"], "Cmd": [],
+               "WorkingDir": "/", "Labels": {LABEL: "1", **{k: str(v) for k, v in job.labels.items()}},
+               "Env": [], "HostConfig": {}}
+        mem = os.environ.get("KERN_CI_DOCKER_MEMORY_MB")
+        if mem and mem.isdigit():
+            cfg["HostConfig"]["Memory"] = int(mem) * 1024 * 1024
+        if self.net:
+            cfg["HostConfig"]["NetworkMode"] = self.net
+        elif os.environ.get("KERN_CI_DOCKER_NETWORK"):
+            cfg["HostConfig"]["NetworkMode"] = os.environ["KERN_CI_DOCKER_NETWORK"]
+        bid = self.api.json("POST", f"/containers/create?name={name}", cfg)["Id"]
+        self.services.append(bid)  # removed with the job's containers, whatever happens
+        self.api.call("POST", f"/containers/{bid}/start")
+        tmp = tempfile.NamedTemporaryFile(prefix="kern-ci-ctx-", suffix=".tar", delete=False)
+        try:
+            self._copy_workspace(bid, tmp)
+            ctx = "kaniko/ctx" + ("" if b["context"] == "." else "/" + b["context"])
+            args = [f"--context=dir://$R/{ctx}", f"--dockerfile=$R/kaniko/ctx/{b['file']}",
+                    f"--custom-platform={b['platform']}", "--cache=false"]
+            args += [f"--destination={d}" for d in b["destinations"]]
+            args += [f"--build-arg={a}" for a in b["build_args"]] + [f"--label={x}" for x in b["labels"]]
+            if b.get("target"):
+                args.append(f"--target={b['target']}")
+            if not b["push"]:
+                args.append("--no-push")
+            log.line(f"[kern-ci] building {b['file']} for {b['platform']}" +
+                     (f", pushing {', '.join(b['destinations'])}" if b["push"] else " (not pushed)"))
+            script = ('R="${PWD%/}"; mkdir -p "$R/kaniko/.docker"; '
+                      'printf %s "$KERN_DOCKER_CONFIG" | base64 -d > "$R/kaniko/.docker/config.json"; '
+                      'export DOCKER_CONFIG="$R/kaniko/.docker"; unset KERN_DOCKER_CONFIG; '
+                      f'exec {KANIKO_EXECUTOR} ' + " ".join(_sh_quote_keep_r(a) for a in args))
+            return self._run_in(bid, [KANIKO_SHELL, "-c", script], {"KERN_DOCKER_CONFIG": b["docker_config"]},
+                                "/", timeout, log, cancelled)
+        finally:
+            tmp.close()
+            os.unlink(tmp.name)
+
+    def _copy_workspace(self, bid, tmp):
+        """The job's /workspace as a tar, renamed to kaniko/ctx/..., uploaded into the build container."""
+        conn = _UnixConnection(self.api.sock, 600)
+        try:
+            conn.request("GET", f"/containers/{self.cid}/archive?path=/{WORKDIR}")
+            r = conn.getresponse()
+            if r.status != 200:
+                raise DockerError(f"Could not copy the workspace for the build: {_msg(r.read())}")
+            with tarfile.open(fileobj=r, mode="r|") as src, tarfile.open(fileobj=tmp, mode="w") as dst:
+                top = tarfile.TarInfo("kaniko")
+                top.type, top.mode = tarfile.DIRTYPE, 0o755
+                dst.addfile(top)
+                for m in src:
+                    if m.name != WORKDIR and not m.name.startswith(WORKDIR + "/"):
+                        continue
+                    if not (m.isreg() or m.isdir() or m.issym()):
+                        continue
+                    m.name = "kaniko/ctx" + m.name[len(WORKDIR):]
+                    dst.addfile(m, src.extractfile(m) if m.isreg() else None)
+        except (OSError, http.client.HTTPException, tarfile.TarError) as e:
+            raise DockerError(f"Could not copy the workspace for the build: {e}")
+        finally:
+            conn.close()
+        tmp.flush()
+        size = os.path.getsize(tmp.name)
+        with open(tmp.name, "rb") as f:
+            self.api.call("PUT", f"/containers/{bid}/archive?path=/", body=f,
+                          headers={"Content-Type": "application/x-tar", "Content-Length": str(size)}, timeout=600)
 
     def collect(self, job, sink):
         conn = _UnixConnection(self.api.sock, 600)
@@ -713,6 +800,21 @@ class DockerRunner(Runner):
             except DockerError:
                 pass
         return n
+
+
+KANIKO_SHELL = "/busybox/sh"  # the shell of kaniko's debug image
+KANIKO_EXECUTOR = "/kaniko/executor"
+
+
+def kaniko_image() -> str:
+    from .ci_image import kaniko_image as k
+    return k()
+
+
+def _sh_quote_keep_r(arg: str) -> str:
+    """Single-quote an argument for sh, but leave ``$R`` (the build container's root) to the shell."""
+    parts = arg.split("$R")
+    return '"$R"'.join("'" + p.replace("'", "'\"'\"'") + "'" for p in parts)
 
 
 def get_runner() -> Runner:

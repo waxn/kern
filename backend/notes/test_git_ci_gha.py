@@ -122,7 +122,7 @@ class TranslateTests(SimpleTestCase):
              "health": {"cmd": "pg_isready -U roamly", "interval": 5.0, "timeout": 5.0, "retries": 20}},
             {"name": "redis", "image": "redis:8-alpine", "env": {}, "health": None}])
         self.assertEqual(jobs["docker-publish.publish"]["needs"], ["docker-publish.test.test"])
-        self.assertIn("docker/login-action", jobs["docker-publish.publish"]["unsupported"])
+        self.assertNotIn("unsupported", jobs["docker-publish.publish"])  # docker/login-action is understood
         # A called workflow must say on: workflow_call.
         plain = wf("on: push\njobs: {t: {runs-on: ubuntu-latest, steps: [{run: x}]}}", ".github/workflows/tests.yml")
         p = gha.select([caller, plain], event="push", branch="main")
@@ -366,3 +366,153 @@ class GhaDockerServicesTests(DockerRunnerTests):
         self.assertEqual(self.job(run, "tests.test").status, "error")
         self.assertIn("KERN_CI_DOCKER_NETWORK", self.log(run, "tests.test"))
         self.assertEqual(self.fd.networks, {})
+
+
+PUBLISH = """
+name: Publish
+on: {push: {branches: [main], tags: ['v*']}}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.HUB_USER }}
+          password: ${{ secrets.HUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ secrets.HUB_USER }}/app
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            MODE=ci
+          cache-from: type=gha
+"""
+
+
+class ImageTagTests(SimpleTestCase):
+    def tags(self, rules, **kw):
+        from notes import ci_image as img
+        args = {"branch": None, "tag": None, "sha": "0123456789abcdef", "default_branch": "main"} | kw
+        return img.compute_tags({"images": "me/app", "tags": rules, "flavor": ""}, **args)
+
+    def test_metadata_rules(self):
+        rules = ("type=ref,event=branch\ntype=semver,pattern={{version}}\ntype=semver,pattern={{major}}.{{minor}}\n"
+                 "type=raw,value=latest,enable={{is_default_branch}}")
+        self.assertEqual(self.tags(rules, branch="main"), ["me/app:main", "me/app:latest"])
+        self.assertEqual(self.tags(rules, branch="feat/x"), ["me/app:feat-x"])
+        self.assertEqual(self.tags(rules, tag="v1.2.3"), ["me/app:1.2.3", "me/app:1.2", "me/app:latest"])
+        self.assertEqual(self.tags(rules, tag="v2.0.0-rc.1"), ["me/app:2.0.0-rc.1"])  # no latest, no 2.0 for a pre-release
+        self.assertEqual(self.tags(rules, tag="nightly"), [])
+        self.assertEqual(self.tags("type=sha\ntype=ref,event=tag,prefix=v-", tag="x1"), ["me/app:sha-0123456", "me/app:v-x1"])
+        self.assertEqual(self.tags("", branch="dev"), ["me/app:dev"])  # metadata-action's default rules
+
+    def test_translation_and_resolve(self):
+        from notes import ci_image as img
+        p = gha.select([wf(PUBLISH)], event="push", branch="main")
+        (j,) = p["jobs"]
+        self.assertNotIn("unsupported", j)
+        self.assertEqual(j["secrets"], ["HUB_TOKEN", "HUB_USER"])
+        (step,) = [s for s in j["steps"] if s.get("build")]
+        ctx = {"github": {"sha": "abc"}, "secrets": {"HUB_USER": "Me", "HUB_TOKEN": "tok"}}
+        with mock.patch.object(img, "host_platform", return_value="linux/amd64"):
+            r = img.resolve(step["build"], j, ctx, branch="main", tag=None, sha="abc1234", default_branch="main")
+        self.assertEqual((r["destinations"], r["push"], r["context"], r["file"]), (["me/app:main", "me/app:latest"], True, ".", "Dockerfile"))
+        self.assertEqual(r["build_args"], ["MODE=ci"])
+        self.assertIn("org.opencontainers.image.revision=abc1234", r["labels"])
+        self.assertIn("cache-from has no effect on Kern", r["notes"])
+        import base64
+        import json as js
+        auths = js.loads(base64.b64decode(r["docker_config"]))["auths"]
+        self.assertEqual(base64.b64decode(auths["https://index.docker.io/v1/"]["auth"]).decode(), "Me:tok")
+
+    def test_platforms_other_than_this_server_are_refused_unless_allowed(self):
+        from notes import ci_image as img
+        p = gha.select([wf(PUBLISH.replace("context: .", "context: .\n          platforms: linux/amd64,linux/arm64"))],
+                       event="push", branch="main")
+        (step,) = [s for s in p["jobs"][0]["steps"] if s.get("build")]
+        args = dict(branch="main", tag=None, sha="abc", default_branch="main")
+        ctx = {"github": {}, "secrets": {"HUB_USER": "me", "HUB_TOKEN": "t"}}
+        with mock.patch.object(img, "host_platform", return_value="linux/amd64"):
+            with self.assertRaisesRegex(pl.PipelineError, "KERN_CI_BUILD_PLATFORMS"):
+                img.resolve(step["build"], p["jobs"][0], ctx, **args)
+            with mock.patch.dict("os.environ", {"KERN_CI_BUILD_PLATFORMS": "host"}):
+                r = img.resolve(step["build"], p["jobs"][0], ctx, **args)
+        self.assertEqual(r["platform"], "linux/amd64")
+        self.assertTrue(any("builds only linux/amd64" in n for n in r["notes"]))
+
+    def test_unsupported_inputs(self):
+        for extra, needle in [("load: true", "load"), ("secrets: x", "secrets"), ("context: ../up", "path inside"),
+                              ("tags: ${{ steps.nope.outputs.tags }}", "steps.nope")]:
+            text = PUBLISH.replace("          cache-from: type=gha", "          " + extra)
+            if extra.startswith(("context", "tags")):
+                text = PUBLISH.replace("          " + extra.split(":")[0] + ": " + ("." if extra.startswith("context") else "${{ steps.meta.outputs.tags }}"), "          " + extra)
+            with self.subTest(extra):
+                (j,) = gha.select([wf(text)], event="push", branch="main")["jobs"]
+                self.assertIn(needle, j.get("unsupported", ""))
+
+
+class GhaImageBuildTests(DockerRunnerTests):
+    """The build runs in a kaniko container of its own: the workspace is copied in under kaniko/ctx,
+    registry logins become its Docker config, the executor gets the tags; everything is removed."""
+
+    def test_build_and_push_with_kaniko(self):
+        from notes import ci_image as img
+        from notes import ci_runner as rn
+        fake_exec = Path(self.fd.dir) / "executor"
+        fake_exec.write_text('#!/bin/sh\nfor a in "$@"; do echo "ARG $a"; done\n'
+                             'echo "DOCKERFILE $(cat "${PWD%/}/kaniko/ctx/Dockerfile")"\n'
+                             'echo "CONFIG $(cat "$DOCKER_CONFIG/config.json")"\n')
+        fake_exec.chmod(0o755)
+        self.make_repo("img")
+        work = self.workdir({".github/workflows/publish.yml": PUBLISH, "Dockerfile": "FROM scratch\n"})
+        self.c.put("/api/git/repos/img/ci/secrets/HUB_USER", {"value": "hubuser42"}, format="json")
+        self.c.put("/api/git/repos/img/ci/secrets/HUB_TOKEN", {"value": "hubtoken123"}, format="json")
+        self.run_git("push", "-q", self.url("img"), "main", cwd=work)
+        self.fd.images |= {gha.default_image(), img.kaniko_image()}
+        with mock.patch.object(rn, "KANIKO_SHELL", "sh"), mock.patch.object(rn, "KANIKO_EXECUTOR", str(fake_exec)), \
+                mock.patch.object(img, "host_platform", return_value="linux/amd64"):
+            self.run_all()
+        (run,) = self.runs("img")
+        out = self.log(run, "publish.build")
+        self.assertEqual(run.status, "success", out)
+        self.assertIn("ARG --context=dir://", out)
+        self.assertIn("/kaniko/ctx", out)
+        self.assertIn("ARG --destination=***/app:main", out)  # the user name is a secret, so masked
+        self.assertIn("ARG --destination=***/app:latest", out)
+        self.assertIn("ARG --build-arg=MODE=ci", out)
+        self.assertIn("ARG --custom-platform=linux/amd64", out)
+        self.assertNotIn("--no-push", out)
+        self.assertIn("DOCKERFILE FROM scratch", out)
+        self.assertNotIn("hubuser42", out)
+        self.assertIn('CONFIG {"auths": {"https://index.docker.io/v1/": {"auth": "', out)
+        self.assertNotIn("hubtoken123", out)
+        builds = [c for c in self.fd.containers.values() if c["cfg"]["Image"] == img.kaniko_image()]
+        self.assertEqual(len(builds), 1)
+        self.assertTrue(builds[0]["removed"])
+        self.assertEqual(builds[0]["cfg"]["Labels"]["kern.ci"], "1")
+        self.assertEqual(builds[0]["cfg"]["HostConfig"], {})  # no privileges, no mounts
+
+    def test_shell_runner_cannot_build(self):
+        with mock.patch.dict("os.environ", {"KERN_CI_RUNNER": "shell"}):
+            self.make_repo("imgsh")
+            work = self.workdir({".github/workflows/publish.yml": PUBLISH})
+            self.c.put("/api/git/repos/imgsh/ci/secrets/HUB_USER", {"value": "hubuser42"}, format="json")
+            self.run_git("push", "-q", self.url("imgsh"), "main", cwd=work)
+            self.run_all()
+        (run,) = self.runs("imgsh")
+        self.assertEqual(self.job(run, "publish.build").status, "error")
+        self.assertIn("image builds need the Docker runner", self.log(run, "publish.build"))
