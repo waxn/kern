@@ -75,10 +75,14 @@ secrets, artifacts and releases work the same way.
 | `actions/setup-*`, `gradle/actions/setup-gradle`, `actions/cache` | skipped with a note: the job's image must already have the tool (use `container:`) |
 | `actions/upload-artifact` (`path`) | the job's artifacts (`!` exclusions are ignored, so extra files may be kept) |
 | `softprops/action-gh-release` (`files`, with its `if:`) | on a successful tag run, those files are attached to the tag's release |
+| `uses: ./.github/workflows/x.yml` (a job calling a workflow of the same repository, which has `on: workflow_call`) | that workflow's jobs run in its place, named `<file>.<job>.<called job>`, with the caller's `needs` and `if`; jobs that `needs` the caller wait for all of them. `secrets: inherit` is fine; `with`/`inputs`, other repositories and nested calls are not |
+| `services` (`image`, literal `env`, `options` with `--health-*` only) | Docker runner only: the job and its services share a network of their own and services are reached by their name (`db:5432`); `ports` are not published, so not on `localhost`. Kern waits until services with a health check are healthy. Not available while `KERN_CI_DOCKER_NETWORK` is set |
 
-Anything else is an error run that names it: other actions (write them as `run` steps), `strategy`/matrix,
-`services`, job `outputs`, `continue-on-error`, reusable workflows, `needs.*`/`matrix.*`/`inputs.*`/`vars.*`
-expressions, non-Linux runners. A workflow whose `on` does not match the push is not read beyond `on`.
+A job Kern cannot run ends as an *error* job whose note and log name the reason; the other jobs still run
+and jobs that `needs` it are skipped. That covers other actions (e.g. `docker/build-push-action`),
+`strategy`/matrix, job `outputs`, `continue-on-error`, `needs.*`/`matrix.*`/`inputs.*`/`vars.*` expressions
+and non-Linux runners. Only problems of a whole workflow (bad YAML or `on`, jobs that need each other in a
+circle) make the run itself an error. A workflow whose `on` does not match the push is not read beyond `on`.
 
 ## What a job sees
 
@@ -105,7 +109,7 @@ split over several lines of output). A job listing a secret that is not set fail
 
 `docker compose up -d` starts the `ci` service (`entrypoint.sh ci-worker` → `manage.py ci_worker`). It
 does not hold the Docker socket itself: the `docker-guard` service does, and passes on only the calls CI
-needs, only for containers carrying the `kern.ci` label (no privileged mode, mounts, devices, added
+needs, only for containers (and services' bridge networks named `kern-ci-*`) carrying the `kern.ci` label (no privileged mode, mounts, devices, added
 capabilities or host namespaces; see `notes/dockerguard.py`). The worker starts one sibling container per job: the checkout is copied *into* the
 container (the worker's own paths mean nothing to the host's Docker), logs are streamed, artifacts copied
 out, and the container removed. Missing images are pulled. Containers carry the label `kern.ci=1`; leftovers

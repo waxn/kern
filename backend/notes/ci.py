@@ -435,7 +435,7 @@ def _job_spec(run: Run, j: dict, secrets: dict) -> rn.JobSpec:
     return rn.JobSpec(
         name=j["name"], image=j["image"] or pl.default_image(),
         env=j["env"] | secrets | _kern_env(run, j["name"]),
-        steps=steps, timeout=timeout, artifacts=j["artifacts"],
+        steps=steps, timeout=timeout, artifacts=j["artifacts"], services=j.get("services") or [],
         labels={"kern.ci.run": run.id, "kern.ci.repo": run.repo, "kern.ci.job": j["name"],
                 "kern.ci.uid": tenancy.current_uid() or 0},
     )
@@ -470,6 +470,9 @@ def execute(run: Run, runner_factory=None) -> Run:
                 if blocker:
                     _mark(row, Job.SKIPPED, f"needs {blocker}, which did not succeed")
                     lg.line(f"[kern-ci] skipped: needs {blocker}, which did not succeed")
+                elif j.get("unsupported"):
+                    _mark(row, Job.ERROR, j["unsupported"])
+                    lg.line(f"[kern-ci] this job cannot run on Kern: {j['unsupported']}")
                 elif not pl.job_enabled(j, run.branch, run.tag) or not gha.evaluate(j.get("gh_if"), gha.context(run, pipeline)):
                     _mark(row, Job.SKIPPED, "condition not met")
                     lg.line("[kern-ci] skipped: the if condition does not match this ref")

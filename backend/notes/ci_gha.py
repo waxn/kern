@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 
 import yaml
 
@@ -25,10 +26,15 @@ WORKFLOW_DIR = ".github/workflows"
 MAX_WORKFLOWS = 20
 
 TOP_KEYS = {"name", "run-name", "on", "env", "defaults", "jobs", "permissions", "concurrency"}
-JOB_KEYS = {"name", "runs-on", "needs", "if", "env", "defaults", "steps", "timeout-minutes", "container",
+JOB_KEYS = {"name", "runs-on", "needs", "if", "env", "defaults", "steps", "timeout-minutes", "container", "services",
             "permissions", "concurrency", "environment"}
 STEP_KEYS = {"id", "name", "run", "uses", "with", "env", "if", "working-directory", "shell", "timeout-minutes"}
 CONTAINER_KEYS = {"image", "env"}
+SERVICE_KEYS = {"image", "env", "options", "ports"}
+CALLER_KEYS = {"name", "uses", "needs", "if", "secrets", "permissions", "concurrency"}
+SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
+HEALTH_FLAGS = {"--health-cmd": "cmd", "--health-interval": "interval", "--health-timeout": "timeout",
+                "--health-retries": "retries", "--health-start-period": "start_period"}
 PUSH_KEYS = {"branches", "branches-ignore", "tags", "tags-ignore", "paths", "paths-ignore"}
 GH_JOB_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,99}$")
 EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}", re.S)
@@ -401,7 +407,7 @@ def _parse_on(raw) -> dict:
         raw = {str(e): None for e in raw}
     if not isinstance(raw, dict):
         raise PipelineError("on must be an event name, a list or a mapping.")
-    on = {"push": None, "manual": "workflow_dispatch" in raw}
+    on = {"push": None, "manual": "workflow_dispatch" in raw, "call": "workflow_call" in raw}
     if "push" in raw:
         p = raw["push"]
         if p is None:
@@ -541,8 +547,8 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
     if not isinstance(j, dict):
         raise PipelineError(f"{where} must be a mapping.")
     if "uses" in j:
-        raise PipelineError(f"{where}: reusable workflows (uses) are not supported.")
-    for k in ("strategy", "services", "outputs", "continue-on-error"):
+        raise PipelineError(f"{where}: a workflow called with uses cannot call another one (nested reusable workflows).")
+    for k in ("strategy", "outputs", "continue-on-error"):
         if k in j:
             raise PipelineError(f"{where}.{k} is not supported by Kern CI.")
     pl._unknown(j, JOB_KEYS, where)
@@ -572,6 +578,7 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
                                     f"(use ubuntu-latest, or container: <image>).")
         image = default_image()
 
+    services = _services(j.get("services"), f"{where}.services")
     secrets: set[str] = set()
     dflt = _defaults_run(raw.get("defaults"), "defaults") | _defaults_run(j.get("defaults"), f"{where}.defaults")
     env_lines = (_env_exports(_env_map(raw.get("env"), "env"), secrets, "env")
@@ -646,22 +653,17 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
         steps.append({"name": str(name or run.strip().splitlines()[0])[:120], "run": script, "env": {},
                       "timeout": _timeout(s.get("timeout-minutes"), f"{sw}.timeout-minutes"), "if": cond})
 
-    needs = _list(j.get("needs"), f"{where}.needs")
-    for n in needs:
-        if n not in names:
-            raise PipelineError(f"{where}.needs: there is no job named {n!r}.")
-        if n == jid:
-            raise PipelineError(f"{where} cannot need itself.")
     title = str(j.get("name") or jid)
-    wf_name = str(raw.get("name") or wf["file"].rsplit("/", 1)[-1])
+    wf_name = _wf_name(wf)
     return {
-        "name": names[jid],
+        "name": names[jid][0],
         "title": f"{wf_name} / {title}"[:120],
         "image": image,
         "env": {"GITHUB_JOB": jid, "GITHUB_WORKFLOW": wf_name[:200]},
-        "needs": list(dict.fromkeys(names[n] for n in needs)),
+        "needs": _needs(j, jid, names, where),
         "if": None,
         "gh_if": _check_if(j.get("if"), f"{where}.if", step=False),
+        "services": services,
         "secrets": sorted(secrets),
         "optional_secrets": True,
         "steps": steps,
@@ -673,21 +675,196 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
     }
 
 
-def translate(wf: dict) -> list[dict]:
-    """Jobs of one loaded workflow in Kern's normalized form, named ``<file stem>.<job id>``."""
+def _wf_name(wf: dict) -> str:
+    return str(wf["raw"].get("name") or wf["file"].rsplit("/", 1)[-1])
+
+
+def _needs(j, jid: str, names: dict, where: str) -> list[str]:
+    """Kern job names a job waits for. A needed job that calls another workflow stands for all its jobs."""
+    needs = _list(j.get("needs"), f"{where}.needs") if isinstance(j, dict) else []
+    for n in needs:
+        if n not in names:
+            raise PipelineError(f"{where}.needs: there is no job named {n!r}.")
+        if n == jid:
+            raise PipelineError(f"{where} cannot need itself.")
+    return list(dict.fromkeys(x for n in needs for x in names[n]))
+
+
+def _seconds(v: str, flag: str) -> float:
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)(ms|s|m|h)?", v.strip())
+    if not m:
+        raise PipelineError(f"{flag} must be a duration like 5s.")
+    return float(m.group(1)) * {"ms": 0.001, "s": 1, "m": 60, "h": 3600, None: 1}[m.group(2)]
+
+
+def _services(v, where) -> list[dict]:
+    """``services`` → [{name, image, env, health}]. Kern starts them next to the job's container on a
+    network of their own, reachable by their name (ports are not published)."""
+    if v is None:
+        return []
+    if not isinstance(v, dict) or not v:
+        raise PipelineError(f"{where} must be a mapping of name: service.")
+    if len(v) > 10:
+        raise PipelineError(f"{where}: at most 10 services are allowed.")
+    out = []
+    for name, svc in v.items():
+        name, sw = str(name), f"{where}.{name}"
+        if not SERVICE_RE.match(name):
+            raise PipelineError(f"{sw}: service names use letters, digits, dashes and underscores.")
+        if isinstance(svc, str):
+            svc = {"image": svc}
+        if not isinstance(svc, dict):
+            raise PipelineError(f"{sw} must be a mapping with an image.")
+        for k in ("volumes", "credentials"):
+            if k in svc:
+                raise PipelineError(f"{sw}.{k} is not supported by Kern CI.")
+        pl._unknown(svc, SERVICE_KEYS, sw)
+        image = pl._image(svc.get("image"), f"{sw}.image")
+        if not image:
+            raise PipelineError(f"{sw} needs an image.")
+        env = {}
+        for k, val in _env_map(svc.get("env"), f"{sw}.env").items():
+            if isinstance(val, (dict, list)):
+                raise PipelineError(f"{sw}.env.{k} must be a single value.")
+            val = _str(val)
+            if "${{" in val:
+                raise PipelineError(f"{sw}.env.{k}: expressions are not supported in service environments.")
+            env[k] = val
+        health = {}
+        opts = svc.get("options")
+        if opts is not None:
+            if not isinstance(opts, str):
+                raise PipelineError(f"{sw}.options must be text.")
+            try:
+                words = shlex.split(opts)
+            except ValueError as e:
+                raise PipelineError(f"{sw}.options: {e}.")
+            i = 0
+            while i < len(words):
+                flag, _, val = words[i].partition("=")
+                if flag not in HEALTH_FLAGS:
+                    raise PipelineError(f"{sw}.options: {flag!r} is not supported (only --health-* options).")
+                if not _:
+                    i += 1
+                    if i >= len(words):
+                        raise PipelineError(f"{sw}.options: {flag} needs a value.")
+                    val = words[i]
+                key = HEALTH_FLAGS[flag]
+                if key == "cmd":
+                    health["cmd"] = val
+                elif key == "retries":
+                    if not val.isdigit():
+                        raise PipelineError(f"{sw}.options: --health-retries must be a number.")
+                    health["retries"] = min(int(val), 1000)
+                else:
+                    health[key] = min(_seconds(val, flag), 3600)
+                i += 1
+            if health and "cmd" not in health:
+                raise PipelineError(f"{sw}.options: --health-* options need --health-cmd.")
+        out.append({"name": name, "image": image, "env": env, "health": health or None})
+    return out
+
+
+def _stub(names: dict, jid: str, j, title: str, reason: str) -> list[dict]:
+    """Stand-ins for a job Kern cannot run: they end as errors with ``reason``; other jobs still run."""
+    try:
+        needs = _needs(j, jid, names, f"jobs.{jid}")
+    except PipelineError:
+        needs = []
+    return [{"name": n, "title": title[:120], "image": None, "env": {}, "needs": needs, "if": None, "gh_if": None,
+             "services": [], "secrets": [], "optional_secrets": True, "steps": [], "artifacts": [], "timeout": None,
+             "release": False, "release_files": [], "release_if": None, "unsupported": reason[:280]}
+            for n in names[jid]]
+
+
+def _callee(wf: dict, jid: str, j: dict, workflows: list[dict]) -> dict:
+    where = f"jobs.{jid}"
+    pl._unknown(j, CALLER_KEYS, where)
+    uses = j.get("uses")
+    if not isinstance(uses, str) or not uses.strip().startswith("./"):
+        raise PipelineError(f"{where}: only workflows of this repository can be called (uses: ./.github/workflows/x.yml), "
+                            f"not {uses!r}.")
+    path = uses.strip()[2:].split("@", 1)[0]
+    callee = next((w for w in workflows if w["file"] == path), None)
+    if callee is None:
+        raise PipelineError(f"{where}: there is no workflow {path!r}.")
+    if callee is wf:
+        raise PipelineError(f"{where}: a workflow cannot call itself.")
+    if not callee["on"].get("call"):
+        raise PipelineError(f"{where}: {path} cannot be called (it has no on: workflow_call).")
+    sec = j.get("secrets")
+    if sec is not None and sec != "inherit":
+        raise PipelineError(f"{where}.secrets: only secrets: inherit is supported (every job sees the repository's "
+                            f"secrets it uses).")
+    jobs = callee["raw"].get("jobs")
+    if not isinstance(jobs, dict) or not jobs:
+        raise PipelineError(f"{path}: jobs must be a mapping with at least one job.")
+    return callee
+
+
+def translate(wf: dict, workflows: list[dict] | None = None) -> list[dict]:
+    """Jobs of one loaded workflow in Kern's normalized form, named ``<file stem>.<job id>``. A job that
+    calls a workflow of the repository (``uses: ./.github/workflows/x.yml``) becomes that workflow's jobs,
+    named ``<file stem>.<job id>.<called job id>``. A job Kern cannot run becomes an error job with the
+    reason (``unsupported``) instead of failing the whole run."""
+    workflows = workflows if workflows is not None else [wf]
     jobs_raw = wf["raw"].get("jobs")
     if not isinstance(jobs_raw, dict) or not jobs_raw:
         raise PipelineError("jobs must be a mapping with at least one job.")
-    names = {}
-    for jid in jobs_raw:
+    names, callees, errors = {}, {}, {}
+    for jid, j in jobs_raw.items():
         jid = str(jid)
         if not GH_JOB_RE.match(jid):
             raise PipelineError(f"jobs.{jid}: job ids use letters, digits, dashes and underscores.")
-        full = f"{wf['stem']}.{jid}"
-        if not pl.JOB_RE.match(full):
-            raise PipelineError(f"jobs.{jid}: {full!r} is longer than 64 characters; use a shorter file name or job id.")
+        full = [f"{wf['stem']}.{jid}"]
+        if isinstance(j, dict) and "uses" in j:
+            try:
+                callees[jid] = _callee(wf, jid, j, workflows)
+                full = [f"{wf['stem']}.{jid}.{c}" for c in callees[jid]["raw"]["jobs"]]
+            except PipelineError as e:
+                errors[jid] = str(e)
+        for f in full:
+            if not pl.JOB_RE.match(f):
+                raise PipelineError(f"jobs.{jid}: {f!r} is longer than 64 characters; use a shorter file name or job id.")
         names[jid] = full
-    return [_job(wf, str(jid), j, names) for jid, j in jobs_raw.items()]
+
+    out = []
+    for jid, j in jobs_raw.items():
+        jid = str(jid)
+        title = f"{_wf_name(wf)} / {(j.get('name') if isinstance(j, dict) else None) or jid}"
+        if jid in errors:
+            out += _stub(names, jid, j, title, f"{wf['file']}: {errors[jid]}")
+            continue
+        if jid not in callees:
+            try:
+                out.append(_job(wf, jid, j, names))
+            except PipelineError as e:
+                out += _stub(names, jid, j, title, f"{wf['file']}: {e}")
+            continue
+        callee = callees[jid]
+        try:
+            caller_needs = _needs(j, jid, names, f"jobs.{jid}")
+            caller_if = _check_if(j.get("if"), f"jobs.{jid}.if", step=False)
+        except PipelineError as e:
+            out += _stub(names, jid, j, title, f"{wf['file']}: {e}")
+            continue
+        cnames = {str(c): [n] for c, n in zip(callee["raw"]["jobs"], names[jid])}
+        for cid, cj in callee["raw"]["jobs"].items():
+            cid = str(cid)
+            ctitle = f"{title} / {(cj.get('name') if isinstance(cj, dict) else None) or cid}"
+            if not GH_JOB_RE.match(cid):
+                out += _stub(cnames, cid, None, ctitle, f"{callee['file']}: jobs.{cid}: invalid job id.")
+                continue
+            try:
+                job = _job(callee, cid, cj, cnames)
+            except PipelineError as e:
+                job = _stub(cnames, cid, cj, ctitle, f"{callee['file']}: {e}")[0]
+            job["title"] = ctitle[:120]
+            job["needs"] = list(dict.fromkeys(caller_needs + job["needs"]))
+            if caller_if:
+                job["gh_if"] = f"({caller_if}) && ({job['gh_if']})" if job.get("gh_if") else caller_if
+            out.append(job)
+    return out
 
 
 def select(workflows: list[dict], *, event: str, branch: str | None = None, tag: str | None = None,
@@ -706,7 +883,7 @@ def select(workflows: list[dict], *, event: str, branch: str | None = None, tag:
     jobs = []
     for w in chosen:
         try:
-            jobs += translate(w)
+            jobs += translate(w, workflows)
         except PipelineError as e:
             raise PipelineError(f"{w['file']}: {e}")
     if len(jobs) > pl.MAX_JOBS:

@@ -601,6 +601,7 @@ class FakeDocker:
         self.images = {"alpine:3"}
         self.pulled = []
         self.containers = {}
+        self.networks = {}
         self.execs = {}
         self.calls = []
         self.lock = threading.Lock()
@@ -676,8 +677,28 @@ class FakeDocker:
             self.containers[cid] = {"cfg": cfg, "dir": ws, "name": q.get("name"), "killed": False, "procs": [], "removed": False}
             return h.reply(201, {"Id": cid})
         if parts[0] == "containers" and parts[1] == "json":
-            out = [{"Id": cid, "Labels": c["cfg"]["Labels"]} for cid, c in self.containers.items() if not c["removed"] and c["cfg"]["Labels"].get("kern.ci") == "1"]
-            return h.reply(200, out)
+            flt = json.loads(q.get("filters") or "{}")
+
+            def keep(cid, c):
+                if c["removed"] or c["cfg"]["Labels"].get("kern.ci") != "1":
+                    return False
+                if "id" in flt and cid not in flt["id"]:
+                    return False
+                if "health" in flt and ("healthy" if c["cfg"].get("Healthcheck") else "none") not in flt["health"]:
+                    return False
+                return "status" not in flt or "running" in flt["status"]
+
+            return h.reply(200, [{"Id": cid, "Labels": c["cfg"]["Labels"]} for cid, c in self.containers.items() if keep(cid, c)])
+        if parts[0] == "networks":
+            if method == "POST" and parts[1] == "create":
+                cfg = json.loads(body)
+                self.networks[cfg["Name"]] = {"cfg": cfg, "removed": False}
+                return h.reply(201, {"Id": os.urandom(32).hex()})
+            if method == "GET" and len(parts) == 1:
+                return h.reply(200, [{"Id": n, "Name": n} for n, x in self.networks.items() if not x["removed"]])
+            if method == "DELETE" and parts[1] in self.networks:
+                self.networks[parts[1]]["removed"] = True
+                return h.reply(204)
         if parts[0] == "containers":
             c = self.containers.get(parts[1])
             if c is None or (c["removed"] and method != "DELETE"):

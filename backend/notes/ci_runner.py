@@ -60,6 +60,9 @@ class JobSpec:
     timeout: float  # seconds for the whole job
     artifacts: list[str] = field(default_factory=list)
     labels: dict = field(default_factory=dict)  # attached to docker containers
+    # Containers started next to the job, reachable by name: [{name, image, env, health: {cmd, interval,
+    # timeout, retries, start_period} | None}] (GitHub workflows' services).
+    services: list = field(default_factory=list)
 
 
 @dataclass
@@ -289,6 +292,8 @@ class ShellRunner(Runner):
         self.tmp: Path | None = None
 
     def setup(self, job, checkout, log):
+        if job.services:
+            raise RunnerError("services need the Docker runner (KERN_CI_RUNNER=docker).")
         self.tmp = Path(tempfile.mkdtemp(prefix="kern-ci-"))
         (self.tmp / "home").mkdir()
         _extract_tar(checkout, self.tmp)
@@ -554,10 +559,14 @@ class DockerRunner(Runner):
     def __init__(self, api: DockerAPI | None = None):
         self.api = api or DockerAPI()
         self.cid: str | None = None
+        self.net: str | None = None
+        self.services: list[str] = []
 
     def setup(self, job, checkout, log):
         self.api.ensure_image(job.image, log)
         name = f"kern-ci-{job.labels.get('kern.ci.run', 'x')}-{uuid.uuid4().hex[:8]}"
+        if job.services:
+            self._start_services(job, name, log)
         cfg = {
             "Image": job.image,
             "Entrypoint": ["sh", "-c", "while :; do sleep 1; done"],
@@ -570,7 +579,9 @@ class DockerRunner(Runner):
         mem = os.environ.get("KERN_CI_DOCKER_MEMORY_MB")
         if mem and mem.isdigit():
             cfg["HostConfig"]["Memory"] = int(mem) * 1024 * 1024
-        if os.environ.get("KERN_CI_DOCKER_NETWORK"):
+        if self.net:
+            cfg["HostConfig"]["NetworkMode"] = self.net
+        elif os.environ.get("KERN_CI_DOCKER_NETWORK"):
             cfg["HostConfig"]["NetworkMode"] = os.environ["KERN_CI_DOCKER_NETWORK"]
         self.cid = self.api.json("POST", f"/containers/create?name={name}", cfg)["Id"]
         self.api.call("POST", f"/containers/{self.cid}/start")
@@ -623,11 +634,62 @@ class DockerRunner(Runner):
         finally:
             conn.close()
 
+    def _start_services(self, job, name, log):
+        """A network of the job's own, each service on it under its name, then wait until they are healthy."""
+        if os.environ.get("KERN_CI_DOCKER_NETWORK"):
+            raise RunnerError("services cannot be used while KERN_CI_DOCKER_NETWORK puts jobs on a fixed network.")
+        labels = {LABEL: "1", **{k: str(v) for k, v in job.labels.items()}}
+        self.net = f"{name}-net"
+        self.api.json("POST", "/networks/create", {"Name": self.net, "Driver": "bridge", "Labels": labels})
+        mem = os.environ.get("KERN_CI_DOCKER_MEMORY_MB")
+        waits = []
+        for svc in job.services:
+            self.api.ensure_image(svc["image"], log)
+            cfg = {"Image": svc["image"], "Labels": labels, "Env": [f"{k}={v}" for k, v in svc["env"].items()],
+                   "HostConfig": {"NetworkMode": self.net},
+                   "NetworkingConfig": {"EndpointsConfig": {self.net: {"Aliases": [svc["name"]]}}}}
+            if mem and mem.isdigit():
+                cfg["HostConfig"]["Memory"] = int(mem) * 1024 * 1024
+            h = svc.get("health")
+            if h:
+                ns = 1_000_000_000
+                cfg["Healthcheck"] = {"Test": ["CMD-SHELL", h["cmd"]], "Interval": int(h.get("interval", 30) * ns),
+                                      "Timeout": int(h.get("timeout", 30) * ns), "Retries": int(h.get("retries", 3)),
+                                      "StartPeriod": int(h.get("start_period", 0) * ns)}
+            cid = self.api.json("POST", f"/containers/create?name={name}-{svc['name']}", cfg)["Id"]
+            self.services.append(cid)
+            self.api.call("POST", f"/containers/{cid}/start")
+            log.line(f"[kern-ci] service {svc['name']} started ({svc['image']})")
+            if h:
+                limit = h.get("start_period", 0) + h.get("retries", 3) * (h.get("interval", 30) + h.get("timeout", 30)) + 30
+                waits.append((svc["name"], cid, time.monotonic() + min(limit, 900)))
+        for sname, cid, deadline in waits:
+            while True:
+                if self._listed(cid, health="healthy"):
+                    log.line(f"[kern-ci] service {sname} is healthy")
+                    break
+                if self._listed(cid, health="unhealthy") or not self._listed(cid, status="running"):
+                    raise RunnerError(f"The service {sname} did not become healthy.")
+                if time.monotonic() > deadline:
+                    raise RunnerError(f"The service {sname} was not healthy in time.")
+                time.sleep(1)
+
+    def _listed(self, cid, **flt) -> bool:
+        q = quote(json.dumps({"id": [cid], **{k: [v] for k, v in flt.items()}}))
+        return bool(self.api.json("GET", f"/containers/json?all=1&filters={q}"))
+
     def teardown(self):
-        if self.cid:
-            cid, self.cid = self.cid, None
+        ids = ([self.cid] if self.cid else []) + self.services
+        self.cid, self.services = None, []
+        for cid in ids:
             try:
                 self.api.call("DELETE", f"/containers/{cid}?force=true&v=true", timeout=30, ok=(200, 204, 404))
+            except DockerError:
+                pass
+        if self.net:
+            net, self.net = self.net, None
+            try:
+                self.api.call("DELETE", f"/networks/{net}", timeout=30, ok=(200, 204, 404))
             except DockerError:
                 pass
 
@@ -639,6 +701,15 @@ class DockerRunner(Runner):
             try:
                 self.api.call("DELETE", f"/containers/{c['Id']}?force=true&v=true", timeout=30, ok=(200, 204, 404))
                 n += 1
+            except DockerError:
+                pass
+        try:
+            nets = self.api.json("GET", f"/networks?filters={flt}") or []
+        except DockerError:
+            nets = []
+        for nw in nets:
+            try:
+                self.api.call("DELETE", f"/networks/{nw['Id']}", timeout=30, ok=(200, 204, 404))
             except DockerError:
                 pass
         return n

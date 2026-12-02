@@ -38,7 +38,11 @@ log = logging.getLogger("kern.ci.guard")
 HEX = r"[0-9a-f]{12,64}"
 NAME_RE = re.compile(r"^kern-ci-[A-Za-z0-9_.-]{1,100}$")
 VERSION_RE = re.compile(r"^/v[0-9]+\.[0-9]+(?=/)")
-CREATE_KEYS = {"Image", "Entrypoint", "Cmd", "WorkingDir", "Labels", "Env", "HostConfig"}
+CREATE_KEYS = {"Image", "Entrypoint", "Cmd", "WorkingDir", "Labels", "Env", "HostConfig", "Healthcheck",
+               "NetworkingConfig"}
+HEALTH_KEYS = {"Test", "Interval", "Timeout", "Retries", "StartPeriod"}
+NETWORK_KEYS = {"Name", "Driver", "Labels"}
+ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
 HOST_KEYS = {"Memory", "NetworkMode"}
 EXEC_KEYS = {"AttachStdout", "AttachStderr", "AttachStdin", "Tty", "WorkingDir", "Env", "Cmd", "User"}
 HOP = {"connection", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
@@ -90,8 +94,49 @@ def clean_create(raw: bytes) -> bytes:
     mode = host.get("NetworkMode")
     if mode is not None and (not isinstance(mode, str) or mode.split(":", 1)[0] in ("host", "container", "ns")):
         raise Denied("That network mode is not allowed.")
+    hc = spec.get("Healthcheck")
+    if hc is not None:
+        if not isinstance(hc, dict) or set(hc) - HEALTH_KEYS:
+            raise Denied("Healthcheck option not allowed.")
+        if "Test" in hc:
+            _strings(hc["Test"], "Healthcheck.Test")
+        for k in HEALTH_KEYS - {"Test"}:
+            if k in hc and (not isinstance(hc[k], int) or isinstance(hc[k], bool) or hc[k] < 0):
+                raise Denied(f"Healthcheck.{k} must be a number.", 400)
+    nc = spec.get("NetworkingConfig")
+    if nc is not None:
+        # Only: the job's own kern-ci network (the one in NetworkMode), with aliases for service names.
+        eps = nc.get("EndpointsConfig") if isinstance(nc, dict) and set(nc) <= {"EndpointsConfig"} else None
+        if not isinstance(eps, dict) or len(eps) != 1:
+            raise Denied("NetworkingConfig must name exactly one network.")
+        (net, ep), = eps.items()
+        if not NAME_RE.match(net) or mode != net:
+            raise Denied("Containers may only join their own kern-ci network.")
+        if not isinstance(ep, dict) or set(ep) - {"Aliases"}:
+            raise Denied("Network option not allowed.")
+        aliases = _strings(ep.get("Aliases", []), "Aliases", limit=10)
+        if not all(ALIAS_RE.match(a) for a in aliases):
+            raise Denied("Invalid network alias.", 400)
     spec["HostConfig"] = {**host, "Privileged": False, "PidsLimit": PIDS_LIMIT}
     return json.dumps(spec).encode()
+
+
+def clean_network(raw: bytes) -> bytes:
+    """A network for one job's services: a bridge named kern-ci-*, labelled, nothing else."""
+    try:
+        spec = json.loads(raw)
+    except ValueError:
+        raise Denied("The network spec is not JSON.", 400) from None
+    if not isinstance(spec, dict) or set(spec) - NETWORK_KEYS:
+        raise Denied("Network option not allowed.")
+    if not isinstance(spec.get("Name"), str) or not NAME_RE.match(spec["Name"]):
+        raise Denied("Network names must start with kern-ci-.")
+    if spec.get("Driver", "bridge") != "bridge":
+        raise Denied("Only bridge networks are allowed.")
+    labels = spec.get("Labels") or {}
+    if not isinstance(labels, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in labels.items()):
+        raise Denied("Labels must map strings to strings.", 400)
+    return json.dumps({"Name": spec["Name"], "Driver": "bridge", "Labels": {**labels, LABEL: "1"}}).encode()
 
 
 def clean_exec(raw: bytes) -> bytes:
@@ -110,8 +155,8 @@ def clean_exec(raw: bytes) -> bytes:
 class Plan:
     """What to do with one request: ``kind`` names the call, ``cid``/``eid`` the container or exec it is about."""
 
-    def __init__(self, kind: str, target: str, cid: str | None = None, eid: str | None = None):
-        self.kind, self.target, self.cid, self.eid = kind, target, cid, eid
+    def __init__(self, kind: str, target: str, cid: str | None = None, eid: str | None = None, net: str | None = None):
+        self.kind, self.target, self.cid, self.eid, self.net = kind, target, cid, eid, net
 
 
 def _query(qs: str, allowed: set[str]) -> dict:
@@ -152,6 +197,22 @@ def plan(method: str, target: str) -> Plan:
         rest = {k: v for k, v in q.items() if k != "filters"}
         qs = "&".join(f"{k}={quote(v)}" for k, v in rest.items())
         return Plan("list", "/containers/json?" + qs + ("&" if qs else "") + "filters=" + quote(json.dumps(flt)))
+    if m == "POST" and path == "/networks/create":
+        _query(u.query, set())
+        return Plan("net_create", target)
+    if m == "GET" and path == "/networks":
+        q = _query(u.query, {"filters"})
+        try:
+            flt = json.loads(q.get("filters") or "{}")
+        except ValueError:
+            raise Denied("Bad filters.", 400) from None
+        if not isinstance(flt, dict):
+            raise Denied("Bad filters.", 400)
+        flt["label"] = [LABEL + "=1"]  # only ever list CI networks
+        return Plan("net_list", "/networks?filters=" + quote(json.dumps(flt)))
+    if (g := re.fullmatch(rf"/networks/({HEX}|kern-ci-[A-Za-z0-9_.-]{{1,100}})", path)) and m == "DELETE":
+        _query(u.query, set())
+        return Plan("net_delete", target, net=g.group(1))
     if (g := re.fullmatch(rf"/containers/({HEX})", path)) and m == "DELETE":
         _query(u.query, {"force", "v"})
         return Plan("delete", target, cid=g.group(1))
@@ -226,6 +287,10 @@ class Upstream:
                 raise Denied("No such exec.", 404)
         if cid and not self.is_ci_container(cid):
             raise Denied("That container is not a CI container.")
+        if p.net:
+            labels = (self.get_json(f"/networks/{p.net}") or {}).get("Labels") or {}
+            if labels.get(LABEL) != "1":
+                raise Denied("That network is not a CI network.")
 
 
 def _read_head(sock: socket.socket) -> tuple[bytes, bytes]:
@@ -297,7 +362,7 @@ class Handler(socketserver.BaseRequestHandler):
             self.upstream.authorise(p)
 
             body = None
-            if p.kind in ("create", "exec_create"):
+            if p.kind in ("create", "exec_create", "net_create"):
                 if clen > MAX_JSON:
                     raise Denied("Body too large.", 413)
                 raw = rest[:clen]
@@ -306,7 +371,7 @@ class Handler(socketserver.BaseRequestHandler):
                     if not chunk:
                         raise ConnectionError("closed")
                     raw += chunk
-                body = (clean_create if p.kind == "create" else clean_exec)(raw)
+                body = {"create": clean_create, "exec_create": clean_exec, "net_create": clean_network}[p.kind](raw)
                 rest = b""
                 clen = len(body)
             elif p.kind not in ("archive_put", "exec_start") and clen:

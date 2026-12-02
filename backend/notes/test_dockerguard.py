@@ -32,7 +32,8 @@ class Plans(SimpleTestCase):
             ("GET", "/containers/json?all=1&filters=%7B%7D&size=1"), ("POST", "/containers/create?name=evil"),
             ("POST", "/volumes/create"), ("POST", "/build"), ("GET", "/info"), ("GET", f"/containers/{CID}/json"),
             ("PUT", f"/containers/{CID}/archive?path=/etc"), ("GET", f"/containers/{CID}/archive?path=/"),
-            ("POST", f"/containers/{CID}/update"), ("POST", "/exec/zz/start"), ("POST", "/networks/create"),
+            ("POST", f"/containers/{CID}/update"), ("POST", "/exec/zz/start"), ("POST", "/networks/create?x=1"),
+            ("POST", f"/networks/{CID}/connect"), ("DELETE", "/networks/bridge"), ("GET", "/networks/kern-ci-x"),
             ("GET", f"/containers/{CID}/logs"), ("POST", "/images/load"), ("DELETE", "/images/alpine"),
         ]:
             with self.assertRaises(dg.Denied, msg=f"{method} {target}"):
@@ -68,6 +69,33 @@ class CreateBody(SimpleTestCase):
         ]:
             with self.assertRaises(dg.Denied, msg=str(bad)):
                 self.ok(**bad)
+
+    def test_services_network_and_health(self):
+        out = self.ok(HostConfig={"NetworkMode": "kern-ci-1-ab-net"}, Healthcheck={"Test": ["CMD-SHELL", "true"], "Interval": 5, "Retries": 3},
+                      NetworkingConfig={"EndpointsConfig": {"kern-ci-1-ab-net": {"Aliases": ["db"]}}})
+        self.assertEqual(out["NetworkingConfig"]["EndpointsConfig"]["kern-ci-1-ab-net"]["Aliases"], ["db"])
+        for bad in [
+            {"NetworkingConfig": {"EndpointsConfig": {"bridge": {"Aliases": ["db"]}}}, "HostConfig": {"NetworkMode": "bridge"}},
+            {"NetworkingConfig": {"EndpointsConfig": {"kern-ci-a": {}}}, "HostConfig": {"NetworkMode": "kern-ci-b"}},
+            {"NetworkingConfig": {"EndpointsConfig": {"kern-ci-a": {"IPAddress": "1.2.3.4"}}}, "HostConfig": {"NetworkMode": "kern-ci-a"}},
+            {"NetworkingConfig": {"EndpointsConfig": {"kern-ci-a": {}, "kern-ci-b": {}}}, "HostConfig": {"NetworkMode": "kern-ci-a"}},
+            {"NetworkingConfig": {"EndpointsConfig": {"kern-ci-a": {"Aliases": ["bad name"]}}}, "HostConfig": {"NetworkMode": "kern-ci-a"}},
+            {"Healthcheck": {"Test": ["CMD", "x"], "Interval": "5s"}}, {"Healthcheck": {"Test": "x", "Privileged": True}},
+        ]:
+            with self.assertRaises(dg.Denied, msg=str(bad)):
+                self.ok(**bad)
+
+    def test_network_spec(self):
+        dg.plan("POST", "/networks/create")
+        self.assertEqual(dg.plan("DELETE", "/networks/kern-ci-1-ab-net").net, "kern-ci-1-ab-net")
+        self.assertIn("kern.ci%3D1", dg.plan("GET", "/networks?filters=%7B%7D").target)
+        out = json.loads(dg.clean_network(json.dumps({"Name": "kern-ci-1-net", "Driver": "bridge", "Labels": {}}).encode()))
+        self.assertEqual(out, {"Name": "kern-ci-1-net", "Driver": "bridge", "Labels": {"kern.ci": "1"}})
+        for bad in [{"Name": "evil"}, {"Name": "kern-ci-x", "Driver": "host"}, {"Name": "kern-ci-x", "Driver": "macvlan"},
+                    {"Name": "kern-ci-x", "Options": {"com.docker.network.bridge.name": "eth0"}},
+                    {"Name": "kern-ci-x", "IPAM": {}}, {"Name": "kern-ci-x", "Internal": False}]:
+            with self.assertRaises(dg.Denied, msg=str(bad)):
+                dg.clean_network(json.dumps(bad).encode())
 
     def test_exec_spec(self):
         dg.clean_exec(json.dumps({"AttachStdout": True, "Cmd": ["sh"], "Env": ["A=b"], "WorkingDir": "/workspace"}).encode())

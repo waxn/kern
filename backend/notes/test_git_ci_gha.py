@@ -6,7 +6,7 @@ from unittest import mock
 from django.test import SimpleTestCase
 
 from notes import ci, ci_gha as gha, ci_pipeline as pl
-from notes.test_git_ci import CIBase
+from notes.test_git_ci import CIBase, DockerRunnerTests
 
 ANDROID = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "android.yml"
 
@@ -75,7 +75,7 @@ class TranslateTests(SimpleTestCase):
             gha.select([a, wf("on: push\njobs: {t: {runs-on: ubuntu-latest, steps: [{run: a}]}}",
                               ".github/workflows/a.yaml")], event="push", branch="main")
 
-    def test_unsupported_features_are_errors_with_a_reason(self):
+    def test_unsupported_jobs_become_error_jobs_with_a_reason(self):
         base = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
         cases = {
             base + "    strategy: {matrix: {x: [1]}}\n    steps: [{run: x}]": "strategy",
@@ -86,14 +86,47 @@ class TranslateTests(SimpleTestCase):
             base + "    steps: [{run: x, shell: pwsh}]": "pwsh",
             base + "    if: needs.b.result == 'success'\n    steps: [{run: x}]": "needs.b.result",
             "on: push\njobs: {a: {runs-on: windows-latest, steps: [{run: x}]}}": "windows-latest",
-            "on: push\njobs: {a: {uses: o/r/.github/workflows/x.yml@main}}": "reusable",
+            "on: push\njobs: {a: {uses: o/r/.github/workflows/x.yml@main}}": "only workflows of this repository",
+            "on: push\njobs: {a: {uses: ./.github/workflows/nope.yml}}": "no workflow",
+            "on: push\njobs: {a: {uses: ./.github/workflows/ci.yml}}": "cannot call itself",
             "on: push\njobs: {a: {runs-on: ubuntu-latest, needs: zz, steps: [{run: x}]}}": "zz",
+            base + "    services: {db: {image: pg, options: --privileged}}\n    steps: [{run: x}]": "--privileged",
+            base + "    services: {db: {image: pg, volumes: ['/:/h']}}\n    steps: [{run: x}]": "volumes",
+            base + "    services: {db: {image: pg, env: {A: '${{ secrets.X }}'}}}\n    steps: [{run: x}]": "expressions",
         }
+        ok = "  b: {runs-on: ubuntu-latest, steps: [{run: fine}]}\n"
         for text, needle in cases.items():
-            with self.subTest(needle), self.assertRaises(pl.PipelineError) as cm:
-                gha.select([wf(text)], event="push", branch="main")
-            self.assertIn(needle, str(cm.exception))
-            self.assertIn(".github/workflows/ci.yml", str(cm.exception))
+            with self.subTest(needle):
+                p = gha.select([wf(text.replace("jobs: {a:", "jobs: {b: {runs-on: ubuntu-latest, steps: [{run: fine}]}, a:")
+                                   if text.startswith("on: push\njobs: {") else text + "\n" + ok)],
+                               event="push", branch="main")
+                bad = {j["name"]: j for j in p["jobs"]}
+                self.assertIn(needle, bad["ci.a"]["unsupported"])
+                self.assertIn(".github/workflows/ci.yml", bad["ci.a"]["unsupported"])
+                self.assertNotIn("unsupported", bad["ci.b"])  # the other job still runs
+        with self.assertRaises(pl.PipelineError):  # problems of the workflow itself still fail the run
+            gha.select([wf("on: push\njobs: []")], event="push", branch="main")
+
+    def test_called_workflows_and_services(self):
+        caller = wf(ROAMLY_PUBLISH, ".github/workflows/docker-publish.yml")
+        tests = wf(ROAMLY_TESTS, ".github/workflows/tests.yml")
+        self.assertIsNone(gha.select([tests], event="push", branch="main"))  # tests.yml has no push trigger
+        p = gha.select([caller, tests], event="push", branch="main")
+        jobs = {j["name"]: j for j in p["jobs"]}
+        self.assertEqual(list(jobs), ["docker-publish.test.test", "docker-publish.publish"])
+        t = jobs["docker-publish.test.test"]
+        self.assertEqual((t["image"], t["title"]), ("python:3.13-slim", "Publish / test / test"))
+        self.assertIn('export DATABASE_URL="postgis://roamly:roamly@db:5432/roamly"', t["steps"][1]["run"])
+        self.assertEqual(t["services"], [
+            {"name": "db", "image": "postgis/postgis:16-3.5", "env": {"POSTGRES_USER": "roamly", "POSTGRES_DB": "roamly"},
+             "health": {"cmd": "pg_isready -U roamly", "interval": 5.0, "timeout": 5.0, "retries": 20}},
+            {"name": "redis", "image": "redis:8-alpine", "env": {}, "health": None}])
+        self.assertEqual(jobs["docker-publish.publish"]["needs"], ["docker-publish.test.test"])
+        self.assertIn("docker/login-action", jobs["docker-publish.publish"]["unsupported"])
+        # A called workflow must say on: workflow_call.
+        plain = wf("on: push\njobs: {t: {runs-on: ubuntu-latest, steps: [{run: x}]}}", ".github/workflows/tests.yml")
+        p = gha.select([caller, plain], event="push", branch="main")
+        self.assertIn("workflow_call", p["jobs"][0]["unsupported"])
 
     def test_expressions(self):
         ctx = {"github": {"ref": "refs/heads/Main", "event_name": "push", "ref_type": "branch"}, "secrets": {"T": "x"}}
@@ -117,6 +150,46 @@ class TranslateTests(SimpleTestCase):
         with mock.patch.dict("os.environ", {"KERN_CI_GHA_IMAGE": "ubuntu:24.04"}):
             p = gha.select([wf("on: push\njobs: {b: {runs-on: [ubuntu-22.04], steps: [{run: x}]}}")], event="push", branch="m")
             self.assertEqual(p["jobs"][0]["image"], "ubuntu:24.04")
+
+
+ROAMLY_PUBLISH = """
+name: Publish
+on: {push: {branches: [main]}, workflow_dispatch: {}}
+jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+    secrets: inherit
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with: {username: u, password: p}
+"""
+
+ROAMLY_TESTS = """
+name: Tests
+on: {pull_request: {}, workflow_call: {}}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: python:3.13-slim
+    services:
+      db:
+        image: postgis/postgis:16-3.5
+        env: {POSTGRES_USER: roamly, POSTGRES_DB: roamly}
+        options: >-
+          --health-cmd "pg_isready -U roamly"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:8-alpine
+    env:
+      DATABASE_URL: postgis://roamly:roamly@db:5432/roamly
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "db at $DATABASE_URL"
+"""
 
 
 WORKFLOW = r"""
@@ -231,10 +304,65 @@ class GhaRunTests(CIBase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("workflow_dispatch", r.content.decode())
 
-        self.setup_gha("bad", "on: push\njobs: {a: {runs-on: ubuntu-latest, steps: [{uses: foo/bar@v1}]}}")
+        self.setup_gha("bad", "on: push\njobs:\n  a: {runs-on: ubuntu-latest, steps: [{uses: foo/bar@v1}]}\n"
+                              "  b: {runs-on: ubuntu-latest, steps: [{run: echo b-ran}]}\n"
+                              "  c: {runs-on: ubuntu-latest, needs: a, steps: [{run: echo c}]}")
+        self.run_all()
         (run,) = self.runs("bad")
-        self.assertEqual(run.status, "error")
-        self.assertIn("foo/bar@v1", run.error)
+        self.assertEqual((run.status, run.error), ("error", ""))
+        self.assertEqual([(j.name, j.status) for j in run.jobs.order_by("position")],
+                         [("ci.a", "error"), ("ci.b", "success"), ("ci.c", "skipped")])
+        self.assertIn("foo/bar@v1", self.job(run, "ci.a").note)
+        self.assertIn("cannot run on Kern", self.log(run, "ci.a"))
+        self.assertIn("b-ran", self.log(run, "ci.b"))
+
+        self.setup_gha("svc", ROAMLY_TESTS.replace("{pull_request: {}, workflow_call: {}}", "push"))
+        self.run_all()
+        (run,) = self.runs("svc")
+        self.assertEqual(self.job(run, "ci.test").status, "error")
+        self.assertIn("services need the Docker runner", self.log(run, "ci.test"))
 
         self.setup_gha("pr", "on: pull_request\njobs: {a: {runs-on: ubuntu-latest, steps: [{run: x}]}}")
         self.assertEqual(self.runs("pr"), [])
+
+
+class GhaDockerServicesTests(DockerRunnerTests):
+    """Services on the Docker runner: one network per job, each service on it under its own name, health
+    waited for, everything removed afterwards."""
+
+    def test_services_get_a_network_aliases_and_are_removed(self):
+        self.make_repo("dsv")
+        work = self.workdir({".github/workflows/tests.yml": ROAMLY_TESTS.replace("{pull_request: {}, workflow_call: {}}", "push")})
+        self.run_git("push", "-q", self.url("dsv"), "main", cwd=work)
+        self.fd.images |= {"python:3.13-slim", "postgis/postgis:16-3.5", "redis:8-alpine"}
+        self.run_all()
+        (run,) = self.runs("dsv")
+        out = self.log(run, "tests.test")
+        self.assertEqual(run.status, "success", out)
+        self.assertIn("service db is healthy", out)
+        self.assertIn("db at postgis://roamly:roamly@db:5432/roamly", out)
+        (net,) = self.fd.networks
+        self.assertTrue(net.startswith("kern-ci-") and self.fd.networks[net]["removed"])
+        self.assertEqual(self.fd.networks[net]["cfg"]["Labels"]["kern.ci"], "1")
+        by_image = {c["cfg"]["Image"]: c for c in self.fd.containers.values()}
+        self.assertEqual(set(by_image), {"python:3.13-slim", "postgis/postgis:16-3.5", "redis:8-alpine"})
+        for c in by_image.values():
+            self.assertTrue(c["removed"])
+            self.assertEqual(c["cfg"]["HostConfig"]["NetworkMode"], net)
+        db = by_image["postgis/postgis:16-3.5"]["cfg"]
+        self.assertEqual(db["NetworkingConfig"], {"EndpointsConfig": {net: {"Aliases": ["db"]}}})
+        self.assertEqual(db["Healthcheck"]["Test"], ["CMD-SHELL", "pg_isready -U roamly"])
+        self.assertIn("POSTGRES_DB=roamly", db["Env"])
+        self.assertNotIn("Healthcheck", by_image["redis:8-alpine"]["cfg"])
+
+    def test_fixed_network_setting_is_not_bypassed(self):
+        self.make_repo("dfx")
+        work = self.workdir({".github/workflows/tests.yml": ROAMLY_TESTS.replace("{pull_request: {}, workflow_call: {}}", "push")})
+        self.run_git("push", "-q", self.url("dfx"), "main", cwd=work)
+        self.fd.images |= {"python:3.13-slim"}
+        with mock.patch.dict("os.environ", {"KERN_CI_DOCKER_NETWORK": "locked"}):
+            self.run_all()
+        (run,) = self.runs("dfx")
+        self.assertEqual(self.job(run, "tests.test").status, "error")
+        self.assertIn("KERN_CI_DOCKER_NETWORK", self.log(run, "tests.test"))
+        self.assertEqual(self.fd.networks, {})
