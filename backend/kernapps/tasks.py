@@ -22,7 +22,7 @@ def build(app: App, live: dict | None = None, processes: list | None = None, wor
                    "cpu": live.get("cpu", 0), "mem_bytes": live.get("rss", 0)}
     active = app.deployments.filter(status__in=("building", "starting")).order_by("-number").first()
     queued = app.deployments.filter(status="queued").order_by("number")[:20]
-    chat = BuilderChat.objects.filter(app=app).first()
+    chat = BuilderChat.objects.filter(app=app, status__in=("queued", "running")).first()
     builder = None
     if chat and chat.status in ("queued", "running"):
         last = (chat.progress or [None])[-1] if chat.progress else None

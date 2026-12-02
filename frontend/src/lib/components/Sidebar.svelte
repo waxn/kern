@@ -14,6 +14,7 @@
 	import { newGroup, newPage } from '#lib/actions.ts';
 	import { prefs } from '#lib/state/prefs.svelte.ts';
 	import { open } from '#lib/state/tabs.ts';
+	import { searchFromBox } from '#lib/state/searchOrigin.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { ws } from '#lib/state/workspace.svelte.ts';
 	import { modKey } from '#lib/util.ts';
@@ -124,11 +125,11 @@
 	<SidebarHead mode="notes" />
 
 	<div class="top">
-		<button class="nav" onclick={() => { ui.openSearch(); ui.mobileNav = false; }}>
+		<button class="nav searchbox" onclick={(e) => { searchFromBox(e); ui.openSearch(); ui.mobileNav = false; }}>
 			<Search size={15} strokeWidth={1.75} /><span>Search</span><kbd>{modKey} K</kbd>
 		</button>
 		<div class="split">
-			<button class="nav" onclick={() => { newPage(); ui.mobileNav = false; }}>
+			<button class="nav cta" onclick={() => { newPage(); ui.mobileNav = false; }}>
 				<Plus size={15} strokeWidth={1.75} /><span>New page</span><kbd>Alt N</kbd>
 			</button>
 			<button class="icon-btn more" title="New database or page from template" onclick={createMenu}><ChevronDown size={13} /></button>
@@ -207,7 +208,7 @@
 
 	<nav class="foot">
 		{#each links as l (l.href)}
-			<a class="nav" class:active={path === l.href || (l.href === '/tags' && path.startsWith('/tag/')) || (l.href === '/git' && path.startsWith('/git/')) || (l.href === '/apps' && path.startsWith('/apps/'))} href={l.href} onclick={(e) => nav(e, l.href)}>
+			<a class="nav" class:active={path === l.href || (l.href === '/tags' && path.startsWith('/tag/')) || (l.href === '/git' && path.startsWith('/git/')) || (l.href === '/apps' && path.startsWith('/apps/'))} href={l.href} title={l.label} onclick={(e) => nav(e, l.href)}>
 				<l.icon size={15} strokeWidth={1.75} /><span>{l.label}</span>{#if l.href === '/web' && counts.web}<em class="badge" title="Watched bookmarks with changes">{counts.web}</em>{/if}
 			</a>
 		{/each}
@@ -238,9 +239,28 @@
 	.split { display: flex; align-items: center; }
 	.split .nav { flex: 1; }
 	.more { width: 22px; height: 22px; margin-left: 2px; }
+	/* Search looks like the field it opens: a recessed box that lights up like the focused field on hover. */
+	.nav.searchbox { height: 30px; margin: 3px 0 5px; padding: 0 9px; color: var(--text-3); background: var(--bg); border: 1px solid var(--border); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.08); transition: border-color 0.12s var(--ease), box-shadow 0.12s var(--ease); }
+	.nav.searchbox:hover { color: var(--text-2); background: var(--bg); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+	.nav.searchbox kbd { opacity: 1; }
+	/* The thing you came to do: filled with the accent, the one coloured row in the sidebar. */
+	.nav.cta { color: var(--on-accent, #17130c); background: var(--accent); font-weight: 600; margin-bottom: 2px; }
+	.nav.cta:hover { color: var(--on-accent, #17130c); background: color-mix(in srgb, var(--accent) 88%, white); }
+	.nav.cta kbd { color: inherit; opacity: 0.55; }
+	.nav.cta:hover kbd { opacity: 0.8; }
+	.split .more { color: var(--text-3); }
 	.nav kbd { opacity: 0; border: 0; background: none; transition: opacity 0.12s; }
 	.nav:hover kbd { opacity: 1; }
-	.scroll { flex: 1; overflow-y: auto; padding: 0 6px 12px; }
+	.scroll { flex: 1; min-height: 120px; overflow-y: auto; padding: 0 6px 12px; }
+	/* Short windows: the ten fixed links under the page list collapse into an icon grid (labels
+	   become tooltips) so the list of pages, the part you use, keeps the room — like Mail's. */
+	@media (max-height: 860px) {
+		.foot { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px 6px; }
+		.foot .nav { width: 32px; height: 30px; padding: 0; justify-content: center; position: relative; }
+		.foot .nav span { display: none; }
+		.foot .nav .badge { position: absolute; top: 1px; right: -1px; min-width: 14px; padding: 0 3px; font-size: 9.5px; }
+		.who { flex: 1 0 100%; margin-top: 2px; padding-top: 4px; }
+	}
 	.sec-row { display: flex; align-items: center; }
 	.sec-row :global(.sec) { flex: 1; }
 	.sec { display: flex; align-items: center; gap: 4px; width: 100%; padding: 14px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }

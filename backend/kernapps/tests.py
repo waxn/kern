@@ -813,6 +813,16 @@ class TasksTests(AppsRoot, TestCase):
         self.user = User.objects.get(username="tester")
         self.app = App.objects.create(owner=self.user.id, slug="hens", name="Hens", secret="s", hook_secret="h", state="running")
 
+    def test_builder_keeps_several_conversations(self):
+        one = BuilderChat.objects.create(app=self.app, title="Add a chart", transcript=[{"role": "user", "text": "Add a chart"}])
+        two = BuilderChat.objects.create(app=self.app, title="Dark theme", transcript=[{"role": "user", "text": "Dark theme"}])
+        listed = self.c.get("/api/apps/hens/builder/chats").json()
+        self.assertEqual({c["id"] for c in listed}, {one.pk, two.pk})
+        self.assertEqual(self.c.get(f"/api/apps/hens/builder?chat={one.pk}").json()["title"], "Add a chart")
+        self.assertEqual(self.c.get("/api/apps/hens/builder?chat=new").json()["transcript"], [])
+        self.assertEqual(self.c.delete(f"/api/apps/hens/builder?chat={one.pk}").status_code, 200)
+        self.assertEqual([c["id"] for c in self.c.get("/api/apps/hens/builder/chats").json()], [two.pk])
+
     def test_shape_with_the_worker_up(self):
         now = deploy.timezone.now()
         Deployment.objects.create(app=self.app, number=1, status="live", finished=now)

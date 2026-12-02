@@ -8,7 +8,7 @@ export interface FileRef {
 	size?: number;
 }
 
-export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'text' | 'docx' | 'office' | 'other';
+export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'text' | 'docx' | 'sheet' | 'slides' | 'office' | 'other';
 
 const TEXT_EXT = new Set(
 	('txt text log csv tsv json jsonc json5 yaml yml toml ini cfg conf env xml svg html htm css scss sass less ' +
@@ -17,7 +17,7 @@ const TEXT_EXT = new Set(
 		.split(' ')
 );
 const MD_EXT = new Set(['md', 'markdown', 'mdown', 'mkd']);
-const OFFICE_EXT = new Set(['doc', 'odt', 'rtf', 'xls', 'xlsx', 'ods', 'ppt', 'pptx', 'odp', 'pages', 'numbers', 'key']);
+const OFFICE_EXT = new Set(['doc', 'odt', 'rtf', 'xls', 'ods', 'ppt', 'odp', 'pages', 'numbers', 'key']);
 const AUDIO_EXT = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wav', 'flac', 'weba']);
 const VIDEO_EXT = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv']);
 
@@ -33,6 +33,8 @@ export function fileKind(f: { name: string; mime: string }): FileKind {
 	const ext = extOf(f.name);
 	if (MD_EXT.has(ext) || m === 'text/markdown') return 'markdown';
 	if (ext === 'docx' || m === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
+	if (ext === 'xlsx' || ext === 'xlsm' || m === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return 'sheet';
+	if (ext === 'pptx' || m === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') return 'slides';
 	if (m === 'application/pdf' || ext === 'pdf') return 'pdf';
 	if (ext === 'svg') return 'image';
 	if (m.startsWith('image/')) return 'image';

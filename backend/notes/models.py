@@ -150,8 +150,18 @@ class PropertyValue(models.Model):
         ]
 
 
+class FileFolder(models.Model):
+    """A folder in Files. Folders nest; a file is in at most one (none: the top level)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=255)
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="children")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class Attachment(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    folder = models.ForeignKey(FileFolder, null=True, blank=True, on_delete=models.SET_NULL, related_name="files")
     file = models.FileField(upload_to="files/%Y/%m")
     name = models.CharField(max_length=255)
     mime = models.CharField(max_length=127, blank=True, default="")

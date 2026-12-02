@@ -21,6 +21,7 @@ urlpatterns = [
     path("<str:slug>/db/rows", v.app_db_rows),
     path("<str:slug>/db/query", v.app_db_query),
     path("<str:slug>/builder", v.builder),
+    path("<str:slug>/builder/chats", v.builder_chats),
     path("<str:slug>/builder/stop", v.builder_stop),
     path("<str:slug>/<str:action>", v.app_action),
 ]

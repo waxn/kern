@@ -185,7 +185,8 @@ class CategoryStage(Stage):
     """Inbox tabs by the normal scan (mail/categorize.py): rules over the sender, list headers and
     subject. Runs on every Inbox message, a first sync's backlog included, so the tabs are full from the
     start. Mail from anyone you have written to stays Primary. The private model, when on, decides after
-    this stage and its answer replaces this one."""
+    this stage and its answer replaces this one. Rules only file mail on their own when they are 90% sure
+    (categorize.CONFIDENT); anything less goes to the private model when there is one."""
 
     name = "category"
     version = 1
@@ -200,8 +201,12 @@ class CategoryStage(Stage):
         if private_ai.wrote_to(m.from_addr):
             categorize.apply(m, "", "You have written to this sender.", "rules")
             return
-        got = categorize.scan(m.from_addr, m.subject, ctx.parsed.headers or {})
-        categorize.apply(m, *(got or ("", "")), "rules")
+        got = categorize.scan_scored(m.from_addr, m.subject, ctx.parsed.headers or {})
+        if got and got[2] < categorize.CONFIDENT and not ctx.initial and private_ai.sorting_on():
+            # Not sure enough to file it ourselves: Primary for now, the private model decides next.
+            categorize.apply(m, "", "", "rules")
+            return
+        categorize.apply(m, *((got[0], got[1]) if got else ("", "")), "rules")
 
 
 class PrivateSortStage(Stage):
@@ -217,8 +222,10 @@ class PrivateSortStage(Stage):
     def applies(self, ctx: Context) -> bool:
         from .. import private_ai
 
-        return (not ctx.initial and not ctx.from_me and ctx.message.folder.role == FolderRole.INBOX
-                and private_ai.sorting_on())
+        m = ctx.message
+        return (not ctx.initial and not ctx.from_me and m.folder.role == FolderRole.INBOX
+                and private_ai.sorting_on()
+                and not private_ai.rules_sure(m.from_addr, m.subject, ctx.parsed.headers))
 
     def run(self, ctx: Context):
         from .. import actions, private_ai

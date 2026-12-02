@@ -88,6 +88,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -337,6 +338,17 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     // (a keyed list otherwise keeps the old first row in place and hides what's new above it).
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     var pinned by remember { mutableStateOf(true) }
+    var headerShown by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        var lastIndex = 0
+        var lastOffset = 0
+        androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { (i, o) ->
+            val down = i > lastIndex || (i == lastIndex && o > lastOffset + 6)
+            val up = i < lastIndex || (i == lastIndex && o < lastOffset - 6)
+            if (i == 0 && o < 24) headerShown = true else if (down) headerShown = false else if (up) headerShown = true
+            if (down || up) { lastIndex = i; lastOffset = o }
+        }
+    }
     LaunchedEffect(listState) {
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { moving ->
             if (!moving) pinned = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
@@ -403,6 +415,8 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     }
 
     /** The long-press menu on a row. */
+    val swipeRightChoice by ctx.app.settings.swipeRight.collectAsState()
+    val swipeLeftChoice by ctx.app.settings.swipeLeft.collectAsState()
     fun rowAction(t: MailThread, action: String) {
         when (action) {
             "read", "unread" -> {
@@ -424,6 +438,8 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
 
     Box(Modifier.fillMaxSize().background(kern.bg)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            // Reading down the list folds the bar, folders and tabs away; reading back up (or the top) brings them back.
+            androidx.compose.animation.AnimatedVisibility(headerShown || searching) { Column {
             if (searching) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     KField(query, { query = it }, "Search mail", modifier = Modifier.weight(1f),
@@ -447,12 +463,14 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                     if (standalone) IconButton(onClick = { nav.go("mail-settings") }) { Icon(Icons.Outlined.Settings, "Settings", tint = kern.text2) }
                 }
             }
+            } }
             val s = status
             when {
                 s == null && error == null -> Loading()
                 s == null -> ErrorState(error ?: "") { scope.launch { status = runCatching { ws.kern.mailStatus() }.getOrNull() } }
                 MailGate(ws, s) -> {}
                 else -> {
+                    androidx.compose.animation.AnimatedVisibility(headerShown && !searching) { Column {
                     if (!searching) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -485,6 +503,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                             ctx.app.settings.mailTab = t
                         }
                     }
+                    } }
                     PullToRefreshBox(
                         isRefreshing = refreshing,
                         onRefresh = {
@@ -529,12 +548,9 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                         }
                                     }
                                     item(key = t.id, contentType = "thread") {
-                                        val toInbox = view == "archive" || view == "trash"
                                         SwipeRow(
-                                            right = SwipeAction(if (toInbox) "Inbox" else "Archive", if (toInbox) Icons.Outlined.Inbox else Icons.Outlined.Archive,
-                                                kern.green, leaves = true) { moveOut(t) },
-                                            left = if (view == "drafts" || view == "sent") null else
-                                                SwipeAction("Snooze", Icons.Outlined.Schedule, kern.accent, leaves = false) { snoozing = t },
+                                            right = swipeAction(swipeRightChoice, t, view, ::rowAction),
+                                            left = swipeAction(swipeLeftChoice, t, view, ::rowAction),
                                             modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null), // the row folds itself away
                                         ) {
                                             ThreadRow(t, me, h24, view,
@@ -1160,7 +1176,6 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
     var original by remember(m.id) { mutableStateOf(false) }
     var images by remember(m.id) { mutableStateOf(false) }
     var details by remember(m.id) { mutableStateOf(false) }
-    var menu by remember(m.id) { mutableStateOf(false) }
     var attempt by remember(m.id) { mutableStateOf(0) }
     var sortNote by remember(m.id) { mutableStateOf(m.privateSort) }
     var showSort by remember(m.id) { mutableStateOf(false) }
@@ -1217,31 +1232,8 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
                 Box(Modifier.size(36.dp).clip(CircleShape).clickable { nav.go("mail/compose?msg=${m.id}&mode=reply") }, contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Outlined.Reply, "Reply", tint = k.text2, modifier = Modifier.size(18.dp))
                 }
-                Box {
-                    Box(Modifier.size(36.dp).clip(CircleShape).clickable { menu = true }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.MoreVert, "More", tint = k.text2, modifier = Modifier.size(18.dp))
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Reply all") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ReplyAll, null) },
-                            onClick = { menu = false; nav.go("mail/compose?msg=${m.id}&mode=reply_all") })
-                        DropdownMenuItem(text = { Text("Forward") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Forward, null) },
-                            onClick = { menu = false; nav.go("mail/compose?msg=${m.id}&mode=forward") })
-                        if (sortNote != null) DropdownMenuItem(text = { Text("Why it was sorted here…") }, leadingIcon = { Icon(Icons.Outlined.Shield, null) },
-                            onClick = { menu = false; showSort = true })
-                        val b = body
-                        if (b?.html != null && (original || b.colors in setOf("adapted", "dark", "light"))) {
-                            DropdownMenuItem(text = { Text(if (original) "Fit colors to the theme" else "Show original colors") },
-                                leadingIcon = { Icon(if (original) Icons.Outlined.DarkMode else Icons.Outlined.LightMode, null) },
-                                onClick = { menu = false; original = !original })
-                        }
-                        if (b != null && b.remoteImages > 0 && !b.imagesLoaded) {
-                            DropdownMenuItem(text = { Text("Load images") }, leadingIcon = { Icon(Icons.Outlined.Image, null) },
-                                onClick = { menu = false; images = true })
-                        }
-                    }
-                    sortNote?.takeIf { showSort }?.let { note ->
-                        PrivateSortDialog(ws, m, note, onDismiss = { showSort = false }, onSorted = { sortNote = it })
-                    }
+                sortNote?.takeIf { showSort }?.let { note ->
+                    PrivateSortDialog(ws, m, note, onDismiss = { showSort = false }, onSorted = { sortNote = it })
                 }
             } else {
                 if (files.isNotEmpty()) {
@@ -1283,6 +1275,15 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
                     else if (!blank) EmailView(b, original = original)
                     if (files.isNotEmpty()) Attachments(m, files)
+                    // What the message's own menu used to hold, in the open: the top bar's menu is the only one.
+                    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                        app.kern.ui.components.TextAction("Reply all") { nav.go("mail/compose?msg=${m.id}&mode=reply_all") }
+                        app.kern.ui.components.TextAction("Forward") { nav.go("mail/compose?msg=${m.id}&mode=forward") }
+                        if (b.html != null && (original || b.colors in setOf("adapted", "dark", "light"))) {
+                            app.kern.ui.components.TextAction(if (original) "Fit colors to theme" else "Original colors") { original = !original }
+                        }
+                        if (sortNote != null) app.kern.ui.components.TextAction("Why it was sorted here") { showSort = true }
+                    }
                     Spacer(Modifier.height(6.dp))
                 }
             }
@@ -1456,6 +1457,9 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
     key(page(1f)) {
         var zoom by remember { mutableFloatStateOf(1f) }
         var fits by remember { mutableIntStateOf(0) }
+        // Bumped on every (re)load of the page: a measurement scheduled for an earlier page is ignored, so a late
+        // callback can't read the old layout and shrink the email again and again into a thin column.
+        var generation by remember { mutableIntStateOf(0) }
         // A WebView in a lazy list is measured with no height limit, and Compose never measures it
         // again when the page lays out later: the email came out empty or cut short. So the view
         // is sized from the page's own content height, read after the page (and its pictures) load.
@@ -1470,14 +1474,22 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
         }
         // Read the page's height again whenever it may have grown: as it lays out, and as each picture
         // finishes loading (a picture has no height until then, so the page gets taller).
-        // Also scale a page wider than the phone down to fit (a few times at most, as pictures load).
-        fun measure(v: WebView) {
+        // Also scale a page wider than the phone down to fit, from its natural width (what it measures at
+        // zoom 1), never by shrinking the current zoom again, and never below half size: one stray wide
+        // spacer must not turn the whole message into a thin column of tiny text.
+        fun measure(v: WebView, gen: Int) {
+            if (gen != generation) return
             heightPx = (v.contentHeight * v.scale).toInt()
             val wide = (v as? MailWebView)?.contentWidth() ?: 0
-            if (v.width > 0 && wide > v.width + 4 && fits < 4 && zoom > 0.3f) {
+            if (v.width > 0 && wide > v.width + 4 && fits < 3 && zoom > 0.5f) {
                 fits++
-                zoom = maxOf(0.3f, zoom * v.width / wide)
-                v.loadDataWithBaseURL(if (origin.isNotEmpty()) "$origin/" else null, page(zoom), "text/html", "utf-8", null)
+                val natural = wide / zoom // the width at zoom 1
+                val next = maxOf(0.5f, minOf(1f, v.width / natural))
+                if (next < zoom - 0.02f) {
+                    zoom = next
+                    generation++
+                    v.loadDataWithBaseURL(if (origin.isNotEmpty()) "$origin/" else null, page(zoom), "text/html", "utf-8", null)
+                }
             }
         }
         AndroidView(factory = { c ->
@@ -1497,8 +1509,9 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                 setBackgroundColor(if (asSent) android.graphics.Color.WHITE else android.graphics.Color.TRANSPARENT)
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String?) {
-                        measure(view)
-                        listOf(300L, 900L, 2000L, 4000L).forEach { view.postDelayed({ measure(view) }, it) }
+                        val gen = generation
+                        measure(view, gen)
+                        listOf(300L, 900L, 2000L, 4000L).forEach { view.postDelayed({ measure(view, gen) }, it) }
                     }
 
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -1533,7 +1546,8 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                                 val picture = object : java.io.FilterInputStream(res.body!!.byteStream()) {
                                     override fun close() {
                                         super.close()
-                                        view.postDelayed({ measure(view) }, 100)
+                                        val gen = generation
+                                        view.postDelayed({ measure(view, gen) }, 100)
                                     }
                                 }
                                 android.webkit.WebResourceResponse(type, null, picture)
@@ -1865,4 +1879,25 @@ fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: Stri
         confirmButton = { androidx.compose.material3.TextButton(onClick = { asking = false; saveAndLeave() }) { Text("Save draft", color = kern.accent) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { asking = false; discardAndLeave() }) { Text("Discard", color = kern.danger) } },
     )
+}
+
+
+/** The choices for a swipe in Settings: (stored value, label). */
+internal val SWIPE_CHOICES = listOf("archive" to "Archive", "trash" to "Trash", "snooze" to "Snooze", "read" to "Read / unread", "star" to "Star", "none" to "Nothing")
+
+/** What a swipe does for [choice] on [t] in [view], or null when swiping that way does nothing. */
+@androidx.compose.runtime.Composable
+internal fun swipeAction(choice: String, t: MailThread, view: String, run: (MailThread, String) -> Unit): SwipeAction? {
+    val k = kern
+    return when (choice) {
+        "archive" -> {
+            val toInbox = view == "archive" || view == "trash"
+            SwipeAction(if (toInbox) "Inbox" else "Archive", if (toInbox) Icons.Outlined.Inbox else Icons.Outlined.Archive, k.green, leaves = true) { run(t, "archive") }
+        }
+        "trash" -> if (view == "trash") null else SwipeAction("Trash", Icons.Outlined.Delete, k.danger, leaves = true) { run(t, "trash") }
+        "snooze" -> if (view == "drafts" || view == "sent") null else SwipeAction("Snooze", Icons.Outlined.Schedule, k.accent, leaves = false) { run(t, "snooze") }
+        "read" -> SwipeAction(if (t.unread > 0) "Read" else "Unread", Icons.Outlined.MarkEmailUnread, k.accent, leaves = false) { run(t, if (t.unread > 0) "read" else "unread") }
+        "star" -> SwipeAction(if (t.starred) "Unstar" else "Star", Icons.Outlined.StarBorder, k.yellow, leaves = false) { run(t, "star") }
+        else -> null
+    }
 }

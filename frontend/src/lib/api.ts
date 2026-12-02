@@ -47,9 +47,10 @@ export const api = {
 	patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
 	put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
 	del: <T>(path: string) => request<T>('DELETE', path),
-	upload(file: File) {
+	upload(file: File, extra?: Record<string, string>) {
 		const form = new FormData();
 		form.append('file', file);
+		for (const [k, v] of Object.entries(extra ?? {})) form.append(k, v);
 		return request<{ id: string; url: string; name: string; mime: string; size: number }>(
 			'POST', '/files', form
 		);

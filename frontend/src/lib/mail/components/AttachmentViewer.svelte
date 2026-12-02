@@ -6,6 +6,7 @@
   // in Kern's app-wide player (see ../preview.js).
   import DocxViewer from '#lib/files/DocxViewer.svelte';
   import PdfViewer from '#lib/files/PdfViewer.svelte';
+  import OfficeViewer from '#lib/files/OfficeViewer.svelte';
   import { ui } from '../state.svelte.js';
   import { bytes } from '../format.js';
   import { trapFocus } from '../focus.js';
@@ -72,6 +73,7 @@
           {#if item.preview === 'pdf'}<PdfViewer {file} />
           {:else if item.preview === 'html'}<HtmlPreview messageId={item.messageId} id={item.id} risky={item.risk === 'high'} />
           {:else if item.preview === 'docx'}<DocxViewer {file} />
+          {:else if item.preview === 'sheet' || item.preview === 'slides'}<OfficeViewer file={{ ...file, name: item.name }} />
           {:else}<TextPreview url={item.href} name={item.name} />{/if}
         </div>
       {/if}
@@ -85,11 +87,16 @@
 
 <style>
   .viewer {
-    position: fixed; inset: 0; z-index: 400; display: grid; grid-template-rows: auto auto 1fr; place-items: center;
+    position: fixed; inset: 0; z-index: 400; display: grid; grid-template-rows: auto auto minmax(0, 1fr); place-items: center;
     animation: fade-in .15s; outline: none;
   }
   .scrim { position: absolute; inset: 0; border: 0; background: rgb(8 8 8 / .88); cursor: zoom-out; }
   .sheet .scrim { cursor: default; }
+  header { grid-row: 1; }
+  .warn { grid-row: 2; }
+  /* The file always sits in the 1fr row. Without a phishing banner it used to land in the "auto" row
+     above it, which left the PDF no height at all. */
+  img, .panel { grid-row: 3; }
   header {
     position: relative; z-index: 1; width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 14px;
     color: #eee; font-size: 13px;
@@ -108,7 +115,7 @@
   }
   .panel {
     position: relative; z-index: 1; align-self: stretch; justify-self: stretch; min-height: 0; overflow: hidden;
-    width: min(1200px, calc(100vw - 28px)); margin: 0 auto 14px; border-radius: 10px;
+    width: min(1200px, calc(100vw - 28px)); height: calc(100% - 14px); margin: 0 auto 14px; border-radius: 10px;
     background: var(--bg-elev); color: var(--text); box-shadow: 0 20px 60px rgb(0 0 0 / .5);
   }
   .nav {

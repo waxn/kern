@@ -83,9 +83,12 @@ class Deployment(models.Model):
 
 
 class BuilderChat(models.Model):
-    """The AI builder's conversation for one app. ``progress`` lists what the current turn has done so far."""
+    """One saved AI builder conversation about an app (an app can have several; the newest is the one shown first).
+    ``progress`` lists what the current turn has done so far."""
 
-    app = models.OneToOneField(App, on_delete=models.CASCADE, related_name="chat")
+    app = models.ForeignKey(App, on_delete=models.CASCADE, related_name="chats")
+    title = models.CharField(max_length=120, blank=True, default="")  # the first message, shortened
+    created = models.DateTimeField(auto_now_add=True, null=True)
     transcript = models.JSONField(default=list)  # what the screen shows
     history = models.JSONField(default=list)  # what the model sees (provider format)
     provider = models.CharField(max_length=10, blank=True, default="")

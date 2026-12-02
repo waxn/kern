@@ -10,7 +10,8 @@
   import { gate } from './api.svelte.js';
   import { sync } from './router.svelte.js';
   import { mailStatus, loadMailStatus } from './status.svelte.js';
-  import { unreadInbox } from './state.svelte.js';
+  import { unreadHere, unreadInbox } from './state.svelte.js';
+  import { setMailFavicon } from './favicon.js';
   import Shell from './components/Shell.svelte';
 
   let { url } = $props();
@@ -18,7 +19,7 @@
   $effect(() => sync(url));
   onMount(() => loadMailStatus());
   // Kern's other pages don't set a title; don't leave "(3) Mail" behind.
-  onDestroy(() => { if (typeof document !== 'undefined') document.title = 'Kern'; });
+  onDestroy(() => { if (typeof document !== 'undefined') document.title = 'Kern'; setMailFavicon(null); });
 
   // What stands between the user and their mail, if anything.
   const blocker = $derived.by(() => {
@@ -29,7 +30,10 @@
     if (s && !s.connected && !s.account?.address) return 'connect';
     return '';
   });
-  const unread = $derived(blocker || !mailStatus.data ? 0 : unreadInbox());
+  const unread = $derived(blocker || !mailStatus.data ? 0 : unreadHere());
+  // The icon follows the count: Kern's mark outside mail, the mail mark here, with a dot when something is new.
+  const anyNew = $derived(blocker || !mailStatus.data ? 0 : unreadInbox());
+  $effect(() => setMailFavicon(anyNew > 0 || unread > 0));
 </script>
 
 <svelte:head><title>{unread ? `(${unread}) Mail` : 'Mail'} · Kern</title></svelte:head>

@@ -1,6 +1,7 @@
 package app.kern.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -258,6 +259,11 @@ private fun AppDetail(
             }
         }
 
+        if (v.tone == AppTone.Ok) {
+            Heading("Preview")
+            AppPreview(ws, appUrl(ws.kern.api.base, a), onOpen)
+        }
+
         Heading("Details")
         Bordered {
             val m = a.metrics
@@ -335,5 +341,38 @@ private fun LogBox(log: List<AppLogLine>?) {
                 }
             }
         }
+    }
+}
+
+
+/** A small live window onto the running app, signed in with the app's session. Touches open it in the browser (so the page never fights the screen's own scrolling). */
+@android.annotation.SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun AppPreview(ws: Workspace, url: String, onOpen: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(220.dp).clip(shape).background(Color.White)
+        .border(1.dp, kern.border, shape)) {
+        androidx.compose.runtime.key(url) {
+            androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+                val cm = android.webkit.CookieManager.getInstance()
+                val host = android.net.Uri.parse(url).host ?: "localhost"
+                ws.kern.api.cookieJar.loadForRequest(okhttp3.HttpUrl.Builder().scheme(if (url.startsWith("https")) "https" else "http").host(host).build())
+                    .forEach { cm.setCookie(ws.kern.api.base, "${it.name}=${it.value}") }
+                android.webkit.WebView(c).apply {
+                    settings.javaScriptEnabled = true // the app is the person's own; it needs its scripts to draw anything
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    isVerticalScrollBarEnabled = false
+                    webViewClient = object : android.webkit.WebViewClient() {
+                        // Stay inside the app: anything that leaves it goes to the browser from the button instead.
+                        override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest) = !request.url.toString().startsWith(url.trimEnd('/'))
+                    }
+                    loadUrl(url, mapOf("X-Kern" to "1"))
+                }
+            }, modifier = Modifier.fillMaxSize())
+        }
+        Box(Modifier.fillMaxSize().clickable(onClick = onOpen))
     }
 }

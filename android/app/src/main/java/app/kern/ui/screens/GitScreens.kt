@@ -3,6 +3,7 @@ package app.kern.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -87,20 +88,30 @@ fun GitScreen(ws: Workspace, nav: Nav) {
             repos == null && err != null -> ErrorState(err!!) { scope.launch { load() } }
             repos == null -> Loading()
             repos!!.isEmpty() -> EmptyState(Icons.Outlined.AccountTree, "No repositories", "Create one, then push to it from any git client.", action = "New repository" to { creating = true })
-            else -> LazyColumn {
+            else -> LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(repos!!, key = { it.name }) { r ->
-                    Column(Modifier.fillMaxWidth().clickable { nav.go("repo/${r.name}") }.padding(horizontal = 20.dp, vertical = 12.dp)) {
+                    val card = RoundedCornerShape(14.dp)
+                    Column(Modifier.fillMaxWidth().clip(card).background(kern.surface).border(1.dp, kern.border, card).clickable { nav.go("repo/${r.name}") }.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.AccountTree, null, tint = kern.accent, modifier = Modifier.size(18.dp))
+                            Box(Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(kern.tint(kern.accent)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.AccountTree, null, tint = kern.accent, modifier = Modifier.size(17.dp))
+                            }
                             Spacer(Modifier.width(10.dp))
-                            Text(r.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            Text(r.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(bytes(r.size), style = MaterialTheme.typography.bodySmall, color = kern.text3)
                         }
-                        if (r.description.isNotBlank()) Text(r.description, style = MaterialTheme.typography.bodyMedium, color = kern.text2, modifier = Modifier.padding(start = 28.dp))
-                        Text(
-                            if (r.empty) "Empty — push to get started" else "${r.defaultBranch ?: ""} · ${r.lastCommit?.subject ?: ""} · ${ago(r.lastPush ?: r.lastCommit?.date)}",
-                            style = MaterialTheme.typography.bodySmall, color = kern.text3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 28.dp, top = 2.dp),
-                        )
+                        if (r.description.isNotBlank()) Text(r.description, style = MaterialTheme.typography.bodyMedium, color = kern.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (r.empty) Text("Empty. Push to get started.", style = MaterialTheme.typography.bodySmall, color = kern.text3)
+                        else Row(verticalAlignment = Alignment.CenterVertically) {
+                            r.defaultBranch?.let {
+                                Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = kern.accent, maxLines = 1,
+                                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(kern.tint(kern.accent)).padding(horizontal = 7.dp, vertical = 2.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text("${r.lastCommit?.subject ?: ""} · ${ago(r.lastPush ?: r.lastCommit?.date)}", style = MaterialTheme.typography.bodySmall, color = kern.text3,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -162,7 +173,12 @@ fun RepoScreen(ws: Workspace, nav: Nav, name: String, path: String, ref: String?
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(c.subject, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("${c.author} · ${ago(c.date)} · ${c.sha.take(7)}", style = MaterialTheme.typography.bodySmall, color = kern.text3)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(c.sha.take(7), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = kern.accent,
+                                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(kern.tint(kern.accent)).padding(horizontal = 6.dp, vertical = 1.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("${c.author} · ${ago(c.date)}", style = MaterialTheme.typography.bodySmall, color = kern.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }

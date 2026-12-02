@@ -4,6 +4,7 @@
   // Results arrive as you type: people, labels, folders and the best conversations with the
   // words that matched; Enter shows every result. Operators complete with Tab.
   import { untrack } from 'svelte';
+  import { growFromBox } from '#lib/state/searchOrigin.ts';
   import { goto } from '$app/navigation';
   import { CornerDownLeft, Clock, Folder, Mail, Search, Tag, User, X } from '@lucide/svelte';
   import { api } from '../api.svelte.js';
@@ -179,7 +180,7 @@
 {#if ui.search.open}
   <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
   <div class="overlay" onmousedown={(e) => e.target === e.currentTarget && close()}>
-    <div class="palette popover" role="dialog" aria-label="Search mail">
+    <div class="palette popover" role="dialog" aria-label="Search mail" use:growFromBox>
       <div class="bar">
         <Search size={16} class="faint" />
         <input bind:this={input} bind:value={q} placeholder="Search mail" onkeydown={key} spellcheck="false" autocomplete="off"

@@ -14,7 +14,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from . import backup, porting, versions
-from .models import Attachment, Block, CardNote, Database, Document, DocVersion
+from .models import Attachment, Block, CardNote, Database, Document, DocVersion, FileFolder
 from .views import as_uuid, attachment_json, bad, block_json, get_doc
 from .views_db import get_db
 
@@ -57,7 +57,9 @@ def files(request):
         qs = qs.exclude(mime__startswith="image/").exclude(mime__startswith="video/").exclude(
             mime__startswith="audio/").exclude(mime="application/pdf")
     if q.get("q"):
-        qs = qs.filter(name__icontains=q["q"])
+        qs = qs.filter(name__icontains=q["q"])  # a search looks in every folder
+    elif "folder" in q:
+        qs = qs.filter(folder_id=as_uuid(q["folder"])) if q["folder"] not in ("", "root") else qs.filter(folder__isnull=True)
     out = []
     for a in qs[:1000]:
         data = attachment_json(a)
@@ -81,10 +83,95 @@ def file_detail(request, file_id):
             os.remove(path)
         return Response(status=204)
     name = str(request.data.get("name", "")).strip()[:255]
+    fields = []
     if name:
         a.name = name
-        a.save(update_fields=["name"])
+        fields.append("name")
+    if "folder" in request.data:  # move: a folder id, or null for the top level
+        fid = request.data.get("folder")
+        folder = FileFolder.objects.filter(id=as_uuid(fid)).first() if fid else None
+        if fid and folder is None:
+            return bad("That folder doesn't exist.")
+        a.folder = folder
+        fields.append("folder")
+    if fields:
+        a.save(update_fields=fields)
     return Response(attachment_json(a))
+
+
+def folder_json(f: FileFolder) -> dict:
+    return {"id": str(f.id), "name": f.name, "parent": str(f.parent_id) if f.parent_id else None,
+            "files": f.files.count(), "folders": f.children.count()}
+
+
+@api_view(["GET", "POST"])
+def file_folders(request):
+    """Every folder (the tree is small), or POST {name, parent} to make one."""
+    if request.method == "POST":
+        name = str(request.data.get("name", "")).strip()[:255]
+        if not name:
+            return bad("Give the folder a name.")
+        pid = request.data.get("parent")
+        parent = FileFolder.objects.filter(id=as_uuid(pid)).first() if pid else None
+        if pid and parent is None:
+            return bad("That folder doesn't exist.")
+        return Response(folder_json(FileFolder.objects.create(name=name, parent=parent)), status=201)
+    return Response([folder_json(f) for f in FileFolder.objects.order_by("name")])
+
+
+@api_view(["PATCH", "DELETE"])
+def file_folder_detail(request, folder_id):
+    try:
+        f = FileFolder.objects.get(id=as_uuid(folder_id))
+    except FileFolder.DoesNotExist:
+        raise Http404
+    if request.method == "DELETE":
+        # Deleting a folder never deletes files: what is inside moves up to the folder above.
+        with transaction.atomic():
+            f.files.update(folder=f.parent)
+            f.children.update(parent=f.parent)
+            f.delete()
+        return Response(status=204)
+    fields = []
+    name = str(request.data.get("name", "")).strip()[:255]
+    if name:
+        f.name = name
+        fields.append("name")
+    if "parent" in request.data:
+        pid = request.data.get("parent")
+        parent = FileFolder.objects.filter(id=as_uuid(pid)).first() if pid else None
+        if pid and parent is None:
+            return bad("That folder doesn't exist.")
+        up = parent
+        while up is not None:  # not into itself or one of its own subfolders
+            if up.id == f.id:
+                return bad("A folder can't go inside itself.")
+            up = up.parent
+        f.parent = parent
+        fields.append("parent")
+    if fields:
+        f.save(update_fields=fields)
+    return Response(folder_json(f))
+
+
+@api_view(["POST"])
+def file_new(request):
+    """Make a new text file (Markdown, text, CSV, code…) in Files: {name, content, folder}."""
+    from django.core.files.base import ContentFile
+    import mimetypes
+    name = os.path.basename(str(request.data.get("name", "")).strip())[:255]
+    if not name:
+        return bad("Give the file a name.")
+    content = str(request.data.get("content", "") or "")
+    fid = request.data.get("folder")
+    folder = FileFolder.objects.filter(id=as_uuid(fid)).first() if fid else None
+    mime = mimetypes.guess_type(name)[0] or "text/plain"
+    if name.lower().endswith((".md", ".markdown")):
+        mime = "text/markdown"
+    a = Attachment(name=name, mime=mime, size=len(content.encode("utf-8")), folder=folder)
+    ext = "".join(c for c in (name.rsplit(".", 1)[-1] if "." in name else "") if c.isalnum())
+    a.file.save(f"{a.id}.{ext.lower()}" if ext else str(a.id), ContentFile(content.encode("utf-8")), save=True)
+    return Response(attachment_json(a), status=201)
 
 
 # --------------------------------------------------------------- versions

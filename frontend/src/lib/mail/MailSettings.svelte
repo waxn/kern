@@ -188,6 +188,7 @@
     priv = d;
     privForm = { baseUrl: d.baseUrl, model: d.model, timeout: d.timeout, maxTokens: d.maxTokens, guidance: d.guidance, key: '' };
   }
+  const usd = (n) => (n < 0.01 && n > 0 ? '<$0.01' : '$' + n.toFixed(n < 1 ? 3 : 2));
   async function loadPrivate() {
     try {
       privFill(await api.get('/private-ai'));
@@ -639,6 +640,22 @@
       {#if priv?.configured}
         <div class="item"><div><b>Sort incoming mail</b><span>New mail is shown to the private model, which decides Inbox or Junk. People you've written to are never judged.</span></div>
           <input type="checkbox" checked={priv.sortMail} onchange={(e) => savePrivate({ sortMail: e.currentTarget.checked })} /></div>
+        {#if priv.provider === 'openrouter' || priv.spend?.calls}
+          <div class="item col usage">
+            <div><b>Usage{priv.provider === 'openrouter' ? ' on OpenRouter' : ''}</b>
+              <span>{priv.spend?.calls ? `Kern has asked the model ${priv.spend.calls.toLocaleString()} time${priv.spend.calls === 1 ? '' : 's'} recently: ${(priv.spend.promptTokens + priv.spend.tokens).toLocaleString()} tokens${priv.spend.cost != null ? `, ${usd(priv.spend.cost)}` : ''}.` : 'Nothing asked yet.'}</span></div>
+            {#if priv.account}
+              <div class="meters">
+                {#each [['Today', priv.account.today], ['This week', priv.account.week], ['This month', priv.account.month], ['All time', priv.account.usage]] as [k, v] (k)}
+                  {#if v != null}<div class="meter"><em>{usd(v)}</em><span>{k}</span></div>{/if}
+                {/each}
+                {#if priv.account.remaining != null}<div class="meter"><em>{usd(priv.account.remaining)}</em><span>{priv.account.limit != null ? `left of ${usd(priv.account.limit)}` : 'left'}</span></div>{/if}
+              </div>
+            {:else if priv.provider === 'openrouter'}
+              <span class="faint small">OpenRouter did not answer for the key's balance. Check the key.</span>
+            {/if}
+          </div>
+        {/if}
         <details class="item col act">
           <summary><b>Recent activity</b><span>{priv.activity?.length ? `What the private model did with the last ${priv.activity.length === 1 ? 'email' : priv.activity.length + ' emails'} it saw.` : 'Nothing yet. New mail shows up here as it arrives.'}</span></summary>
           {#if priv.activity?.length}
@@ -649,7 +666,7 @@
                   <span class="ev ev-{a.event}">{ACT[a.event] || a.event}</span>
                   <span class="what"><b class="inline">{a.test ? 'Test: ' : ''}{a.subject || '(no subject)'}</b> <span class="faint">{a.from}</span>
                     {#if a.reason || a.error}<br /><span class="faint">{a.reason || a.error}</span>{/if}
-                    {#if a.secs != null}<br /><span class="faint small">{[`${a.secs} s`, a.tokens ? `${a.tokens.toLocaleString()} tokens` + (a.thinking ? ` (${a.thinking.toLocaleString()} thinking)` : '') : '', a.finish && a.finish !== 'stop' ? `stopped: ${a.finish}` : '', a.model || ''].filter(Boolean).join(' · ')}</span>{/if}</span>
+                    {#if a.secs != null}<br /><span class="faint small">{[`${a.secs} s`, a.tokens ? `${a.tokens.toLocaleString()} tokens` + (a.thinking ? ` (${a.thinking.toLocaleString()} thinking)` : '') : '', a.cost != null ? usd(a.cost) : '', a.finish && a.finish !== 'stop' ? `stopped: ${a.finish}` : '', a.model || ''].filter(Boolean).join(' · ')}</span>{/if}</span>
                 </li>
               {/each}
             </ul>
@@ -731,6 +748,10 @@
   .group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
   .item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
   .item.col { flex-direction: column; align-items: stretch; }
+  .meters { display: flex; flex-wrap: wrap; gap: 8px; }
+  .meter { min-width: 92px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2, var(--bg-side)); }
+  .meter em { display: block; font-style: normal; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .meter span { font-size: 11.5px; }
   .item:first-child { border-top: 0; }
   .item > div:first-child { flex: 1; min-width: 220px; }
   .item b { display: block; font-weight: 550; }

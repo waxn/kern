@@ -3,7 +3,7 @@
 	// reads and writes the app's files, deploys, reads the logs and tries the app, then answers.
 	import {
 		ArrowDown, ArrowUp, Check, ChevronRight, CircleAlert, Cpu, Database, FileMinus, FilePen, FileSearch, Loader,
-		RotateCcw, Rocket, ScrollText, Settings, Square, TestTube, X
+		MessageSquare, PanelLeft, Plus, Rocket, ScrollText, Settings, Square, TestTube, Trash2, X
 	} from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -18,7 +18,8 @@
 
 	interface Act { verb: string; detail: string; ok?: boolean }
 	interface Turn { role: 'user' | 'assistant'; text: string; at: string; actions?: Act[]; error?: boolean }
-	interface Chat { transcript: Turn[]; status: 'idle' | 'queued' | 'running'; progress: Act[]; pending: string }
+	interface Chat { id?: number | null; title?: string; transcript: Turn[]; status: 'idle' | 'queued' | 'running'; progress: Act[]; pending: string }
+	interface Saved { id: number; title: string; status: string; updated: string; messages: number }
 
 	// Steps of one kind that follow each other are shown as one card ("Edited 3 files").
 	type Kind = 'look' | 'edit' | 'delete' | 'deploy' | 'logs' | 'request' | 'settings' | 'save' | 'db' | 'proc' | 'other';
@@ -26,6 +27,10 @@
 
 	let { app, onchange }: { app: App; onchange: () => void } = $props();
 	let chat = $state<Chat>({ transcript: [], status: 'idle', progress: [], pending: '' });
+	// Every conversation about this app is saved; the list on the left switches between them.
+	let saved = $state<Saved[]>([]);
+	let chatId = $state<number | 'new' | null>(null); // null: the newest one
+	let listOpen = $state(false); // on a narrow screen the list is a drawer
 	let text = $state('');
 	let sending = $state(false);
 	let box = $state<HTMLDivElement>();
@@ -44,7 +49,9 @@
 	async function load() {
 		timer = null;
 		try {
-			const c = await api.get<Chat>(`/apps/${app.slug}/builder`);
+			const c = await api.get<Chat>(`/apps/${app.slug}/builder${chatId ? `?chat=${chatId}` : ''}`);
+			if (chatId === null && c.id) chatId = c.id;
+			loadSaved();
 			const grew = c.transcript.length !== chat.transcript.length || c.progress.length !== chat.progress.length;
 			const finished = chat.status !== 'idle' && c.status === 'idle';
 			chat = c;
@@ -57,6 +64,46 @@
 		}
 		timer = setTimeout(load, busy ? 1200 : 5000);
 	}
+
+	async function loadSaved() {
+		try {
+			saved = await api.get<Saved[]>(`/apps/${app.slug}/builder/chats`);
+		} catch {
+			/* keep the last list */
+		}
+	}
+
+	async function pick(id: number | 'new') {
+		if (id === chatId) return (listOpen = false);
+		listOpen = false;
+		chatId = id;
+		chat = { id: null, transcript: [], status: 'idle', progress: [], pending: '' };
+		open = {};
+		lastLen = 0;
+		if (timer) clearTimeout(timer);
+		await load();
+		scroll(true);
+		if (id === 'new') input?.focus();
+	}
+
+	async function remove(s: Saved, e: Event) {
+		e.stopPropagation();
+		if (s.status === 'queued' || s.status === 'running') return ui.toast('Stop the builder first.');
+		if (!(await ui.confirm({ title: 'Delete this conversation?', message: 'The app and its code stay as they are.', confirmLabel: 'Delete' }))) return;
+		try {
+			await api.del<Chat>(`/apps/${app.slug}/builder?chat=${s.id}`);
+			if (chatId === s.id) await pick(saved.find((x) => x.id !== s.id)?.id ?? 'new');
+			else loadSaved();
+		} catch (err) {
+			ui.error(err);
+		}
+	}
+
+	const when = (iso: string) => {
+		const d = new Date(iso);
+		const days = Math.floor((Date.now() - d.getTime()) / 864e5);
+		return days < 1 ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : days < 7 ? d.toLocaleDateString([], { weekday: 'short' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+	};
 
 	let appAi = $state<AiConfig | null>(null);
 	let aiPanel = $state(false);
@@ -235,7 +282,9 @@
 		if (!(await canBuild())) return;
 		sending = true;
 		try {
-			chat = await api.post<Chat>(`/apps/${app.slug}/builder`, { message: msg });
+			chat = await api.post<Chat>(`/apps/${app.slug}/builder`, { message: msg, chat: chatId ?? undefined });
+			if (chat.id) chatId = chat.id;
+			loadSaved();
 			text = '';
 			scroll(true);
 			if (timer) clearTimeout(timer);
@@ -249,21 +298,16 @@
 
 	async function stop() {
 		try {
-			chat = await api.post<Chat>(`/apps/${app.slug}/builder/stop`);
+			chat = await api.post<Chat>(`/apps/${app.slug}/builder/stop`, { chat: chatId && chatId !== 'new' ? chatId : undefined });
 			ui.toast('Stopping after the current step…');
 		} catch (e) {
 			ui.error(e);
 		}
 	}
 
-	async function clear() {
-		if (!(await ui.confirm({ title: 'Start a new conversation?', message: 'The AI forgets this conversation. The app and its code stay as they are.', confirmLabel: 'Start over' }))) return;
-		try {
-			chat = await api.del<Chat>(`/apps/${app.slug}/builder`);
-			open = {};
-		} catch (e) {
-			ui.error(e);
-		}
+	// A new conversation starts with a clean slate; the old one stays in the list.
+	function clear() {
+		pick('new');
 	}
 
 	// ---- composer ----
@@ -446,13 +490,31 @@
 {/snippet}
 
 <div class="builder">
+	<aside class="sessions" class:shown={listOpen} aria-label="Conversations">
+		<button class="newchat" onclick={() => pick('new')}><Plus size={14} />New conversation</button>
+		<div class="slist">
+			{#each saved as c (c.id)}
+				<div class="srow" class:on={c.id === chatId} class:run={c.status !== 'idle'}>
+					<button class="pickrow" onclick={() => pick(c.id)} title={c.title}>
+						<span class="stitle truncate">{c.title || 'Conversation'}</span>
+						<span class="smeta">{#if c.status !== 'idle'}<span class="dot busy"></span>Working{:else}{when(c.updated)} · {c.messages} message{c.messages === 1 ? '' : 's'}{/if}</span>
+					</button>
+					<button class="icon-btn del" title="Delete conversation" aria-label="Delete conversation" onclick={(e) => remove(c, e)}><Trash2 size={13} /></button>
+				</div>
+			{:else}
+				<p class="snone">Conversations you start are saved here.</p>
+			{/each}
+		</div>
+	</aside>
+	<div class="main">
 	<div class="bar" aria-live="polite">
+		<button class="icon-btn listbtn" title="Conversations" aria-label="Conversations" onclick={() => (listOpen = !listOpen)}><PanelLeft size={15} /></button>
 		<span class="dot {status.tone}"></span>
 		<span class="state">{status.label}</span>
 		{#if status.sub}<span class="stateSub truncate">{status.sub}</span>{/if}
 		<span class="grow"></span>
 		{#if chat.transcript.length && !busy}
-			<button class="btn ghost sm" onclick={clear} title="Start a new conversation"><RotateCcw size={13} /><span class="lbl">New conversation</span></button>
+			<button class="btn ghost sm" onclick={clear} title="Start a new conversation"><Plus size={13} /><span class="lbl">New conversation</span></button>
 		{/if}
 	</div>
 
@@ -599,11 +661,29 @@
 			</div>
 		</div>
 	</div>
+	</div>
 </div>
 
 <style>
-	.builder { display: flex; flex-direction: column; height: calc(100dvh - 210px); min-height: 420px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); overflow: hidden; }
+	.builder { position: relative; display: flex; flex-direction: row; height: calc(100dvh - 210px); min-height: 420px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); overflow: hidden; }
 
+	.main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+	/* saved conversations */
+	.sessions { flex: none; width: 210px; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg-side); }
+	.newchat { display: flex; align-items: center; gap: 7px; margin: 8px; padding: 7px 10px; border-radius: var(--radius); font-weight: 550; color: var(--on-accent, #17130c); background: var(--accent); }
+	.newchat:hover { background: color-mix(in srgb, var(--accent) 88%, white); }
+	.slist { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 8px; }
+	.srow { position: relative; display: flex; align-items: center; border-radius: var(--radius-sm); }
+	.srow:hover { background: var(--hover); }
+	.srow.on { background: var(--active); }
+	.pickrow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; text-align: left; }
+	.stitle { font-size: 13px; color: var(--text); }
+	.srow.on .stitle { font-weight: 600; }
+	.smeta { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-3); }
+	.del { flex: none; width: 22px; height: 22px; margin-right: 4px; opacity: 0; }
+	.srow:hover .del, .del:focus-visible { opacity: 1; }
+	.snone { margin: 10px 8px; font-size: 12.5px; color: var(--text-3); }
+	.listbtn { display: none; }
 	/* status header */
 	.bar { flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 10px 4px 14px; border-bottom: 1px solid var(--border); background: var(--surface); font-size: 12.5px; min-width: 0; }
 	.state { font-weight: 550; flex: none; }
@@ -729,6 +809,9 @@
 	@media (max-width: 640px) {
 		.builder { height: calc(100dvh - 190px); border-radius: 8px; }
 		.bar { padding-left: 12px; }
+		.listbtn { display: inline-grid; }
+		.sessions { position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(78%, 280px); transform: translateX(-102%); transition: transform 0.18s var(--ease); box-shadow: var(--shadow); }
+		.sessions.shown { transform: none; }
 		.lbl { display: none; }
 		.thread { padding: 12px 10px 8px; gap: 14px; }
 		.avatar { display: none; }

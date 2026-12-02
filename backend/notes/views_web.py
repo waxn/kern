@@ -347,13 +347,15 @@ def web_create(request):
     from . import monitor
     if a.html_content:
         monitor.record_version(a, "saved")
-    if request.data.get("watch"):
+    # Pages are watched for changes by default (daily, see monitor_interval); send watch=false to opt out.
+    if request.data.get("watch", kind in ("web", "mixed")):
         a.monitor_enabled = True
         a.save(update_fields=["monitor_enabled"])
-        try:
-            monitor.check(a)
-        except Exception:
-            pass
+        if request.data.get("watch"):  # asked for: check now; by default the scheduler's first pass does it
+            try:
+                monitor.check(a)
+            except Exception:
+                pass
     return Response(detail(a), status=201)
 
 

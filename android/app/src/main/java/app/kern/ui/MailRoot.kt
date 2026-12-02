@@ -231,6 +231,22 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
                     }
                 }
             }
+            Text("SWIPING A CONVERSATION", style = MaterialTheme.typography.labelSmall, color = k.text3, modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp))
+            val swR by s.swipeRight.collectAsState()
+            val swL by s.swipeLeft.collectAsState()
+            @Composable
+            fun swipePicker(title: String, current: String, set: (String) -> Unit) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Text(title, style = MaterialTheme.typography.bodyLarge)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        app.kern.ui.screens.SWIPE_CHOICES.forEach { (v, label) ->
+                            app.kern.ui.components.Pill(label, if (current == v) k.accent else k.text2, onClick = { set(v) })
+                        }
+                    }
+                }
+            }
+            swipePicker("Swipe right", swR) { s.setSwipeRight(it) }
+            swipePicker("Swipe left", swL) { s.setSwipeLeft(it) }
             Text("ACCOUNT", style = MaterialTheme.typography.labelSmall, color = k.text3, modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp))
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                 Text((user as? Session.SignedIn)?.user?.username ?: "", style = MaterialTheme.typography.bodyLarge)

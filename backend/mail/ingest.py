@@ -86,8 +86,10 @@ def ingest_raw(folder: Folder, uid: int | None, uidvalidity: int | None, flags: 
     if not initial and folder.role == "inbox" and pm.from_addr not in my_addresses() and not _already_handled(pm, flags):
         from . import private_ai
 
-        early = private_ai.decide_before_delivery(
-            SimpleNamespace(from_name=pm.from_name, from_addr=pm.from_addr, subject=pm.subject), pm.text or pm.snippet or "")
+        # Rules that are 90% sure file it themselves; only the rest goes to the model.
+        if not private_ai.rules_sure(pm.from_addr, pm.subject, pm.headers):
+            early = private_ai.decide_before_delivery(
+                SimpleNamespace(from_name=pm.from_name, from_addr=pm.from_addr, subject=pm.subject), pm.text or pm.snippet or "")
     f = split_flags(flags)
     message_key = pm.message_id or f"synthetic:{blob.sha256}"
     sort_date = pm.date or internal_date or datetime.now(timezone.utc)

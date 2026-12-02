@@ -174,6 +174,10 @@ def _preview(ctype: str, filename: str, size: int) -> str | None:
         return "html" if size <= HTML_MAX else None
     if ext == "docx" or ct == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
         return "docx"
+    if ext in ("xlsx", "xlsm") or ct == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+        return "sheet" if size <= TEXT_MAX * 20 else None
+    if ext == "pptx" or ct == "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+        return "slides" if size <= TEXT_MAX * 20 else None
     if ext in TEXT_EXT or ct in ("text/plain", "text/csv", "application/json", "text/calendar", "text/vcard"):
         return "text" if size <= TEXT_MAX else None
     return None

@@ -614,6 +614,23 @@ class BackupTests(TransactionTestCase):
         settings.MEDIA_ROOT = self._old_media
         shutil.rmtree(self.media, ignore_errors=True)
 
+    def test_file_folders(self):
+        top = self.c.post("/api/library/folders", {"name": "Taxes"}, format="json").json()
+        sub = self.c.post("/api/library/folders", {"name": "2025", "parent": top["id"]}, format="json").json()
+        f = self.c.post("/api/library/new", {"name": "notes.md", "content": "# hi", "folder": sub["id"]}, format="json").json()
+        self.assertEqual((f["folder"], f["mime"]), (sub["id"], "text/markdown"))
+        self.assertEqual(self.c.get("/api/library?folder=" + sub["id"]).json()[0]["id"], f["id"])
+        self.assertEqual([x["id"] for x in self.c.get("/api/library?folder=").json() if x["id"] == f["id"]], [])
+        self.assertEqual(self.c.get("/api/library?q=notes").json()[0]["id"], f["id"])  # a search looks everywhere
+        # no folder inside itself
+        r = self.c.patch(f"/api/library/folders/{top['id']}", {"parent": sub["id"]}, format="json")
+        self.assertEqual(r.status_code, 400)
+        # deleting a folder keeps its files: they move up
+        self.assertEqual(self.c.delete(f"/api/library/folders/{sub['id']}").status_code, 204)
+        self.assertEqual(self.c.get("/api/library?folder=" + top["id"]).json()[0]["id"], f["id"])
+        moved = self.c.patch(f"/api/library/{f['id']}", {"folder": None}, format="json").json()
+        self.assertIsNone(moved["folder"])
+
     def test_library_and_backup(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
         f = self.c.post("/api/files", {"file": SimpleUploadedFile("pic.png", b"\x89PNG....", "image/png")}, format="multipart").json()
@@ -1735,6 +1752,13 @@ class MonitorTests(TestCase):
         self.assertEqual((d["added"], d["removed"]), (2, 1))
         self.assertEqual(monitor.diff("same", "same")["ops"], [])
 
+    def test_bookmarks_are_watched_by_default(self):
+        url = "https://blog.test/"
+        self.pages[url] = self.blog([("1", "One")])
+        a = self.c.post("/api/web/archive", {"url": url}, format="json").json()
+        self.assertTrue(a["monitor"]["enabled"])  # watched, once a day, unless you opt out
+        self.assertEqual(a["monitor"]["interval"], 1440)
+
     def test_new_posts_from_feed(self):
         from notes import monitor
         from notes.models_web import WebArchive
@@ -1742,7 +1766,8 @@ class MonitorTests(TestCase):
         url = "https://blog.test/"
         self.pages[url] = self.blog([("1", "One")])
         self.feeds["https://blog.test/feed.xml"] = self.FEED
-        a = self.c.post("/api/web/archive", {"url": url}, format="json").json()
+        a = self.c.post("/api/web/archive", {"url": url, "watch": False}, format="json").json()
+        self.assertFalse(a["monitor"]["enabled"])
         self.assertEqual(a["versions"], 1)  # the page as first saved
 
         r = self.c.patch(f"/api/web/{a['id']}", {"monitor_enabled": True}, format="json").json()

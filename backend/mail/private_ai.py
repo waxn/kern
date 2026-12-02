@@ -110,7 +110,11 @@ def settings_json(*, check: bool = False) -> dict:
         "online": None,
         "models": [],
         "activity": recent(),
+        "provider": "openrouter" if is_openrouter(c) else "",
+        "spend": spend_summary(),
     }
+    if check and configured(c) and is_openrouter(c):
+        out["account"] = openrouter_account(c)
     if check and configured(c):
         try:
             out["models"] = list_models(c)
@@ -119,6 +123,52 @@ def settings_json(*, check: bool = False) -> dict:
             out["online"] = False
             out["offlineReason"] = str(e)
     return out
+
+
+def is_openrouter(c: dict | None = None) -> bool:
+    c = _cfg() if c is None else c
+    return "openrouter.ai" in (c.get("base_url") or "")
+
+
+def openrouter_account(c: dict | None = None) -> dict | None:
+    """What OpenRouter says about this key (GET /key): dollars spent today, this week, this month and in
+    all, and the limit left. None when it cannot be asked."""
+    c = _cfg() if c is None else c
+    try:
+        d = (_request(c, "/key", None, CONNECT_TIMEOUT) or {}).get("data") or {}
+    except PrivateAIError:
+        return None
+    pick = lambda k: d.get(k) if isinstance(d.get(k), (int, float)) else None  # noqa: E731
+    return {"label": str(d.get("label") or "")[:80], "usage": pick("usage"), "today": pick("usage_daily"),
+            "week": pick("usage_weekly"), "month": pick("usage_monthly"), "limit": pick("limit"),
+            "remaining": pick("limit_remaining"), "free": bool(d.get("is_free_tier"))}
+
+
+def spend_summary() -> dict:
+    """What Kern itself asked of the model, from the activity log: calls, tokens and (when the provider
+    reports it, as OpenRouter does) dollars."""
+    calls = tokens = prompt = 0
+    cost = 0.0
+    priced = False
+    try:
+        path = _log_path()
+        lines = path.read_text("utf-8").splitlines() if path.exists() else []
+    except Exception:  # noqa: BLE001
+        lines = []
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if e.get("tokens") is None and e.get("cost") is None:
+            continue
+        calls += 1
+        tokens += int(e.get("tokens") or 0)
+        prompt += int(e.get("promptTokens") or 0)
+        if isinstance(e.get("cost"), (int, float)):
+            cost += e["cost"]
+            priced = True
+    return {"calls": calls, "tokens": tokens, "promptTokens": prompt, "cost": round(cost, 6) if priced else None}
 
 
 def configure(data: dict) -> dict:
@@ -203,6 +253,8 @@ def complete(system: str, prompt: str, *, max_tokens: int = 400, meta: dict | No
     }
     if c.get("model"):
         payload["model"] = c["model"]
+    if is_openrouter(c):
+        payload["usage"] = {"include": True}  # OpenRouter then reports the dollar cost of each call
     t0 = time.monotonic()
     try:
         data = _request(c, "/chat/completions", payload, timeout or int(c.get("timeout") or DEFAULT_TIMEOUT))
@@ -217,7 +269,8 @@ def complete(system: str, prompt: str, *, max_tokens: int = 400, meta: dict | No
     if meta is not None:
         usage = data.get("usage") or {}
         meta.update(finish=choice.get("finish_reason") or "", model=data.get("model") or c.get("model") or "",
-                    tokens=usage.get("completion_tokens"),
+                    tokens=usage.get("completion_tokens"), promptTokens=usage.get("prompt_tokens"),
+                    cost=usage.get("cost") if isinstance(usage.get("cost"), (int, float)) else None,
                     thinking=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"))
     return text
 
@@ -493,6 +546,18 @@ def _reachable() -> bool:
         activity("offline", error=str(e))
     _reach[_key()] = {"until": now + (REACH_SECONDS if ok else OFFLINE_BACKOFF), "ok": ok}
     return ok
+
+
+def rules_sure(from_addr: str, subject: str, headers: dict | None) -> bool:
+    """True when the plain rules (mail/categorize.py) are at least 90% sure which tab this mail belongs in, so
+    the model is not asked (no tokens spent, nothing second-guessed). Not when the owner has a rule that names
+    this sender: those are always the model's to apply."""
+    from . import categorize
+
+    got = categorize.scan_scored(from_addr, subject, headers or {})
+    if got is None or got[2] < categorize.CONFIDENT:
+        return False
+    return not split_rules(rules_text(), from_addr)[0]
 
 
 def decide_before_delivery(message, body_text: str) -> tuple[str, str] | None:

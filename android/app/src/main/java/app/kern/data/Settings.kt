@@ -132,6 +132,14 @@ class Settings(context: Context) {
         get() = p.getBoolean("mail_dark", true)
         set(v) = p.edit().putBoolean("mail_dark", v).apply()
 
+    /** What swiping a conversation does: archive, trash, snooze, read, star or none. */
+    private val _swipeRight = MutableStateFlow(p.getString("mail_swipe_right", "archive") ?: "archive")
+    val swipeRight: StateFlow<String> = _swipeRight
+    fun setSwipeRight(v: String) { p.edit().putString("mail_swipe_right", v).apply(); _swipeRight.value = v }
+    private val _swipeLeft = MutableStateFlow(p.getString("mail_swipe_left", "snooze") ?: "snooze")
+    val swipeLeft: StateFlow<String> = _swipeLeft
+    fun setSwipeLeft(v: String) { p.edit().putString("mail_swipe_left", v).apply(); _swipeLeft.value = v }
+
     /** Last change-feed id the push service handled. */
     var mailSince: Long?
         get() = if (p.contains("mail_since")) p.getLong("mail_since", 0) else null

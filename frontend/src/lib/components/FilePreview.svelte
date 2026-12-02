@@ -3,6 +3,7 @@
 	   documents in a themed sheet; audio and video hand off to the app-wide player. */
 	import { Download, FileText, X } from '@lucide/svelte';
 	import DocxViewer from '#lib/files/DocxViewer.svelte';
+	import OfficeViewer from '#lib/files/OfficeViewer.svelte';
 	import HtmlView from '#lib/files/HtmlView.svelte';
 	import PdfViewer from '#lib/files/PdfViewer.svelte';
 	import TextEditor from '#lib/files/TextEditor.svelte';
@@ -14,7 +15,10 @@
 	let { file, onclose, onchange }: { file: FileRef; onclose: () => void; onchange?: () => void } = $props();
 	let kind = $derived(fileKind(file));
 	let dirty = $state(false);
-	let sheet = $derived(['pdf', 'markdown', 'text', 'docx', 'office'].includes(kind));
+	let sheet = $derived(['pdf', 'markdown', 'text', 'docx', 'sheet', 'slides', 'office'].includes(kind));
+	// CSV and TSV open as a table, with the text (editable) a click away, like HTML.
+	let isTable = $derived(kind === 'text' && ['csv', 'tsv'].includes(extOf(file.name)));
+	let tableMode = $state<'table' | 'text'>('table');
 	// HTML files open rendered, with their source a click away (edits there refresh the page view).
 	let isHtml = $derived(kind === 'text' && ['html', 'htm', 'xhtml'].includes(extOf(file.name)));
 	let htmlMode = $state<'page' | 'source'>('page');
@@ -50,6 +54,12 @@
 					<span class="truncate name">{file.name}</span>
 					{#if file.size}<span class="faint size">{fileSize(file.size)}</span>{/if}
 					<span class="grow"></span>
+					{#if isTable}
+						<div class="seg" role="radiogroup" aria-label="Show">
+							<button role="radio" aria-checked={tableMode === 'table'} class:on={tableMode === 'table'} onclick={() => (tableMode = 'table')}>Table</button>
+							<button role="radio" aria-checked={tableMode === 'text'} class:on={tableMode === 'text'} onclick={() => (tableMode = 'text')}>Text</button>
+						</div>
+					{/if}
 					{#if isHtml}
 						<div class="seg" role="radiogroup" aria-label="Show">
 							<button role="radio" aria-checked={htmlMode === 'page'} class:on={htmlMode === 'page'} onclick={() => (htmlMode = 'page')}>Page</button>
@@ -64,12 +74,16 @@
 					{:else if isHtml}
 						<div class="layer" class:hidden={htmlMode !== 'page'}><HtmlView {file} version={saves} /></div>
 						<div class="layer" class:hidden={htmlMode !== 'source'}><TextEditor {file} bind:dirty onsaved={() => (saves++, onchange?.())} /></div>
+					{:else if isTable}
+						<div class="layer" class:hidden={tableMode !== 'table'}><OfficeViewer {file} version={saves} /></div>
+						<div class="layer" class:hidden={tableMode !== 'text'}><TextEditor {file} bind:dirty onsaved={() => (saves++, onchange?.())} /></div>
 					{:else if kind === 'markdown' || kind === 'text'}<TextEditor {file} bind:dirty onsaved={onchange} />
+					{:else if kind === 'sheet' || kind === 'slides'}<OfficeViewer {file} />
 					{:else if kind === 'docx'}<DocxViewer {file} />
 					{:else}
 						<div class="none">
 							<b>This document can't be shown here</b>
-							<p class="faint">Kern can view PDF, Word (.docx), Markdown, text and code files. Other office formats (spreadsheets, presentations, older .doc files) can only be downloaded and opened in another app.</p>
+							<p class="faint">Kern can open PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, Markdown, text and code files. Older .doc, .xls and .ppt files, and OpenDocument files, can only be downloaded and opened in another app.</p>
 							<a class="btn primary" href={file.url} download={file.name}><Download size={14} />Download</a>
 						</div>
 					{/if}

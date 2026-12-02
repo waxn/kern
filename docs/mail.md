@@ -88,7 +88,8 @@ on the local network** (off by default, see Security).
     no account or key. It's built into Kern's Docker image (Node plus the npm package, pinned in
     `backend/Dockerfile`; the mail worker runs it per lookup, in a thread of its own so slow
     carriers never hold up mail). USPS, FedEx, Royal Mail and other carriers only answer a real
-    browser session; Kern runs no browser service, so use Parcels or TrackingMore for those. Or point Kern at a
+    browser session; Kern's compose file runs a free browser service for them (`trawl`, FlareSolverr; the mail
+    worker finds it through `FLARESOLVERR_URL`, set `FLARESOLVERR_URL=` empty in `.env` to turn it off). Or point Kern at a
     scraper you run (`parcel-scraper serve`). When a lookup finds nothing, the package says why.
     Amazon Logistics can't be tracked live. Fallback trackers (UPU on by default; ParcelsApp, Ship24, 17TRACK… opt-in) each
     receive the number. Licence: Apache-2.0 up to 0.1293.2 (the pinned version), PolyForm
@@ -123,6 +124,9 @@ on the local network** (off by default, see Security).
 
 ### Inbox tabs
 
+The browser tab's title counts the unread mail of the page you are on (inside the Inbox, the open tab: Promotions
+shows Promotions' count) and its icon becomes a mail icon with a dot when something is new.
+
 The Inbox can be filtered into **Primary, Promotions, Social, Updates and Forums** (web and Android; "All" shows
 everything and is the default). Each message's tab is stored in `Message.category` (`""` is Primary) and the
 conversation's tab is its newest Inbox message's, kept in `ThreadFolder.category`. Two things decide it:
@@ -130,7 +134,11 @@ conversation's tab is its newest Inbox message's, kept in `ThreadFolder.category
 - **The normal scan** (`mail/categorize.py`, the `category` pipeline stage): rules over the sender's domain, the
   list headers (`List-Id`, `List-Unsubscribe`, `Precedence`) and the subject. No model, nothing leaves the server.
   Anyone you have written to stays Primary. Mail already in the Inbox is sorted by migration 0008; re-run it with
-  `manage.py reprocess --stage category`.
+  `manage.py reprocess --stage category`. Each rule carries a confidence (`scan_scored`); the scan files mail
+  on its own only at **90% or more** (a known social network, a promotional subject with an unsubscribe link, a
+  bulk sender). Anything less sure stays Primary and goes to the private model when there is one; without a
+  model the scan's best guess still stands. The spam filter works the same way: provider flags and senders you
+  junked before are certain, a phishing score under 75 is left to the model.
 - **The private model**, when on, also names a tab (a `CATEGORY:` line in its answer) and its choice replaces the
   scan's. Junk is still decided as before; ordinary marketing the model calls junk goes to Junk, not to Promotions,
   unless your rules in Settings tell it to keep such mail.

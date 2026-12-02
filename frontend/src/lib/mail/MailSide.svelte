@@ -11,6 +11,7 @@
   import { prefs } from '#lib/state/prefs.svelte.ts';
   import { ui as kernUi } from '#lib/state/ui.svelte.ts';
   import { modKey } from '#lib/util.ts';
+  import { searchFromBox } from '#lib/state/searchOrigin.ts';
   import { loadFolders, loadInfo, loadPackages, loadScheduled, openMailSearch } from './state.svelte.js';
   import { openCompose } from './compose.svelte.js';
   import Sidebar from './components/Sidebar.svelte';
@@ -45,8 +46,8 @@
 <aside class="mail-side" style:width="{prefs.sidebarWidth}px">
   <SidebarHead mode="mail" />
   <div class="top">
-    <button class="nav" onclick={search}><Search size={15} strokeWidth={1.75} /><span>Search</span><kbd>{modKey} K</kbd></button>
-    <button class="nav" onclick={compose}><PenSquare size={15} strokeWidth={1.75} /><span>Compose</span><kbd>C</kbd></button>
+    <button class="nav searchbox" onclick={(e) => { searchFromBox(e); search(); }}><Search size={15} strokeWidth={1.75} /><span>Search</span><kbd>{modKey} K</kbd></button>
+    <button class="nav cta" onclick={compose}><PenSquare size={15} strokeWidth={1.75} /><span>Compose</span><kbd>C</kbd></button>
     <a class="nav" class:active={path === '/'} href="/" onclick={home}><House size={15} strokeWidth={1.75} /><span>Home</span></a>
   </div>
   <div class="mail-app boxes"><Sidebar wide={true} embedded={true} /></div>
@@ -60,6 +61,13 @@
   .nav:hover { background: var(--hover); color: var(--text); }
   .nav.active { background: var(--active); color: var(--text); }
   .nav span { flex: 1; text-align: left; }
+  .nav.searchbox { height: 30px; margin: 3px 0 5px; padding: 0 9px; color: var(--text-3); background: var(--bg); border: 1px solid var(--border); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.08); transition: border-color 0.12s var(--ease), box-shadow 0.12s var(--ease); }
+  .nav.searchbox:hover { color: var(--text-2); background: var(--bg); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+  .nav.searchbox kbd { opacity: 1; }
+  .nav.cta { color: var(--on-accent, #17130c); background: var(--accent); font-weight: 600; margin-bottom: 2px; }
+  .nav.cta:hover { color: var(--on-accent, #17130c); background: color-mix(in srgb, var(--accent) 88%, white); }
+  .nav.cta kbd { color: inherit; opacity: 0.55; }
+  .nav.cta:hover kbd { opacity: 0.8; }
   .nav kbd { opacity: 0; border: 0; background: none; transition: opacity 0.12s; }
   .nav:hover kbd { opacity: 1; }
   .boxes { flex: 1; min-height: 0; display: flex; flex-direction: column; height: auto; }

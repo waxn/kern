@@ -48,10 +48,17 @@ def _on(dom: str, names) -> bool:
     return any(dom == n or dom.endswith("." + n) for n in names)
 
 
-def scan(from_addr: str, subject: str, headers: dict) -> tuple[str, str] | None:
-    """(category, why) for a message, or None when it looks like ordinary Primary mail.
+# The rules only file mail by themselves when they are at least this sure. Below it the private model
+# (mail/private_ai.py) decides, and without one the rules' best guess still stands.
+CONFIDENT = 0.90
 
-    `headers` are the lower-cased ones Kern keeps (list-id, list-unsubscribe, precedence, ...)."""
+
+def scan_scored(from_addr: str, subject: str, headers: dict) -> tuple[str, str, float] | None:
+    """(category, why, confidence 0..1) for a message, or None when it looks like ordinary Primary mail.
+
+    `headers` are the lower-cased ones Kern keeps (list-id, list-unsubscribe, precedence, ...). A known social
+    network or a bulk sender with an unsubscribe link is near certain; a subject that merely sounds like a
+    receipt, or a lone unsubscribe link, is a guess."""
     h = {k.lower(): (v or "") for k, v in (headers or {}).items()}
     dom = _domain(from_addr)
     local = (from_addr or "").split("@", 1)[0].lower()
@@ -61,26 +68,35 @@ def scan(from_addr: str, subject: str, headers: dict) -> tuple[str, str] | None:
     automated = h.get("auto-submitted", "").strip().lower() not in ("", "no")
 
     if _on(dom, SOCIAL):
-        return "social", f"It comes from {dom}, a social network."
+        return "social", f"It comes from {dom}, a social network.", 0.97
     if _on(dom, UPDATE_SENDERS) and not (unsub and PROMO_SUBJECT.search(subject)):
-        return "updates", f"It is an automatic notice from {dom}."
+        return "updates", f"It is an automatic notice from {dom}.", 0.93
     # A promotional subject wins over update words ("order now and save 20%"), since receipts rarely shout.
     promo_subject = bool(PROMO_SUBJECT.search(subject))
     if UPDATES_SUBJECT.search(subject) and not promo_subject:
-        return "updates", "The subject reads like a receipt, a delivery, a bill or an account notice."
+        return "updates", "The subject reads like a receipt, a delivery, a bill or an account notice.", 0.80 if not (automated or unsub) else 0.88
     if h.get("list-id") and not promo_subject:
-        return "forums", f"It was sent through the mailing list {h['list-id'].strip()[:80]}."
+        return "forums", f"It was sent through the mailing list {h['list-id'].strip()[:80]}.", 0.92
+    if promo_subject and unsub:
+        return "promotions", "It looks like marketing: a promotional subject and an unsubscribe link.", 0.96
     if promo_subject or (unsub and (bulk or local in ("news", "newsletter", "deals", "offers", "promo", "promotions",
                                                       "marketing", "hello", "info", "shop", "store", "updates"))):
-        return "promotions", "It looks like marketing: a promotional subject or a bulk-mail sender with an unsubscribe link."
+        conf = 0.93 if (unsub and bulk) else 0.78
+        return "promotions", "It looks like marketing: a promotional subject or a bulk-mail sender with an unsubscribe link.", conf
     if unsub and bulk:
-        return "promotions", "It was sent in bulk with an unsubscribe link."
+        return "promotions", "It was sent in bulk with an unsubscribe link.", 0.93
     if automated or local in ("noreply", "no-reply", "donotreply", "do-not-reply", "notifications", "notification",
                               "alerts", "alert", "mailer-daemon", "billing", "receipts", "orders", "support"):
-        return "updates", "It is an automatic message from a service."
+        return "updates", "It is an automatic message from a service.", 0.75
     if unsub:
-        return "promotions", "It has an unsubscribe link, like a newsletter."
+        return "promotions", "It has an unsubscribe link, like a newsletter.", 0.70
     return None
+
+
+def scan(from_addr: str, subject: str, headers: dict) -> tuple[str, str] | None:
+    """(category, why) for a message, or None when it looks like ordinary Primary mail (best guess, any confidence)."""
+    got = scan_scored(from_addr, subject, headers)
+    return (got[0], got[1]) if got else None
 
 
 def apply(message, category: str, why: str, by: str) -> bool:

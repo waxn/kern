@@ -1182,7 +1182,7 @@ def settings_view(request):
 def attachment_json(a: Attachment) -> dict:
     return {
         "id": str(a.id), "url": a.file.url, "name": a.name, "mime": a.mime,
-        "size": a.size, "created_at": a.created_at,
+        "size": a.size, "created_at": a.created_at, "folder": str(a.folder_id) if a.folder_id else None,
     }
 
 
@@ -1194,6 +1194,10 @@ def file_upload(request):
         return bad("No file provided.")
     mime = f.content_type or mimetypes.guess_type(f.name)[0] or "application/octet-stream"
     a = Attachment(name=f.name[:255], mime=mime[:127], size=f.size)
+    folder = request.data.get("folder")
+    if folder:
+        from .models import FileFolder
+        a.folder = FileFolder.objects.filter(id=as_uuid(folder)).first()
     ext = "".join(c for c in (f.name.rsplit(".", 1)[-1] if "." in f.name else "") if c.isalnum())
     a.file.save(f"{a.id}.{ext.lower()}" if ext else str(a.id), f, save=True)
     return Response(attachment_json(a), status=201)

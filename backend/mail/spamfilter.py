@@ -4,7 +4,8 @@ New Inbox mail is moved to Junk when one of these is true:
 
   provider   your mail provider's own spam filter flagged it (X-Spam-Flag, X-Spam, X-Spam-Status,
              X-Rspamd-Action). Every provider that filters adds one of these.
-  phishing   the sender is new to you and the phishing score (mail/risk) is "high": failed
+  phishing   the sender is new to you and the phishing score (mail/risk) is 75 or more (or "high" when no
+             private model is there to decide the in-between cases): failed
              SPF/DKIM/DMARC, look-alike domains, fake brands and the like.
   learned    you have sent this address (or domain) to Junk before and never kept anything from it.
 
@@ -68,6 +69,13 @@ def protected(message, me: set[str]) -> str:
     return ""
 
 
+PHISH_SURE = 75  # risk score at which phishing is junked by the rules alone; between "high" (60) and this the private model decides
+
+
+def _sure_phish(message) -> bool:
+    return (getattr(message, "risk_score", 0) or 0) >= PHISH_SURE
+
+
 def judge(message, headers: dict, me: set[str]) -> tuple[str, str] | None:
     """("provider" | "phishing" | "learned", reason) when this new Inbox message should go to Junk."""
     if not message.from_addr or message.from_addr in me:
@@ -85,7 +93,9 @@ def judge(message, headers: dict, me: set[str]) -> tuple[str, str] | None:
     why = provider_flag(headers)
     if why:
         return "provider", why
-    if message.risk_level == "high":
+    from . import private_ai
+
+    if message.risk_level == "high" and (_sure_phish(message) or not private_ai.sorting_on()):
         return "phishing", "It looks like phishing (see the warnings on the message), and you have no history with this sender."
     if mine["junked"] >= LEARN_ADDRESS:
         return "learned", f"You have sent {mine['junked']} earlier messages from this address to Junk and kept none."

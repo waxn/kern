@@ -583,3 +583,18 @@ export function unreadInbox() {
   const primary = mailbox.tabs?.primary?.unread;
   return primary ?? folderByRole('inbox')?.unread ?? 0;
 }
+
+// The count in the browser tab's title: unread in the page you are on. Inside the Inbox that is the
+// open tab (Promotions says how many are in Promotions); in another folder, that folder's unread.
+export function unreadHere() {
+  if (route.page !== 'mail') return unreadInbox();
+  const v = route.view;
+  if (v === 'inbox') {
+    if (tab.current === 'all') return folderByRole('inbox')?.unread ?? 0;
+    return mailbox.tabs?.[tab.current]?.unread ?? 0;
+  }
+  if (v === 'search' || v === 'starred' || v === 'all' || /^l\d+$/.test(v)) return 0;
+  const f = contextFolder(v) != null ? folderById(contextFolder(v)) : folderByRole(v);
+  if (!f || f.role === 'drafts' || f.role === 'sent' || f.role === 'trash' || f.role === 'archive' || f.role === 'snoozed') return 0;
+  return f.unread || 0;
+}

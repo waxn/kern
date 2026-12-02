@@ -676,21 +676,40 @@ def app_data(request, slug):
 
 def chat_json(c: BuilderChat | None) -> dict:
     if c is None:
-        return {"transcript": [], "status": "idle", "progress": [], "pending": ""}
-    return {"transcript": c.transcript, "status": c.status, "progress": c.progress, "pending": c.pending,
-            "updated": _iso(c.updated)}
+        return {"id": None, "title": "", "transcript": [], "status": "idle", "progress": [], "pending": ""}
+    return {"id": c.pk, "title": c.title, "transcript": c.transcript, "status": c.status, "progress": c.progress,
+            "pending": c.pending, "updated": _iso(c.updated)}
 
 
-def _builder_send(a: App, text: str, user) -> BuilderChat:
+def _chat_of(a: App, ident) -> BuilderChat | None:
+    """The saved conversation named by ``ident`` (an id), else the newest one of this app."""
+    qs = BuilderChat.objects.filter(app=a)
+    try:
+        if ident not in (None, "", "new"):
+            return qs.filter(pk=int(ident)).first()
+    except (TypeError, ValueError):
+        return None
+    return qs.order_by("-updated", "-id").first()
+
+
+def _builder_send(a: App, text: str, user, chat=None) -> BuilderChat:
+    """Add a message to a saved conversation (``chat`` = its id), or start a new one (``"new"``, or the app's
+    newest when nothing is said)."""
     from notes import ai
 
     with tenancy.use(a.owner):
         if not ai.public_config(a.slug)["configured"]:
             raise ApiError("The AI assistant is not set up yet. Choose a provider in Settings → AI.", 409)
     with transaction.atomic():
-        c, _ = BuilderChat.objects.get_or_create(app=a)
+        c = None if chat == "new" else _chat_of(a, chat)
+        if c is None:
+            if chat not in (None, "", "new"):
+                raise ApiError("That conversation no longer exists.", 404)
+            c = BuilderChat.objects.create(app=a, title=" ".join(text.split())[:80])
         if c.status in ("queued", "running"):
             raise ApiError("The builder is still working on your last message.", 409)
+        if not c.title:
+            c.title = " ".join(text.split())[:80]
         c.pending = text[:20000]
         c.status = "queued"
         c.stop = False
@@ -704,19 +723,37 @@ def _builder_send(a: App, text: str, user) -> BuilderChat:
 @api_view(["GET", "POST", "DELETE"])
 @handle
 def builder(request, slug):
+    """The AI builder's conversations about one app. ``?chat=<id>`` picks a saved one (the newest without it);
+    POST ``{message, chat}`` writes to it, ``chat: "new"`` starts another; DELETE removes one."""
     a = _app(request, slug)
     if request.method == "POST":
-        text = str(_body(request).get("message") or "").strip()
+        body = _body(request)
+        text = str(body.get("message") or "").strip()
         if not text:
             raise ApiError("Write a message first.")
-        return Response(chat_json(_builder_send(a, text, request.user)))
-    c = BuilderChat.objects.filter(app=a).first()
+        return Response(chat_json(_builder_send(a, text, request.user, body.get("chat"))))
     if request.method == "DELETE":
+        c = _chat_of(a, request.GET.get("chat"))
         if c and c.status in ("queued", "running"):
             raise ApiError("Stop the builder first.", 409)
-        BuilderChat.objects.filter(app=a).delete()
+        if c:
+            c.delete()
+        return Response(chat_json(_chat_of(a, None)))
+    if request.GET.get("chat") == "new":
         return Response(chat_json(None))
-    return Response(chat_json(c))
+    return Response(chat_json(_chat_of(a, request.GET.get("chat"))))
+
+
+@api_view(["GET"])
+@handle
+def builder_chats(request, slug):
+    """The saved conversations of this app for the picker: newest first, without their transcripts."""
+    a = _app(request, slug)
+    return Response([
+        {"id": c.pk, "title": c.title or "Conversation", "status": c.status, "updated": _iso(c.updated),
+         "messages": sum(1 for t in c.transcript if t.get("role") == "user")}
+        for c in BuilderChat.objects.filter(app=a).order_by("-updated", "-id")[:100]
+    ])
 
 
 @api_view(["POST"])
@@ -725,4 +762,4 @@ def builder_stop(request, slug):
     a = _app(request, slug)
     BuilderChat.objects.filter(app=a, status__in=("queued", "running")).update(stop=True)
     BuilderChat.objects.filter(app=a, status="queued").update(status="idle", pending="")
-    return Response(chat_json(BuilderChat.objects.filter(app=a).first()))
+    return Response(chat_json(_chat_of(a, request.GET.get("chat") or _body(request).get("chat"))))

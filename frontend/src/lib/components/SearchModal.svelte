@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { growFromBox } from '#lib/state/searchOrigin.ts';
 	import { goto } from '$app/navigation';
 	import { CircleCheck, Clock, CornerDownLeft, FilePlus, FileText, Hash, Layers, Search, Text } from '@lucide/svelte';
 	import { api, qs } from '#lib/api.ts';
@@ -173,7 +174,7 @@
 {#if ui.searchOpen}
 	<!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
 	<div class="overlay" onmousedown={(e) => e.target === e.currentTarget && close()}>
-		<div class="palette popover" role="dialog" aria-label="Search">
+		<div class="palette popover" role="dialog" aria-label="Search" use:growFromBox>
 			<div class="bar">
 				<Search size={16} class="faint" />
 				<input bind:this={input} bind:value={q} placeholder="Search pages, content and tags…" onkeydown={key} spellcheck="false" />

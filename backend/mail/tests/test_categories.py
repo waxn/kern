@@ -117,3 +117,15 @@ def test_private_model_chooses_the_tab(loaded, on, engine, server, api, monkeypa
     assert m.category == "updates"
     assert tab_ids(api, "updates") == ["cat1@x.test"] and tab_ids(api, "primary") == []
     assert categorize.note_for(m)["by"] == "private-model"
+
+
+def test_rules_only_file_mail_when_90_percent_sure():
+    sure = categorize.scan_scored("notification@facebookmail.com", "Ann commented", {})
+    assert sure[0] == "social" and sure[2] >= categorize.CONFIDENT
+    promo = categorize.scan_scored("deals@shop.test", "Weekend sale: 30% off", {"list-unsubscribe": "<mailto:u@shop.test>"})
+    assert promo[0] == "promotions" and promo[2] >= categorize.CONFIDENT
+    # A lone unsubscribe link, or a receipt-sounding subject, is only a guess: the private model decides those.
+    guess = categorize.scan_scored("hi@somewhere.test", "Hello", {"list-unsubscribe": "<mailto:u@somewhere.test>"})
+    assert guess[0] == "promotions" and guess[2] < categorize.CONFIDENT
+    receipt = categorize.scan_scored("a@b.test", "Your receipt from Shop", {})
+    assert receipt[0] == "updates" and receipt[2] < categorize.CONFIDENT
