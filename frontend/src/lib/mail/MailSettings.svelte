@@ -645,11 +645,11 @@
             <div><b>Usage{priv.provider === 'openrouter' ? ' on OpenRouter' : ''}</b>
               <span>{priv.spend?.calls ? `Kern has asked the model ${priv.spend.calls.toLocaleString()} time${priv.spend.calls === 1 ? '' : 's'} recently: ${(priv.spend.promptTokens + priv.spend.tokens).toLocaleString()} tokens${priv.spend.cost != null ? `, ${usd(priv.spend.cost)}` : ''}.` : 'Nothing asked yet.'}</span></div>
             {#if priv.account}
-              <div class="meters">
+              <div class="spends">
                 {#each [['Today', priv.account.today], ['This week', priv.account.week], ['This month', priv.account.month], ['All time', priv.account.usage]] as [k, v] (k)}
-                  {#if v != null}<div class="meter"><em>{usd(v)}</em><span>{k}</span></div>{/if}
+                  {#if v != null}<div class="spend"><em>{usd(v)}</em><span>{k}</span></div>{/if}
                 {/each}
-                {#if priv.account.remaining != null}<div class="meter"><em>{usd(priv.account.remaining)}</em><span>{priv.account.limit != null ? `left of ${usd(priv.account.limit)}` : 'left'}</span></div>{/if}
+                {#if priv.account.remaining != null}<div class="spend"><em>{usd(priv.account.remaining)}</em><span>{priv.account.limit != null ? `left of ${usd(priv.account.limit)}` : 'left'}</span></div>{/if}
               </div>
             {:else if priv.provider === 'openrouter'}
               <span class="faint small">OpenRouter did not answer for the key's balance. Check the key.</span>
@@ -748,10 +748,10 @@
   .group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
   .item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
   .item.col { flex-direction: column; align-items: stretch; }
-  .meters { display: flex; flex-wrap: wrap; gap: 8px; }
-  .meter { min-width: 92px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2, var(--bg-side)); }
-  .meter em { display: block; font-style: normal; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
-  .meter span { font-size: 11.5px; }
+  .spends { display: flex; flex-wrap: wrap; gap: 8px; }
+  .spend { min-width: 92px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2, var(--bg-side)); }
+  .spend em { display: block; font-style: normal; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .spend span { font-size: 11.5px; }
   .item:first-child { border-top: 0; }
   .item > div:first-child { flex: 1; min-width: 220px; }
   .item b { display: block; font-weight: 550; }

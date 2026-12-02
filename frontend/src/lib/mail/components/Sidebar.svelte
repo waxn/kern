@@ -7,6 +7,7 @@
   import { dropTarget } from '../dnd.js';
 
   import { ui as kernUi } from '#lib/state/ui.svelte.ts';
+  import { page as kitPage } from '$app/state';
 
   // embedded: inside Kern's sidebar slot in Mail mode (MailSide.svelte), which
   // also does the phone drawer.
@@ -20,8 +21,10 @@
   function viewKey(f) {
     return f.role && f.role !== 'all' ? f.role : 'f' + f.id;
   }
+  // Mail's route keeps its last view while you are elsewhere (Home, Notes): nothing is "here" then.
+  const inMail = $derived(kitPage.url.pathname.startsWith('/mail'));
   function active(view) {
-    return route.page === 'mail' && route.view === view;
+    return inMail && route.page === 'mail' && route.view === view;
   }
   function close() {
     ui.sidebarOpen = false;
@@ -120,29 +123,29 @@
         </a>
       </li>
       <li>
-        <a href="/mail/files" use:navLink onclick={close} class:active={route.page === 'files'}
-           aria-current={route.page === 'files' ? 'page' : undefined}>
+        <a href="/mail/files" use:navLink onclick={close} class:active={inMail && route.page === 'files'}
+           aria-current={inMail && route.page === 'files' ? 'page' : undefined}>
           <Icon name="clip" size={16} /><span class="name">Files</span>
         </a>
       </li>
       {#if scheduled.items.length || route.page === 'scheduled'}
         <li>
-          <a href="/mail/scheduled" use:navLink onclick={close} class:active={route.page === 'scheduled'}
-             aria-current={route.page === 'scheduled' ? 'page' : undefined}>
+          <a href="/mail/scheduled" use:navLink onclick={close} class:active={inMail && route.page === 'scheduled'}
+             aria-current={inMail && route.page === 'scheduled' ? 'page' : undefined}>
             <Icon name="clock" size={16} /><span class="name">Scheduled</span>
             {#if scheduled.items.length}<span class="count num">{scheduled.items.length}</span>{/if}
           </a>
         </li>
       {/if}
       <li>
-        <a href="/mail/stats" use:navLink onclick={close} class:active={route.page === 'stats'}
-           aria-current={route.page === 'stats' ? 'page' : undefined}>
+        <a href="/mail/stats" use:navLink onclick={close} class:active={inMail && route.page === 'stats'}
+           aria-current={inMail && route.page === 'stats' ? 'page' : undefined}>
           <Icon name="stats" size={16} /><span class="name">Stats</span>
         </a>
       </li>
       <li>
-          <a href="/mail/packages" use:navLink onclick={close} class:active={route.page === 'packages'}
-             aria-current={route.page === 'packages' ? 'page' : undefined}>
+          <a href="/mail/packages" use:navLink onclick={close} class:active={inMail && route.page === 'packages'}
+             aria-current={inMail && route.page === 'packages' ? 'page' : undefined}>
             <Icon name="package" size={16} /><span class="name">Packages</span>
             {#if parcels.active.length}<span class="count num" title="On the way">{parcels.active.length}</span>{/if}
           </a>
@@ -191,7 +194,7 @@
 
     <div class="section"><span class="ledger">System</span></div>
     <ul>
-      <li><a href="/mail/blocklist" use:navLink onclick={close} class:active={route.page === 'blocklist'}><Icon name="block" size={16} /><span class="name">Blocked senders</span></a></li>
+      <li><a href="/mail/blocklist" use:navLink onclick={close} class:active={inMail && route.page === 'blocklist'}><Icon name="block" size={16} /><span class="name">Blocked senders</span></a></li>
       <li><a href="/settings?s=mail" onclick={close}><Icon name="settings" size={16} /><span class="name">Mail settings</span></a></li>
     </ul>
   </div>
