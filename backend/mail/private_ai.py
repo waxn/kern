@@ -477,6 +477,36 @@ def note_for(message) -> dict | None:
     return None
 
 
+def sort_note(message, teach: bool | None = None) -> dict | None:
+    """Why a message is where it is, for the message view's "Why it was sorted here": the private model's
+    verdict when it read it, otherwise what the built-in filter decided (its spam rules, its Inbox tab).
+    ``by`` is "model" or "rules"; ``tab``/``tabReason`` say which Inbox tab and why; ``teach`` is whether
+    feedback can be given (it becomes a rule for the private model, so only when that is on)."""
+    from . import categorize, spamfilter
+
+    finds = message.risk_findings or []
+    model = note_for(message)
+    spam = next((f for f in finds if f.get("rule") == spamfilter.RULE), None)
+    tab = categorize.note_for(message)
+    role = getattr(getattr(message, "folder", None), "role", "")
+    if model is None and spam is None and tab is None and role != "inbox":
+        return None
+    if model is not None:
+        out = {**model, "by": "model"}
+    elif spam is not None:
+        out = {"verdict": "junk", "reason": spam.get("reason", ""), "by": "rules"}
+    else:
+        out = {"verdict": "inbox", "reason": "The built-in filter found nothing that looks like spam or phishing.",
+               "by": "rules"}
+    if out["verdict"] != "junk" and role == "inbox":
+        label = categorize.LABELS.get(message.category or "", "Primary")
+        why = (tab or {}).get("reason") or ("No rule was sure enough to put it in another tab." if not message.category else "")
+        who = "the private model" if (tab or {}).get("by") == "private-model" else "the built-in rules"
+        out.update(tab=label, tabReason=why, tabBy=who)
+    out["teach"] = out["by"] == "model" or (sorting_on() if teach is None else teach)
+    return out
+
+
 def feedback(message, text: str) -> dict:
     """Turn the owner's feedback on one message into a rule the model reads before every email, then
     sort that message again with it, so the owner sees the rule take effect. The message moves if the

@@ -74,7 +74,7 @@ def thread_json(t: Thread, folders: dict[int, list[int]] | None = None, snoozes:
     }
 
 
-def message_json(m: Message, drafts_by_key: dict[str, int]) -> dict:
+def message_json(m: Message, drafts_by_key: dict[str, int], teach: bool | None = None) -> dict:
     return {
         "id": m.id,
         "threadId": m.thread_id,
@@ -104,7 +104,7 @@ def message_json(m: Message, drafts_by_key: dict[str, int]) -> dict:
         ],
         "risk": {"level": m.risk_level, "score": m.risk_score,
                  "findings": [f for f in m.risk_findings if f.get("rule") != "private-sort"]},
-        "privateSort": private_ai.note_for(m),
+        "privateSort": private_ai.sort_note(m, teach),
         "auth": m.auth_results,
         "listUnsubscribe": m.headers.get("list-unsubscribe", ""),
         "unsubscribe": _unsub_json(m),
@@ -589,13 +589,14 @@ def thread_detail(request, pk: int):
         {"id": d.id, "sendAt": iso(d.send_at), "to": d.to_addrs, "mode": d.mode}
         for d in Draft.objects.filter(status=DraftStatus.SCHEDULED, in_reply_to__thread=t).order_by("send_at")
     ]
+    teach = private_ai.sorting_on()  # once, not per message
     return {
         "tasks": tasks_for_keys({m.message_key for m in msgs}),
         "scheduled": scheduled,
         "packages": ships,
         "thread": thread_json(t, snoozes=snooze.active_for_threads([t.id]), fups=followups.open_for_threads([t.id]),
                               muted=mute_mod.muted_thread_ids([t.id])),
-        "messages": [message_json(m, drafts) for m in unique],
+        "messages": [message_json(m, drafts, teach) for m in unique],
     }
 
 

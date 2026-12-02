@@ -157,3 +157,16 @@ def test_unsure_mail_keeps_the_rules_guess_when_the_model_names_no_tab(loaded, o
     engine.sync_folder(inbox())
     private_ai.sort_pending()
     assert Message.objects.get(message_id="cat6@x.test").category == "promotions"
+
+
+def test_rules_explain_their_sorting_too(loaded, engine, server, api):
+    deliver(server, engine)
+    m = Message.objects.get(message_id="cat2@x.test")
+    body = api.get(f"/api/mail/threads/{m.thread_id}").json()
+    note = next(x for x in body["messages"] if x["id"] == m.pk)["privateSort"]
+    assert note["by"] == "rules" and note["verdict"] == "inbox" and note["tab"] == "Promotions" and note["tabReason"]
+    assert note["teach"] is False  # no private model: nothing to teach
+    plain = Message.objects.get(message_id="cat1@x.test")
+    body = api.get(f"/api/mail/threads/{plain.thread_id}").json()
+    note = next(x for x in body["messages"] if x["id"] == plain.pk)["privateSort"]
+    assert note["tab"] == "Primary" and note["tabReason"]

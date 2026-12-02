@@ -379,7 +379,7 @@
     {:else if d.type === 'private-sort'}
       {@const ps = d.message.privateSort}
       <header>
-        <h2 class="display">Private model</h2>
+        <h2 class="display">{ps.by === 'rules' ? 'Built-in filter' : 'Private model'}</h2>
         <button class="icon-btn" aria-label="Close" onclick={close}><Icon name="close" /></button>
       </header>
       <div class="verdict" class:junk={ps.verdict === 'junk'}>
@@ -387,7 +387,14 @@
         <b>{ps.verdict === 'junk' ? 'Moved to Junk' : ps.verdict === 'unclear' ? 'Could not decide, so it stayed in the Inbox' : 'Kept in the Inbox'}</b>
       </div>
       <p class="reason">{ps.reason || 'It gave no reason.'}</p>
-      {#if savedRule}
+      {#if ps.tab}
+        <div class="verdict"><Icon name="inbox" size={16} /><b>In the {ps.tab} tab</b></div>
+        <p class="reason">{ps.tabReason || 'No reason was given.'} <span class="muted">Decided by {ps.tabBy}.</span></p>
+      {/if}
+      {#if ps.teach === false}
+        <p class="muted small-p">Turn on a private model in Mail settings to teach the sorting with your own rules.</p>
+        <footer><button class="btn primary" onclick={close}>Done</button></footer>
+      {:else if savedRule}
         {#if resorted?.verdict === 'junk'}
           <p class="small-p"><b>Sorted again: moved to Junk.</b> {resorted.reason}</p>
         {:else if resorted?.verdict === 'inbox'}

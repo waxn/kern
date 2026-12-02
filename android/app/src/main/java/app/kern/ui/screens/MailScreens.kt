@@ -1610,7 +1610,7 @@ private fun PrivateSortDialog(ws: Workspace, m: MailMessage, note: PrivateSort, 
             runCatching { ws.kern.mailPrivateFeedback(m.id, text.trim()) }
                 .onSuccess { r ->
                     result = r
-                    r.verdict?.let { onSorted(PrivateSort(it, r.reason)) }
+                    r.verdict?.let { onSorted(note.copy(verdict = it, reason = r.reason, by = "model")) }
                 }
                 .onFailure { error = it.message ?: "Couldn't save that." }
             busy = false
@@ -1619,7 +1619,7 @@ private fun PrivateSortDialog(ws: Workspace, m: MailMessage, note: PrivateSort, 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = k.surface,
-        title = { Text("Private model") },
+        title = { Text(if (note.by == "rules") "Built-in filter" else "Private model") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1629,8 +1629,15 @@ private fun PrivateSortDialog(ws: Workspace, m: MailMessage, note: PrivateSort, 
                     Text(headline, fontWeight = FontWeight.SemiBold, color = k.text)
                 }
                 Text(note.reason.ifBlank { "It gave no reason." }, color = k.text2, fontSize = 14.sp, lineHeight = 20.sp)
+                note.tab?.let { tab ->
+                    Text("In the $tab tab", fontWeight = FontWeight.SemiBold, color = k.text)
+                    Text(note.tabReason.ifBlank { "No reason was given." } + if (note.tabBy.isNotBlank()) " Decided by ${note.tabBy}." else "",
+                        color = k.text2, fontSize = 14.sp, lineHeight = 20.sp)
+                }
                 val r = result
-                if (r == null) {
+                if (!note.teach) {
+                    Text("Turn on a private model in Mail settings to teach the sorting with your own rules.", color = k.text3, fontSize = 12.sp, lineHeight = 17.sp)
+                } else if (r == null) {
                     KField(text, { text = it }, "Tell it what it should know", singleLine = false, minLines = 3,
                         placeholder = if (junk) "e.g. These are my bank statements, always keep them."
                                       else "e.g. I don't use LinkedIn, so their normal emails can go to Junk.")
@@ -1651,12 +1658,13 @@ private fun PrivateSortDialog(ws: Workspace, m: MailMessage, note: PrivateSort, 
             }
         },
         confirmButton = {
-            if (result == null) androidx.compose.material3.TextButton(onClick = { send() }, enabled = !busy && text.isNotBlank()) {
+            if (!note.teach) androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Done", color = k.accent) }
+            else if (result == null) androidx.compose.material3.TextButton(onClick = { send() }, enabled = !busy && text.isNotBlank()) {
                 Text(if (busy) "Saving…" else "Save feedback", color = k.accent)
             } else androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Done", color = k.accent) }
         },
         dismissButton = {
-            if (result == null) androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close", color = k.text2) }
+            if (note.teach && result == null) androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close", color = k.text2) }
         },
     )
 }

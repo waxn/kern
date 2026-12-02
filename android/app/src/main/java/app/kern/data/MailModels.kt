@@ -136,9 +136,13 @@ data class MailMessage(
     val privateSort: PrivateSort? = null,
 )
 
-/** [verdict] is "junk", "inbox" or "unclear". */
+/** Why a message is where it is. [verdict] is "junk", "inbox" or "unclear"; [by] is "model" (the private model)
+ *  or "rules" (the built-in filter); [tab] is its Inbox tab and [tabReason] why; [teach]: feedback can be given. */
 @Serializable
-data class PrivateSort(val verdict: String? = null, val reason: String = "")
+data class PrivateSort(
+    val verdict: String? = null, val reason: String = "", val by: String = "model",
+    val tab: String? = null, val tabReason: String = "", val tabBy: String = "", val teach: Boolean = true,
+)
 
 /** The server's answer to a correction: the rule it learned, and the message sorted again (verdict null when the model couldn't answer). */
 @Serializable

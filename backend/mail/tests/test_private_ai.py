@@ -107,7 +107,7 @@ def test_reason_is_kept_and_shown(loaded, on, engine, server, api, monkeypatch):
     assert m.folder.role == FolderRole.JUNK and m.risk_score == Message.objects.get(pk=m.pk).risk_score
     body = api.get(f"/api/threads/{m.thread_id}").json()
     msg = next(x for x in body["messages"] if x["id"] == m.pk)
-    assert msg["privateSort"] == {"verdict": "junk", "reason": "Unsolicited prize offer from an unknown sender."}
+    assert {k: msg["privateSort"][k] for k in ("verdict", "reason", "by")} == {"verdict": "junk", "reason": "Unsolicited prize offer from an unknown sender.", "by": "model"}
     assert all(f["rule"] != "private-sort" for f in msg["risk"]["findings"])
 
 
