@@ -1475,16 +1475,16 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
         // Read the page's height again whenever it may have grown: as it lays out, and as each picture
         // finishes loading (a picture has no height until then, so the page gets taller).
         // Also scale a page wider than the phone down to fit, from its natural width (what it measures at
-        // zoom 1), never by shrinking the current zoom again, and never below half size: one stray wide
-        // spacer must not turn the whole message into a thin column of tiny text.
+        // zoom 1), never by shrinking the current zoom again: a measurement of the page as it was before the
+        // last zoom would shrink it twice and leave the email a thin column. 0.3 is the floor, as before.
         fun measure(v: WebView, gen: Int) {
             if (gen != generation) return
             heightPx = (v.contentHeight * v.scale).toInt()
             val wide = (v as? MailWebView)?.contentWidth() ?: 0
-            if (v.width > 0 && wide > v.width + 4 && fits < 3 && zoom > 0.5f) {
+            if (v.width > 0 && wide > v.width + 4 && fits < 3 && zoom > 0.3f) {
                 fits++
                 val natural = wide / zoom // the width at zoom 1
-                val next = maxOf(0.5f, minOf(1f, v.width / natural))
+                val next = maxOf(0.3f, minOf(1f, v.width / natural))
                 if (next < zoom - 0.02f) {
                     zoom = next
                     generation++

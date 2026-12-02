@@ -222,10 +222,8 @@ class PrivateSortStage(Stage):
     def applies(self, ctx: Context) -> bool:
         from .. import private_ai
 
-        m = ctx.message
-        return (not ctx.initial and not ctx.from_me and m.folder.role == FolderRole.INBOX
-                and private_ai.sorting_on()
-                and not private_ai.rules_sure(m.from_addr, m.subject, ctx.parsed.headers))
+        return (not ctx.initial and not ctx.from_me and ctx.message.folder.role == FolderRole.INBOX
+                and private_ai.sorting_on())
 
     def run(self, ctx: Context):
         from .. import actions, private_ai
@@ -236,11 +234,8 @@ class PrivateSortStage(Stage):
             return PENDING  # the model was off or busy: the sorting thread asks it later
         verdict, why = got
         private_ai.record(m, verdict, why)
-        cat = getattr(got, "category", None)
-        if cat is not None and verdict != "junk":
-            from .. import categorize
-
-            categorize.apply(m, cat, why, "private-model")
+        if verdict != "junk":
+            private_ai.file_tab(m, got, ctx.parsed.headers)  # the model's tab, unless the rules are 90% sure
         if verdict == "junk":
             actions.move_messages([m], actions.role_folder(FolderRole.JUNK))
         return None

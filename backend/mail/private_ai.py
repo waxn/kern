@@ -549,15 +549,34 @@ def _reachable() -> bool:
 
 
 def rules_sure(from_addr: str, subject: str, headers: dict | None) -> bool:
-    """True when the plain rules (mail/categorize.py) are at least 90% sure which tab this mail belongs in, so
-    the model is not asked (no tokens spent, nothing second-guessed). Not when the owner has a rule that names
-    this sender: those are always the model's to apply."""
+    """True when the plain rules (mail/categorize.py) are at least 90% sure which tab this mail belongs in:
+    then their tab stands and the model's tab is not used. The model still reads the mail for its junk
+    verdict (your rules in Settings can junk marketing, and phishing the rules aren't sure of is its call).
+    Not when the owner has a rule that names this sender: those are always the model's to apply."""
     from . import categorize
 
     got = categorize.scan_scored(from_addr, subject, headers or {})
     if got is None or got[2] < categorize.CONFIDENT:
         return False
     return not split_rules(rules_text(), from_addr)[0]
+
+
+def file_tab(message, got, headers: dict | None) -> bool:
+    """Put a message the model has read (and not junked) in its Inbox tab. Rules that are 90% sure keep
+    theirs; otherwise the model's tab is used, or, when it named none, the rules' best guess. Returns True
+    when the tab changed."""
+    from . import categorize
+
+    m = message
+    if rules_sure(m.from_addr, m.subject, headers):
+        return False
+    cat = getattr(got, "category", None)
+    if cat is not None:
+        return categorize.apply(m, cat, got[1], "private-model")
+    if wrote_to(m.from_addr):
+        return False
+    guess = categorize.scan_scored(m.from_addr, m.subject, headers or {})
+    return categorize.apply(m, guess[0], guess[1], "rules") if guess else False
 
 
 def decide_before_delivery(message, body_text: str) -> tuple[str, str] | None:
@@ -654,10 +673,10 @@ def sort_pending(limit: int = 20) -> int:
         if got is None:
             break  # off, or backing off: stays queued
         record(m, *got)
-        if getattr(got, "category", None) is not None and got[0] != "junk" and not (m.seen or m.flagged or m.answered):
-            from . import categorize, threads
+        if got[0] != "junk" and not (m.seen or m.flagged or m.answered):
+            from . import threads
 
-            if categorize.apply(m, got.category, got[1], "private-model"):
+            if file_tab(m, got, m.headers):
                 threads.refresh_thread(m.thread_id)
         fresh = Message.objects.filter(pk=m.pk).select_related("folder").first()
         if got[0] == "junk" and fresh is not None and fresh.folder.role == FolderRole.INBOX \

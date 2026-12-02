@@ -136,8 +136,9 @@ conversation's tab is its newest Inbox message's, kept in `ThreadFolder.category
   Anyone you have written to stays Primary. Mail already in the Inbox is sorted by migration 0008; re-run it with
   `manage.py reprocess --stage category`. Each rule carries a confidence (`scan_scored`); the scan files mail
   on its own only at **90% or more** (a known social network, a promotional subject with an unsubscribe link, a
-  bulk sender). Anything less sure stays Primary and goes to the private model when there is one; without a
-  model the scan's best guess still stands. The spam filter works the same way: provider flags and senders you
+  bulk sender). Anything less sure stays Primary until the private model has named a tab (if it names none, the
+  scan's guess is used); without a model the scan's best guess stands. The model still reads every new Inbox
+  message for its junk verdict, so your rules in Settings can junk mail the scan was sure about. The spam filter works the same way: provider flags and senders you
   junked before are certain, a phishing score under 75 is left to the model.
 - **The private model**, when on, also names a tab (a `CATEGORY:` line in its answer) and its choice replaces the
   scan's. Junk is still decided as before; ordinary marketing the model calls junk goes to Junk, not to Promotions,

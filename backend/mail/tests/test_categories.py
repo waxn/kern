@@ -129,3 +129,31 @@ def test_rules_only_file_mail_when_90_percent_sure():
     assert guess[0] == "promotions" and guess[2] < categorize.CONFIDENT
     receipt = categorize.scan_scored("a@b.test", "Your receipt from Shop", {})
     assert receipt[0] == "updates" and receipt[2] < categorize.CONFIDENT
+
+
+def test_model_reads_every_new_message_but_sure_rules_keep_their_tab(loaded, on, engine, server, monkeypatch):
+    asked = []
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: asked.append(p) or "VERDICT: inbox\nCATEGORY: primary\nREASON: Fine.")
+    server.deliver("INBOX", mail(2, "deals@shop.test", "Flash sale: 40% off", [("List-Unsubscribe", "<mailto:u@shop.test>")]))
+    server.deliver("INBOX", mail(6, "hi@somewhere.test", "Hello", [("List-Unsubscribe", "<mailto:u@somewhere.test>")]))
+    engine.sync_folder(inbox())
+    private_ai.sort_pending()
+    assert len(asked) == 2  # both were read: the model's junk verdict still counts for mail the rules are sure of
+    assert Message.objects.get(message_id="cat2@x.test").category == "promotions"  # 90% sure: the rules' tab stands
+    assert Message.objects.get(message_id="cat6@x.test").category == ""  # a guess: the model's tab wins
+
+
+def test_model_can_junk_mail_the_rules_were_sure_of(loaded, on, engine, server, monkeypatch):
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: "VERDICT: junk\nREASON: Marketing you said to junk.")
+    server.deliver("INBOX", mail(2, "deals@shop.test", "Flash sale: 40% off", [("List-Unsubscribe", "<mailto:u@shop.test>")]))
+    engine.sync_folder(inbox())
+    private_ai.sort_pending()
+    assert Message.objects.get(message_id="cat2@x.test").folder.role == FolderRole.JUNK
+
+
+def test_unsure_mail_keeps_the_rules_guess_when_the_model_names_no_tab(loaded, on, engine, server, monkeypatch):
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: "VERDICT: inbox\nREASON: Fine.")
+    server.deliver("INBOX", mail(6, "hi@somewhere.test", "Hello", [("List-Unsubscribe", "<mailto:u@somewhere.test>")]))
+    engine.sync_folder(inbox())
+    private_ai.sort_pending()
+    assert Message.objects.get(message_id="cat6@x.test").category == "promotions"

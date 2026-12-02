@@ -76,8 +76,10 @@ def _sure_phish(message) -> bool:
     return (getattr(message, "risk_score", 0) or 0) >= PHISH_SURE
 
 
-def judge(message, headers: dict, me: set[str]) -> tuple[str, str] | None:
-    """("provider" | "phishing" | "learned", reason) when this new Inbox message should go to Junk."""
+def judge(message, headers: dict, me: set[str], *, model_decides: bool | None = None) -> tuple[str, str] | None:
+    """("provider" | "phishing" | "learned", reason) when this new Inbox message should go to Junk.
+    ``model_decides``: the private model reads this message too, so phishing the rules aren't sure of is left
+    to it (default: whenever private sorting is on; a sweep over old mail passes False)."""
     if not message.from_addr or message.from_addr in me:
         return None
     if protected(message, me):
@@ -93,9 +95,11 @@ def judge(message, headers: dict, me: set[str]) -> tuple[str, str] | None:
     why = provider_flag(headers)
     if why:
         return "provider", why
-    from . import private_ai
+    if model_decides is None:
+        from . import private_ai
 
-    if message.risk_level == "high" and (_sure_phish(message) or not private_ai.sorting_on()):
+        model_decides = private_ai.sorting_on()
+    if message.risk_level == "high" and (_sure_phish(message) or not model_decides):
         return "phishing", "It looks like phishing (see the warnings on the message), and you have no history with this sender."
     if mine["junked"] >= LEARN_ADDRESS:
         return "learned", f"You have sent {mine['junked']} earlier messages from this address to Junk and kept none."

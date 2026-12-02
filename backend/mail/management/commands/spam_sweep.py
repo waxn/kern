@@ -48,7 +48,7 @@ class Command(BaseCommand):
         for m in qs.iterator(chunk_size=200):
             total += 1
             headers = parse_message(store.get(m.blob_id)).headers
-            got = spamfilter.judge(m, headers, me)
+            got = spamfilter.judge(m, headers, me, model_decides=False)  # no model reads old mail here
             if got:
                 hits[got[0]] += 1
                 caught.append((m, got))
