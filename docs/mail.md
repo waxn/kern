@@ -113,6 +113,19 @@ on the local network** (off by default, see Security).
   this mailbox. With the address's own SMTP server (Gmail: smtp.gmail.com, an app password) mail
   goes out through it and one copy is saved in Sent here; replies default to the address the
   email was written to (`backend/mail/identities.py`).
+- **Contacts** (`/mail/contacts`, `g c`) are built from your mail. **Contacts** are people you've
+  written to, starred or added; **Other contacts** have only written to you (newsletters, no-reply
+  addresses and senders found only in Junk or Trash are left out, though a search finds them);
+  **Frequent** ranks the people you write to. A contact shows how much you've exchanged, when you
+  last wrote, recent conversations, and your own name and notes for them. Removing one takes it out
+  of the lists and suggestions and keeps only the history the safety rules need. People you've saved
+  are never junked automatically. Contacts you added, starred or edited are kept when you disconnect
+  the mailbox, and all contacts are in backups (`backend/mail/contacts.py`).
+- **Contact pictures** (`backend/mail/contact_photos.py`), best first: one you upload; one that came
+  with their email (a `.vcf` contact card with an embedded photo, or a `Face` header); Gravatar; the
+  icon of their company's website. The last two are off until you turn them on in Settings → Mail,
+  and turning one off deletes what it fetched. The profile pictures Gmail or Outlook show aren't
+  part of the email and can't be read over IMAP.
 - **Stats** (`/mail/stats`): received and sent per day, time of day, weekdays, read rate, typical
   reply time, newsletters, top senders and domains, mailbox size.
 - **Intelligence** asks before reading mail: searching, opening an email or a conversation
@@ -184,6 +197,12 @@ Mail makes Kern a much more valuable target, so these are deliberate:
   sender). They then load through Kern's image proxy, which signs each URL, refuses private
   and local addresses and pins the address it checked, so senders never see your IP address or
   browser and can't use Kern to reach your network.
+- **Contact picture lookups** are opt-in. Gravatar receives a SHA-256 hash of each contact's
+  address (not of newsletters and other automatic senders you never wrote to). Company icons are requested only from the registrable domain, only for people you've
+  written to, added or read mail from, never for junk or suspicious senders (unless you've written
+  to or added them). Both go through the image proxy's public-address check from the mail worker.
+  Only raster pictures up to 512 KB are stored (never SVG), in your own database, and a card in an
+  email can only set the picture of the address that sent it.
 - **Attachments** are served with `Content-Disposition: attachment`, a sandbox CSP and nosniff;
   only plain raster images (PNG, JPEG, GIF, WebP) are ever shown inline.
 - **Mail servers must be public.** Users type in IMAP/SMTP hosts and the server connects to
@@ -238,4 +257,6 @@ Frontend: `cd frontend && npm test` runs the mail helpers' unit tests.
 - Calendar invites are shown as attachments, not as events.
 - The Android app reads, sorts and writes plain-text mail; images from the web, attachments
   downloads, labels and settings are in the web app.
+- No import from or sync with Google Contacts or CardDAV. Which outside picture sources to use
+  is set in the web app (the Android app shows and edits contacts).
 - One mailbox per Kern user.

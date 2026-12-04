@@ -138,6 +138,12 @@
         </li>
       {/if}
       <li>
+        <a href="/mail/contacts" use:navLink onclick={close} class:active={inMail && route.page === 'contacts'}
+           aria-current={inMail && route.page === 'contacts' ? 'page' : undefined}>
+          <Icon name="contacts" size={16} /><span class="name">Contacts</span>
+        </a>
+      </li>
+      <li>
         <a href="/mail/stats" use:navLink onclick={close} class:active={inMail && route.page === 'stats'}
            aria-current={inMail && route.page === 'stats' ? 'page' : undefined}>
           <Icon name="stats" size={16} /><span class="name">Stats</span>

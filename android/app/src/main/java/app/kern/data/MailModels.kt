@@ -231,3 +231,45 @@ data class MailEvent(
 
 @Serializable
 data class MailChanges(val last: Long = 0, val events: List<MailEvent> = emptyList(), val more: Boolean = false, val reset: Boolean = false)
+
+/** A contact (backend/mail/contacts.py). [photo] is the picture's version, null when there is none. */
+@Serializable
+data class MailContact(
+    val id: Long,
+    val addr: String = "",
+    /** The name to show: yours if you set one, else the one their mail signs. */
+    val name: String = "",
+    val mailName: String = "",
+    val customName: String = "",
+    val sent: Int = 0,
+    val received: Int = 0,
+    val firstSeen: String? = null,
+    val lastSeen: String? = null,
+    val lastSent: String? = null,
+    val starred: Boolean = false,
+    val saved: Boolean = false,
+    val hidden: Boolean = false,
+    val automated: Boolean = false,
+    val photo: Int? = null,
+    // Only on a single contact.
+    val notes: String = "",
+    /** "upload", "email", "gravatar", "site" or "". */
+    val photoSource: String = "",
+    val threads: List<MailThread> = emptyList(),
+) {
+    val asAddr: MailAddr get() = MailAddr(name, addr)
+}
+
+@Serializable
+data class MailContactCounts(val contacts: Int = 0, val other: Int = 0, val starred: Int = 0, val hidden: Int = 0)
+
+@Serializable
+data class MailContactList(val contacts: List<MailContact> = emptyList(), val total: Int = 0, val counts: MailContactCounts = MailContactCounts())
+
+/** A suggestion for To, Cc and Bcc. */
+@Serializable
+data class MailSuggestion(val name: String = "", val addr: String = "", val photo: Int? = null)
+
+/** What the server knows about a sender; [contactId] is missing on a server without contacts. */
+@Serializable
+data class MailSender(val addr: String = "", val contactId: Long? = null)

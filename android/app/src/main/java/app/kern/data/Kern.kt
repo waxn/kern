@@ -196,6 +196,23 @@ class Kern(val api: Api) {
     suspend fun mailPackages(): MailPackages = api.get("/mail/packages")
     suspend fun mailPackageAction(id: Long, action: String): MailPackage = api.post("/mail/packages/$id", jsonOf("action" to action))
     suspend fun mailInfo(): MailInfo = api.get("/mail/info")
+    // Contacts. A server from before contacts answers 404.
+    suspend fun mailContacts(view: String, q: String = "", offset: Int = 0): MailContactList =
+        api.get("/mail/contacts/list" + qs("view" to view, "q" to q, "offset" to offset))
+    suspend fun mailSuggest(q: String): List<MailSuggestion> = api.get("/mail/contacts" + qs("q" to q))
+    suspend fun mailContact(id: Long): MailContact = api.get("/mail/contacts/$id")
+    suspend fun mailAddContact(address: String, name: String): MailContact =
+        api.post("/mail/contacts", jsonOf("address" to address, "name" to name))
+    /** Changes any of name, notes, starred, saved and hidden. */
+    suspend fun mailChangeContact(id: Long, vararg changes: Pair<String, Any?>): MailContact =
+        api.patch("/mail/contacts/$id", jsonOf(*changes))
+    suspend fun mailRemoveContact(id: Long) = api.delete("/mail/contacts/$id")
+    suspend fun mailSetContactPhoto(id: Long, jpeg: ByteArray): MailContact =
+        api.decode(api.raw("POST", "/mail/contacts/$id/photo", api.fileBody("photo.jpg", "image/jpeg", jpeg)))
+    suspend fun mailRemoveContactPhoto(id: Long): MailContact = api.decode(api.raw("DELETE", "/mail/contacts/$id/photo"))
+    /** Address -> picture version, for every address that has a picture. */
+    suspend fun mailAvatars(): Map<String, Int> = api.get("/mail/avatars")
+    suspend fun mailSender(addr: String): MailSender = api.get("/mail/senders" + qs("addr" to addr))
     suspend fun mailAction(ids: List<Long>, action: String, vararg extra: Pair<String, Any?>): JsonObject =
         api.post("/mail/threads/actions", jsonOf("ids" to ids, "action" to action, *extra))
     suspend fun mailTask(thread: Long, title: String, due: String?): Task =

@@ -238,13 +238,16 @@ private fun SignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host: Sna
             )) { app.kern.ui.screens.MailScreen(ws, n, it.arguments?.getString("view")) }
             composable("mail/thread/{id}") { app.kern.ui.screens.MailThreadScreen(ws, n, it.arguments!!.getString("id")!!.toLong()) }
             composable("mail/packages") { app.kern.ui.screens.MailPackagesScreen(ws, n) }
-            composable("mail/compose?msg={msg}&mode={mode}&draft={draft}", arguments = listOf(
+            composable("mail/contacts") { app.kern.ui.screens.MailContactsScreen(ws, n) }
+            composable("mail/contact/{id}") { app.kern.ui.screens.MailContactScreen(ws, n, it.arguments!!.getString("id")!!.toLong()) }
+            composable("mail/compose?msg={msg}&mode={mode}&draft={draft}&to={to}", arguments = listOf(
                 navArgument("msg") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("mode") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("draft") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("to") { type = NavType.StringType; nullable = true; defaultValue = null },
             )) {
                 app.kern.ui.screens.MailComposeScreen(ws, n, it.arguments?.getString("msg")?.toLongOrNull(), it.arguments?.getString("mode"),
-                    it.arguments?.getString("draft")?.toLongOrNull())
+                    it.arguments?.getString("draft")?.toLongOrNull(), it.arguments?.getString("to"))
             }
             composable("review?deck={deck}&doc={doc}", arguments = listOf(
                 navArgument("deck") { type = NavType.StringType; nullable = true; defaultValue = null },

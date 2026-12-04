@@ -20,6 +20,7 @@
   import ScheduledPage from '../pages/ScheduledPage.svelte';
   import FilesPage from '../pages/FilesPage.svelte';
   import StatsPage from '../pages/StatsPage.svelte';
+  import ContactsPage from '../pages/ContactsPage.svelte';
   import { loadTemplates } from '../templates.svelte.js';
   import Icon from './Icon.svelte';
 
@@ -103,6 +104,7 @@
     'g p': () => navigate({ page: 'packages' }),
     'g f': () => navigate({ page: 'files' }),
     'g t': () => navigate({ page: 'stats' }),
+    'g c': () => navigate({ page: 'contacts' }),
     'g z': () => navigate({ page: 'mail', view: folderByRole('snoozed') ? 'snoozed' : 'inbox', threadId: null }),
   };
 
@@ -266,6 +268,8 @@
       <FilesPage />
     {:else if route.page === 'stats'}
       <StatsPage />
+    {:else if route.page === 'contacts'}
+      <ContactsPage />
     {/if}
   </div>
   <!-- Connection trouble floats over the bottom instead of pushing the list down. -->

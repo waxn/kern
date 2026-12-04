@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.db.models import F, Q
 from django.utils import timezone
 
-from .. import risk, spam
+from .. import contacts, risk, spam
 from ..models import Correspondent, FolderRole, Message
 from ..risk import auth as auth_mod
 from ..risk.domains import org_domain
@@ -101,10 +101,17 @@ class ContactsStage(Stage):
     name = "contacts"
     version = 1
 
+    def applies(self, ctx: Context) -> bool:
+        # A draft isn't contact yet. (Not applying also leaves the sent copy, which has the same
+        # Message-ID, to be counted.)
+        return not (ctx.message.is_draft or ctx.message.folder.role == FolderRole.DRAFTS)
+
     def run(self, ctx: Context) -> None:
         m = ctx.message
         # Count each Message-ID once, even if copies sit in several folders.
-        if Message.objects.filter(message_key=m.message_key, pipeline__has_key=self.name).exclude(pk=m.pk).exists():
+        counted = Message.objects.filter(message_key=m.message_key, pipeline__has_key=self.name).exclude(pk=m.pk)
+        # (Drafts stored before they stopped counting carry the key too: they don't stand for this one.)
+        if counted.exclude(is_draft=True).exclude(folder__role=FolderRole.DRAFTS).exists():
             return
         when = m.sort_date or timezone.now()
         if ctx.from_me:
@@ -112,19 +119,26 @@ class ContactsStage(Stage):
                 if a.get("addr") and a["addr"] not in ctx.me:
                     _bump(a["addr"], a.get("name", ""), when, sent=True)
         elif m.from_addr:
-            _bump(m.from_addr, m.from_name, when, sent=False)
+            _bump(m.from_addr, m.from_name, when, sent=False,
+                  automated=contacts.is_automated(m.from_addr, ctx.parsed.headers or {}))
 
 
-def _bump(addr: str, name: str, when, *, sent: bool) -> None:
+def _bump(addr: str, name: str, when, *, sent: bool, automated: bool = False) -> None:
     corr, created = Correspondent.objects.get_or_create(
         address=addr[:512],
         defaults={"name": name[:512], "first_seen": when, "last_seen": when,
-                  "sent_count": 1 if sent else 0, "received_count": 0 if sent else 1},
+                  "sent_count": 1 if sent else 0, "received_count": 0 if sent else 1,
+                  "last_sent": when if sent else None, "automated": automated},
     )
     if created:
         return
     field = "sent_count" if sent else "received_count"
     updates = {field: F(field) + 1}
+    if sent:
+        if corr.last_sent is None or when > corr.last_sent:
+            updates["last_sent"] = when
+    elif corr.received_count == 0 or corr.last_seen is None or when >= corr.last_seen:
+        updates["automated"] = automated  # their newest mail decides
     if corr.first_seen is None or when < corr.first_seen:
         updates["first_seen"] = when
     if corr.last_seen is None or when > corr.last_seen:
@@ -134,6 +148,24 @@ def _bump(addr: str, name: str, when, *, sent: bool) -> None:
     elif name and not corr.name:
         updates["name"] = name[:512]
     Correspondent.objects.filter(pk=corr.pk).update(**updates)
+
+
+class ContactPhotoStage(Stage):
+    """A picture that came with the email itself (the sender's contact card or Face header).
+    Local only. Runs after RiskStage: suspicious mail never sets anyone's picture."""
+
+    name = "contact-photo"
+    version = 1
+
+    def applies(self, ctx: Context) -> bool:
+        m = ctx.message
+        return (not ctx.from_me and bool(m.from_addr) and m.risk_level not in ("medium", "high")
+                and m.folder.role not in (FolderRole.JUNK, FolderRole.TRASH, FolderRole.DRAFTS))
+
+    def run(self, ctx: Context) -> None:
+        from .. import contact_photos
+
+        contact_photos.from_email(ctx.message, ctx.parsed)
 
 
 class BlockListStage(Stage):

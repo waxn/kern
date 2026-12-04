@@ -14,6 +14,7 @@ export const SHORTCUTS = [
     ['g then d', 'Go to Drafts'],
     ['g then z', 'Go to Snoozed'],
     ['g then p', 'Go to Packages'],
+    ['g then c', 'Go to Contacts'],
     ['t', 'Make a Kern task from the conversation'],
     ['g then f', 'Go to Files (all attachments)'],
     ['/', 'Search'],

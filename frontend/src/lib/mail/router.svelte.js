@@ -1,12 +1,12 @@
 // @ts-nocheck: plain JavaScript (ported from Manifest); covered by its unit tests, not by svelte-check.
 // Mail's view of the URL, on top of SvelteKit routing (src/routes/mail/[...path]).
 //   /mail/<view>[/t/<threadId>]   view: inbox | f<id> | starred | all | l<id> | search (?q=) | <role>
-//   /mail/packages  /mail/scheduled  /mail/files  /mail/blocklist
+//   /mail/packages  /mail/scheduled  /mail/files  /mail/blocklist  /mail/contacts
 // Settings live in Kern: /settings?s=mail.
 
 import { goto } from '$app/navigation';
 
-export const PAGES = ['packages', 'scheduled', 'files', 'blocklist', 'stats'];
+export const PAGES = ['packages', 'scheduled', 'files', 'blocklist', 'stats', 'contacts'];
 export const route = $state({ page: 'mail', view: 'inbox', threadId: null, q: '' });
 
 export function parse(pathname, search) {

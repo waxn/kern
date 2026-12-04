@@ -7,7 +7,7 @@
     Keyboard, Link, List, ListOrdered, LogOut, Mail, MailOpen, MailX, Maximize2, Menu, Minimize2, Minus, Moon, Package,
     Columns2, PanelTop, Palette, Paperclip, Pencil, Pin, Play, Plus, Quote, RefreshCw, RemoveFormatting, Reply, ReplyAll, Rows3, Search, Send,
     Settings, Shield, ShieldAlert, Sparkles, SquareCheck, Star, StickyNote, Sun, Tag, Trash2, TriangleAlert, Truck,
-    Underline, Undo2, X,
+    Underline, Undo2, Users, X,
   } from '@lucide/svelte';
 
   let { name, size = 18, stroke = 1.75, fill = 'none', title = '' } = $props();
@@ -23,7 +23,7 @@
     keyboard: Keyboard, calendar: Calendar, pin: Pin, info: Info, eye: Eye, refresh: RefreshCw,
     chevronDown: ChevronDown, chevronRight: ChevronRight, package: Package, truck: Truck, copy: Copy,
     external: ExternalLink, mute: BellOff, bell: Bell, prompt: Sparkles, undo: Undo2, palette: Palette, clock: Clock,
-    alarm: AlarmClock, unsubscribe: MailX, play: Play, split: Columns2, full: PanelTop, stats: ChartColumn,
+    alarm: AlarmClock, unsubscribe: MailX, play: Play, split: Columns2, full: PanelTop, stats: ChartColumn, contacts: Users,
   };
   const C = $derived(MAP[name] || Info);
 </script>

@@ -120,6 +120,7 @@ KERN_TRUSTED_HOSTS = os.environ.get("KERN_TRUSTED_HOSTS", "").split(",")
 MAIL_PIPELINE = [
     "mail.pipeline.stages.RiskStage",
     "mail.pipeline.stages.ContactsStage",
+    "mail.pipeline.stages.ContactPhotoStage",
     "mail.pipeline.stages.BlockListStage",
     "mail.pipeline.stages.SpamFilterStage",
     "mail.pipeline.stages.CategoryStage",

@@ -16,10 +16,11 @@ from django.utils.http import content_disposition_header
 
 from .. import mute as mute_mod
 from .. import preferences as prefs_mod
+from .. import contact_photos, contacts as contact_book
 from .. import actions, categorize, followups, imgproxy, labels as labels_mod, parsing, private_ai, risk, sanitize, search, sending, snooze, spam, store
 from ..identity import my_addresses
 from ..models import (
-    Attachment, BlockRule, Correspondent, Draft, DraftStatus, Folder, FolderRole, Label, Message,
+    Attachment, BlockRule, ContactPhoto, Correspondent, Draft, DraftStatus, Folder, FolderRole, Label, Message,
     MailIdentity, OpStatus, OutboxOp, Thread, ThreadFolder, TrustedImageSender, Upload, WorkerStatus,
 )
 from .util import ApiError, api, body, ids_of, int_or_none, iso
@@ -274,8 +275,11 @@ def preferences_view(request):
     from .. import preferences
 
     if request.method == "PATCH":
+        before = preferences.get()
         try:
-            return preferences.update(body(request))
+            after = preferences.update(body(request))
+            contact_photos.settings_changed(before, after)
+            return after
         except (TypeError, ValueError) as exc:
             raise ApiError(str(exc)) from exc
     return preferences.get()
@@ -965,7 +969,9 @@ def sender_info(request):
 
     return {
         "addr": addr,
-        "name": c.name if c else "",
+        "name": c.shown_name if c else "",
+        "contactId": c.id if c else None,
+        "starred": bool(c and c.starred),
         "domain": to_unicode(dom),
         "domainAscii": to_ascii(dom),
         "received": received,
@@ -1364,14 +1370,86 @@ def trusted_sender_detail(request, pk: int):
     return {"ok": True}
 
 
-@api()
+@api(("GET", "POST"))
 def contacts(request):
-    q = request.GET.get("q", "").strip()
-    qs = Correspondent.objects.all()
-    if q:
-        qs = qs.filter(Q(address__icontains=q) | Q(name__icontains=q))
-    qs = qs.order_by("-sent_count", "-received_count", "address")[:12]
-    return [{"name": c.name, "addr": c.address} for c in qs]
+    """GET: suggestions for To/Cc fields. POST: add a contact."""
+    if request.method == "POST":
+        c = contact_book.add(body(request))
+        return _contact_detail(c)
+    found = contact_book.suggest(request.GET.get("q", "").strip())
+    photos = contact_book.photo_versions(c.address for c in found)
+    return [{"name": c.shown_name, "addr": c.address, "photo": photos.get(c.address)} for c in found]
+
+
+@api()
+def contact_list(request):
+    view = request.GET.get("view", "contacts")
+    qs = contact_book.view_queryset(view, request.GET.get("q", "").strip()[:200])
+    offset = max(0, int_or_none(request.GET.get("offset")) or 0)
+    total = qs.count()
+    rows = list(qs[offset:offset + contact_book.PAGE])
+    photos = contact_book.photo_versions(c.address for c in rows)
+    return {"contacts": [contact_book.as_json(c, photos) for c in rows], "total": total,
+            "counts": contact_book.counts()}
+
+
+def _contact_detail(c: Correspondent) -> dict:
+    addr = c.address
+    me = list(my_addresses())
+    # Conversations with mail from them, or from you to them. The quoted form matches a whole address
+    # in the stored recipient lists.
+    involved = Q(from_addr=addr)
+    for field in ("to_addrs", "cc_addrs", "bcc_addrs"):
+        involved |= Q(from_addr__in=me, **{f"{field}__icontains": f'"{addr}"'})
+    ids = Message.objects.filter(involved, thread__isnull=False).exclude(is_draft=True) \
+        .exclude(folder__role__in=(FolderRole.TRASH, FolderRole.DRAFTS)).values("thread_id")
+    threads = list(Thread.objects.filter(pk__in=ids).order_by("-last_date", "-id")[:10])
+    photos = contact_book.photo_versions([addr])
+    photo = ContactPhoto.objects.filter(address=addr).exclude(source="").values_list("source", flat=True).first()
+    return {**contact_book.as_json(c, photos), "notes": c.notes, "photoSource": photo or "",
+            "threads": _threads_json(threads, "")}
+
+
+@api(("GET", "PATCH", "DELETE"))
+def contact_detail(request, pk: int):
+    c = Correspondent.objects.get(pk=pk)
+    if request.method == "DELETE":
+        contact_book.remove(c)
+        return {"ok": True}
+    if request.method == "PATCH":
+        contact_book.change(c, body(request))
+    return _contact_detail(c)
+
+
+@api(("POST", "DELETE"))
+def contact_photo(request, pk: int):
+    c = Correspondent.objects.get(pk=pk)
+    if request.method == "DELETE":
+        contact_photos.remove(c.address)
+    else:
+        f = request.FILES.get("file")
+        if f is None or f.size > contact_photos.MAX_BYTES or not contact_photos.store(c.address, "upload", f.read()):
+            raise ApiError(f"Choose a PNG, JPEG, GIF or WebP picture under {contact_photos.MAX_BYTES // 1024} KB.")
+        contact_book.change(c, {"saved": True})
+    return _contact_detail(c)
+
+
+@api()
+def avatar_index(request):
+    """address -> picture version, for every address that has a picture."""
+    return contact_book.photo_versions()
+
+
+@api()
+def avatar(request):
+    p = ContactPhoto.objects.exclude(source="").filter(address=request.GET.get("a", "").lower()).first()
+    if p is None:
+        return HttpResponse(status=404)
+    resp = HttpResponse(bytes(p.data), content_type=p.content_type)
+    resp["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    resp["X-Content-Type-Options"] = "nosniff"
+    resp["Cache-Control"] = "private, max-age=604800"  # the URL carries the version
+    return resp
 
 
 @api()

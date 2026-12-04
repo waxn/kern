@@ -148,12 +148,13 @@ class Api(context: Context, private val settings: Settings) {
     inline fun <reified T> decode(text: String): T =
         if (T::class == Unit::class) Unit as T else KernJson.decodeFromString(text.ifBlank { "{}" })
 
-    suspend fun upload(name: String, mime: String, bytes: ByteArray): Uploaded {
-        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("file", name, bytes.toRequestBody(mime.toMediaType()))
-            .build()
-        return decode(raw("POST", "/files", body))
-    }
+    /** A multipart body with one "file" part, as the server's uploads expect. */
+    fun fileBody(name: String, mime: String, bytes: ByteArray): RequestBody = MultipartBody.Builder().setType(MultipartBody.FORM)
+        .addFormDataPart("file", name, bytes.toRequestBody(mime.toMediaType()))
+        .build()
+
+    suspend fun upload(name: String, mime: String, bytes: ByteArray): Uploaded =
+        decode(raw("POST", "/files", fileBody(name, mime, bytes)))
 
     companion object {
         val JSON = "application/json".toMediaType()

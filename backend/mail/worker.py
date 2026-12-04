@@ -118,6 +118,21 @@ class Worker:
                 close_old_connections()
             self.stop.wait(5)
 
+    def find_photos(self):
+        """Contact pictures from outside (opt-in, mail/contact_photos.py), in their own thread so
+        a slow website never holds up mail."""
+        from . import contact_photos
+
+        while not self.stop.is_set():
+            found = 0
+            try:
+                found = contact_photos.scan_cards() + contact_photos.refresh(stop=self.stop)
+            except Exception:  # noqa: BLE001 - pictures must never take the worker down
+                log.exception("contact picture lookup failed")
+            finally:
+                close_old_connections()
+            self.stop.wait(5 if found else 60)
+
     def sort_private(self):
         """Private-model sorting, in its own thread: the model can take a minute per message and
         may be switched off, so it must never hold up syncing. Mail waits (PrivateSortStage) and
@@ -149,6 +164,7 @@ class Worker:
 
             tenancy.spawn(self.track_packages)
             tenancy.spawn(self.sort_private)
+            tenancy.spawn(self.find_photos)
         backoff = 5
         while not self.stop.is_set():
             server: MailServer | None = None

@@ -214,6 +214,30 @@ class Correspondent(models.Model):
     sent_count = models.IntegerField(default=0)
     first_seen = models.DateTimeField(null=True)
     last_seen = models.DateTimeField(null=True)
+    last_sent = models.DateTimeField(null=True)  # when you last wrote to them
+    # Their newest mail looks machine sent (newsletter, no-reply): kept out of "Other contacts".
+    automated = models.BooleanField(default=False)
+    # What you did on the Contacts page (mail/contacts.py). Never overwritten by incoming mail.
+    custom_name = models.CharField(max_length=200, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    starred = models.BooleanField(default=False)
+    saved = models.BooleanField(default=False)  # added or edited by you
+    hidden = models.BooleanField(default=False)  # removed from contacts and suggestions
+
+    @property
+    def shown_name(self) -> str:
+        return self.custom_name or self.name
+
+
+class ContactPhoto(models.Model):
+    """The picture for an address. `data` empty: looked, found none (checked_at says when)."""
+
+    address = models.CharField(max_length=512, unique=True)
+    source = models.CharField(max_length=12, blank=True, default="")  # upload | email | gravatar | site
+    content_type = models.CharField(max_length=64, blank=True, default="")
+    data = models.BinaryField(blank=True, default=b"")
+    checked_at = models.DateTimeField(null=True)
+    version = models.IntegerField(default=0)  # bumped on every new picture: part of its URL
 
 
 class BlockKind(models.TextChoices):

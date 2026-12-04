@@ -1,6 +1,7 @@
 <script>
   // @ts-nocheck: plain JavaScript (ported from Manifest).
   import { api } from '../api.svelte.js';
+  import Avatar from './Avatar.svelte';
 
   let { label, value = $bindable([]), autofocus = false, onchange } = $props();
   let text = $state('');
@@ -105,6 +106,7 @@
       {#each suggestions as s, i}
         <li role="option" aria-selected={i === active}>
           <button type="button" class:active={i === active} onmousedown={(e) => { e.preventDefault(); pick(s); }}>
+            <Avatar addr={s.addr} name={s.name} size={22} version={s.photo ?? 0} />
             <span class="n">{s.name || s.addr}</span>
             {#if s.name}<span class="a">{s.addr}</span>{/if}
           </button>
@@ -131,7 +133,7 @@
     position: absolute; left: 40px; right: 14px; top: 100%; z-index: 10; list-style: none; margin: 2px 0 0; padding: 4px;
     background: var(--bg-elev); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow-lg);
   }
-  .sugg button { display: flex; gap: 8px; align-items: baseline; width: 100%; border: 0; background: none; padding: 6px 9px; border-radius: 6px; cursor: pointer; text-align: left; }
+  .sugg button { display: flex; gap: 8px; align-items: center; width: 100%; border: 0; background: none; padding: 6px 9px; border-radius: 6px; cursor: pointer; text-align: left; }
   .sugg button.active, .sugg button:hover { background: var(--bg-hover); }
   .n { font-weight: 600; font-size: 13px; }
   .a { color: var(--text-3); font-size: 12px; }

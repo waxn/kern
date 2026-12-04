@@ -26,7 +26,7 @@ def _store_dir():
 
 def clear_cache() -> None:
     """Drop the local copy of messages; the worker downloads them again."""
-    from .models import (Attachment, Blob, ChangeEvent, Draft, Folder, Message, MessageReference, OutboxOp,
+    from .models import (Attachment, Blob, ChangeEvent, Correspondent, Draft, Folder, Message, MessageReference, OutboxOp,
                          Thread, WorkerStatus)
 
     with transaction.atomic(using=tenancy.current_alias()):
@@ -41,18 +41,23 @@ def clear_cache() -> None:
         OutboxOp.objects.all().delete()
         ChangeEvent.objects.all().delete()
         WorkerStatus.objects.all().delete()
+        # Contacts stay (names, notes, stars); their counts are rebuilt as mail comes back.
+        Correspondent.objects.update(sent_count=0, received_count=0, first_seen=None, last_seen=None, last_sent=None)
     shutil.rmtree(_store_dir() / "blobs", ignore_errors=True)
 
 
 def forget_local_mail() -> None:
     """Disconnect with "forget", or a different mailbox: remove everything that
     belonged to the old mailbox. Preferences, templates and block rules stay."""
-    from .models import Correspondent, Draft, FollowUp, Label, Mute, Shipment, Snooze
+    from .models import ContactPhoto, Correspondent, Draft, FollowUp, Label, Mute, Shipment, Snooze
 
     clear_cache()
     with transaction.atomic(using=tenancy.current_alias()):
-        for m in (Snooze, FollowUp, Mute, Shipment, Correspondent, Label):
+        for m in (Snooze, FollowUp, Mute, Shipment, Label):
             m.objects.all().delete()
+        # Contacts you added, starred or edited (and pictures you uploaded) are yours: they stay.
+        Correspondent.objects.filter(saved=False, starred=False, hidden=False).delete()
+        ContactPhoto.objects.exclude(source="upload").delete()
         for d in Draft.objects.all():
             for up in d.uploads.all():
                 up.delete()

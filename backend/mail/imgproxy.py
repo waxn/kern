@@ -43,7 +43,9 @@ GENERIC_TYPES = {"", "application/octet-stream", "binary/octet-stream", "applica
 
 
 class ProxyError(Exception):
-    pass
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status  # the upstream HTTP status, when that was the problem
 
 
 def sniff(body: bytes) -> str | None:
@@ -156,7 +158,7 @@ def fetch(url: str, *, resolver=resolve_public) -> Fetched:
                 url = urljoin(url, loc)
                 continue
             if resp.status != 200:
-                raise ProxyError(f"upstream status {resp.status}")
+                raise ProxyError(f"upstream status {resp.status}", resp.status)
             ctype = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
             if ctype not in ALLOWED_TYPES and ctype not in GENERIC_TYPES:
                 raise ProxyError(f"type {ctype!r} not allowed")

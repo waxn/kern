@@ -37,6 +37,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -277,14 +279,19 @@ private fun avatarColor(k: KernColors, addr: String): Color = when (addrHue(addr
 }
 
 @Composable
-internal fun MailAvatar(p: MailAddr, size: Dp = 38.dp) {
+internal fun MailAvatar(p: MailAddr, size: Dp = 38.dp, modifier: Modifier = Modifier) {
     val k = kern
+    val picture = contactPictureUrl(p.addr)
+    // Initials until the picture has loaded, and whenever it can't.
+    var shown by remember(picture) { mutableStateOf(false) }
     Box(
-        Modifier.size(size).clip(CircleShape).background(avatarColor(k, p.addr).copy(alpha = if (k.dark) 0.26f else 0.22f))
+        modifier.size(size).clip(CircleShape).background(avatarColor(k, p.addr).copy(alpha = if (k.dark) 0.26f else 0.22f))
             .border(1.dp, k.text.copy(alpha = 0.08f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Text(initials(p), color = k.text, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        if (!shown) Text(initials(p), color = k.text, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        if (picture != null) coil.compose.AsyncImage(picture, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            onSuccess = { shown = true }, modifier = Modifier.fillMaxSize())
     }
 }
 

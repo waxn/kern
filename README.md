@@ -138,7 +138,7 @@ and the `ssh` service if you don't want an SSH port.
 provider), connected in Settings → Mail: conversations, fast search with operators, folders and
 labels, archive/star/move, compose with drafts, attachments, signature and undo send, send later,
 snooze, "nudge me if nobody replies", mute, reply templates, one-click unsubscribe, package
-tracking from shipping emails, rule-based phishing warnings with the reasons shown, spam
+tracking from shipping emails, contacts built from your mail with pictures, rule-based phishing warnings with the reasons shown, spam
 reporting with sender or domain blocking, and every attachment in one list. Remote images are
 blocked until you load them (through a privacy proxy), and email HTML can never run code.
 

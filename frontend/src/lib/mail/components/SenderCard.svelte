@@ -5,7 +5,8 @@
   import { navigate } from '../router.svelte.js';
   import { errorToast, toast, ui } from '../state.svelte.js';
   import { openCompose } from '../compose.svelte.js';
-  import { hue, initials } from '../format.js';
+  import Avatar from './Avatar.svelte';
+  import { contactsUi } from '../photos.svelte.js';
   import Icon from './Icon.svelte';
   import { trapFocus } from '../focus.js';
 
@@ -71,7 +72,7 @@
   <button class="scrim" aria-label="Close sender card" onclick={close}></button>
   <div class="card" style={pos} role="dialog" aria-label={`About ${card.addr}`} tabindex="-1" use:trapFocus>
     <div class="top">
-      <div class="avatar display" style:background={`var(--tint-${(hue(card.addr) % 6) + 1})`}>{initials({ name: card.name, addr: card.addr })}</div>
+      <Avatar addr={card.addr} name={card.name} size={44} />
       <div class="who">
         <div class="name">{card.name || card.addr.split('@')[0]}</div>
         <div class="addr num">{card.addr}</div>
@@ -97,6 +98,11 @@
         <button class="btn small" onclick={() => { close(); openCompose({ to: [{ name: card.name || '', addr: card.addr }] }); }}>
           <Icon name="pencil" size={14} /> Write
         </button>
+        {#if data.contactId}
+          <button class="btn small" onclick={() => { close(); contactsUi.open = data.contactId; navigate({ page: 'contacts' }); }}>
+            <Icon name="contacts" size={14} /> Contact
+          </button>
+        {/if}
         {#if !data.trustedImages}
           <button class="btn small ghost" onclick={trust}><Icon name="image" size={14} /> Trust images</button>
         {/if}
@@ -115,7 +121,6 @@
     box-shadow: var(--shadow-lg); padding: 14px; animation: rise .14s var(--ease);
   }
   .top { display: flex; gap: 12px; align-items: center; }
-  .avatar { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 17px; flex: none; }
   .who { min-width: 0; }
   .name { font-weight: 600; font-size: 15px; }
   .addr { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

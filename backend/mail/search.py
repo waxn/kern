@@ -384,6 +384,7 @@ def last_token(q: str) -> tuple[str, str]:
 def contacts(prefix: str, limit: int = 5) -> list[dict]:
     if len(prefix) < 1:
         return []
-    qs = Correspondent.objects.filter(Q(address__icontains=prefix) | Q(name__icontains=prefix))
-    rows = sorted(qs[:200], key=lambda c: (-(c.sent_count * 3 + c.received_count), c.address))[:limit]
-    return [{"name": c.name, "addr": c.address, "count": c.sent_count + c.received_count} for c in rows]
+    from . import contacts as contact_book
+
+    return [{"name": c.shown_name, "addr": c.address, "count": c.sent_count + c.received_count}
+            for c in contact_book.suggest(prefix, limit)]

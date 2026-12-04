@@ -64,6 +64,8 @@ def protected(message, me: set[str]) -> str:
     corr = Correspondent.objects.filter(address=message.from_addr).first()
     if corr and corr.sent_count > 0:
         return "you have written to this sender"
+    if corr and corr.saved and not corr.hidden:
+        return "this sender is in your contacts"
     if message.thread_id and Message.objects.filter(thread_id=message.thread_id, from_addr__in=me).exists():
         return "you took part in this conversation"
     return ""

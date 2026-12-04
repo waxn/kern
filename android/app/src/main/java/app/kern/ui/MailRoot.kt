@@ -68,6 +68,8 @@ import app.kern.ui.components.Snack
 import app.kern.ui.screens.ChatScreen
 import app.kern.ui.screens.LoginScreen
 import app.kern.ui.screens.MailComposeScreen
+import app.kern.ui.screens.MailContactScreen
+import app.kern.ui.screens.MailContactsScreen
 import app.kern.ui.screens.MailScreen
 import app.kern.ui.screens.MailThreadScreen
 import app.kern.ui.screens.MailPackagesScreen
@@ -166,13 +168,16 @@ private fun MailSignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host:
             composable("mail") { MailScreen(ws, n, null, standalone = true) }
             composable("mail/thread/{id}") { MailThreadScreen(ws, n, it.arguments!!.getString("id")!!.toLong()) }
             composable("mail/packages") { MailPackagesScreen(ws, n) }
-            composable("mail/compose?msg={msg}&mode={mode}&draft={draft}", arguments = listOf(
+            composable("mail/contacts") { MailContactsScreen(ws, n) }
+            composable("mail/contact/{id}") { MailContactScreen(ws, n, it.arguments!!.getString("id")!!.toLong()) }
+            composable("mail/compose?msg={msg}&mode={mode}&draft={draft}&to={to}", arguments = listOf(
                 navArgument("msg") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("mode") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("draft") { type = NavType.StringType; nullable = true; defaultValue = null },
+                navArgument("to") { type = NavType.StringType; nullable = true; defaultValue = null },
             )) {
                 MailComposeScreen(ws, n, it.arguments?.getString("msg")?.toLongOrNull(), it.arguments?.getString("mode"),
-                    it.arguments?.getString("draft")?.toLongOrNull())
+                    it.arguments?.getString("draft")?.toLongOrNull(), it.arguments?.getString("to"))
             }
             composable("chat/{id}?page={page}&mail={mail}", arguments = listOf(
                 navArgument("page") { type = NavType.StringType; nullable = true; defaultValue = null },

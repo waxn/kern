@@ -493,6 +493,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                 })
                             }
                             FolderChip("Packages" + if (parcels.isNotEmpty()) " ${parcels.size}" else "", false, onClick = { nav.go("mail/packages") })
+                            FolderChip("Contacts", false, onClick = { nav.go("mail/contacts") })
                         }
                     }
                     if (!searching && view == "inbox") InboxTabs(tab, tabs) { t ->
@@ -1200,7 +1201,17 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
                 .padding(start = 16.dp, end = if (expanded) 4.dp else 16.dp, top = 12.dp, bottom = if (expanded) 6.dp else 12.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            MailAvatar(m.from)
+            // Tapping the picture opens their contact.
+            val scope = rememberCoroutineScope()
+            val snack = LocalSnack.current
+            MailAvatar(m.from, modifier = Modifier.clip(CircleShape).clickable(onClickLabel = "Open contact") {
+                scope.launch {
+                    try {
+                        val id = ws.kern.mailSender(m.from.addr).contactId
+                        if (id != null) nav.go("mail/contact/$id") else snack.show("No contact for this address.")
+                    } catch (e: Exception) { snack.error(e) }
+                }
+            })
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).padding(top = 1.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1713,10 +1724,10 @@ private data class Typed(val to: String, val cc: String, val bcc: String, val su
 private val unsent = HashMap<Long, Typed>()
 
 @Composable
-fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: String? = null, draft: Long? = null) {
+fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: String? = null, draft: Long? = null, recipient: String? = null) {
     val scope = rememberCoroutineScope()
     val snack = LocalSnack.current
-    var to by remember { mutableStateOf("") }
+    var to by remember { mutableStateOf(recipient.orEmpty()) }
     var cc by remember { mutableStateOf("") }
     var bcc by remember { mutableStateOf("") }
     var copies by remember { mutableStateOf(false) }
@@ -1739,7 +1750,7 @@ fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: Stri
     var asking by remember { mutableStateOf(false) }
     fun typed() = Typed(to, cc, bcc, subject, text, quoted, signature, from)
     // What was there before any typing (a new message starts empty); the signature and quote don't count.
-    var start by remember { mutableStateOf(if (message == null && draft == null) Typed("", "", "", "", "", "", "", "") else null) }
+    var start by remember { mutableStateOf(if (message == null && draft == null) Typed(recipient.orEmpty(), "", "", "", "", "", "", "") else null) }
     val changed = ready && start?.let { typed().copy(quoted = "", signature = "") != it.copy(quoted = "", signature = "") } == true
 
     LaunchedEffect(Unit) { info = runCatching { ws.kern.mailInfo() }.getOrNull() }
@@ -1861,13 +1872,12 @@ fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: Stri
                 }
             }
             val showCopies = copies || cc.isNotBlank() || bcc.isNotBlank() || m == "reply_all"
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                KField(to, { to = it }, "To", modifier = Modifier.weight(1f), keyboard = KeyboardOptions(keyboardType = KeyboardType.Email))
-                if (!showCopies) app.kern.ui.components.TextAction("Cc Bcc") { copies = true }
-            }
+            RecipientField(ws, to, { to = it }, "To", trailing = if (showCopies) null else {
+                { app.kern.ui.components.TextAction("Cc Bcc") { copies = true } }
+            })
             if (showCopies) {
-                KField(cc, { cc = it }, "Cc", keyboard = KeyboardOptions(keyboardType = KeyboardType.Email))
-                KField(bcc, { bcc = it }, "Bcc", keyboard = KeyboardOptions(keyboardType = KeyboardType.Email))
+                RecipientField(ws, cc, { cc = it }, "Cc")
+                RecipientField(ws, bcc, { bcc = it }, "Bcc")
             }
             KField(subject, { subject = it }, "Subject")
             KField(text, { text = it }, "Message", singleLine = false, minLines = 8)

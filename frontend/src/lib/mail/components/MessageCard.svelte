@@ -1,7 +1,8 @@
 <script>
   // @ts-nocheck: plain JavaScript (ported from Manifest).
   import { api } from '../api.svelte.js';
-  import { bytes, displayName, hue, initials, longDate, shortDate } from '../format.js';
+  import { bytes, displayName, longDate, shortDate } from '../format.js';
+  import Avatar from './Avatar.svelte';
   import { openCompose, openDraft, openReply } from '../compose.svelte.js';
   import { errorToast, info, messageAction, threadAction, toast, ui } from '../state.svelte.js';
   import EmailBody from './EmailBody.svelte';
@@ -82,7 +83,7 @@
 <section class="card" class:open class:unread={!m.seen} aria-label={`Message from ${displayName(m.from)}`}>
   <header>
     <button class="toggle" onclick={onToggle} aria-expanded={open} aria-label={open ? 'Collapse message' : 'Expand message'}></button>
-    <div class="avatar display" style:background={`var(--tint-${(hue(m.from.addr) % 6) + 1})`} aria-hidden="true">{initials(m.from)}</div>
+    <Avatar addr={m.from.addr} name={m.from.name} />
     <div class="who">
       <div class="line">
         <button class="name" title="About this sender"
@@ -229,11 +230,6 @@
   .card:not(.open):hover { background: var(--bg-hover); }
   header { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; }
   .toggle { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; border-radius: var(--radius); }
-  .avatar {
-    flex: none; width: 38px; height: 38px; border-radius: 50%;
-    display: grid; place-items: center; font-size: 15px; color: var(--text);
-    position: relative; pointer-events: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
-  }
   .who { flex: 1 1 140px; min-width: 0; position: relative; pointer-events: none; }
   .line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
   .name {

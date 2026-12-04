@@ -717,6 +717,10 @@
     </div>
     <div class="item"><div><b>Always load remote images</b><span>Don't block remote images. They still load through Kern's image proxy, so senders never see your address or browser, but they can see that a message was opened. Messages scored high risk still stay blocked.</span></div>
       <input type="checkbox" checked={prefsSrv.load_images} onchange={(e) => setPref({ load_images: e.currentTarget.checked })} /></div>
+    <div class="item"><div><b>Contact pictures from Gravatar</b><span>Off by default. The mail service asks gravatar.com for each contact's picture, sending a SHA-256 hash of their address (which can be matched against known addresses). Pictures sent with an email and ones you upload need nothing from outside.</span></div>
+      <input type="checkbox" aria-label="Contact pictures from Gravatar" checked={prefsSrv.photos_gravatar} onchange={(e) => setPref({ photos_gravatar: e.currentTarget.checked })} /></div>
+    <div class="item"><div><b>Company icons as contact pictures</b><span>Off by default. For addresses at a company's own domain, the mail service fetches that website's icon. Only for people you've written to, added, or whose mail you've read, and never for junk or suspicious mail. The website sees your server's address.</span></div>
+      <input type="checkbox" aria-label="Company icons as contact pictures" checked={prefsSrv.photos_site_icons} onchange={(e) => setPref({ photos_site_icons: e.currentTarget.checked })} /></div>
     <div class="item"><div><b>Blocked senders</b><span>Mail from them goes straight to Junk, on the mail server too.</span></div><a class="btn" href="/mail/blocklist">Manage</a></div>
     {#if rules}
       <details class="item col rules">

@@ -18,6 +18,8 @@ DEFAULTS = {
     "undo_seconds": None,       # None: use SEND_UNDO_SECONDS from .env
     "after_action": "next",     # after archive/trash/...: "next" conversation or back to "list"
     "load_images": False,       # load remote images in every message (through the image proxy)
+    "photos_gravatar": False,    # look contact pictures up on gravatar.com (sends a hash of the address)
+    "photos_site_icons": False,  # use a company's website icon for its addresses
     "mark_read": "open",        # "open" (immediately), "delay" (after 2s), "manual"
 }
 
@@ -44,7 +46,7 @@ def update(changes: dict) -> dict:
             value = str(value or "").replace("\r\n", "\n")[: LIMITS[key]]
             if key == "from_name":
                 value = " ".join(value.split())
-        elif key in ("signature_on_replies", "load_images"):
+        elif key in ("signature_on_replies", "load_images", "photos_gravatar", "photos_site_icons"):
             value = bool(value)
         elif key == "undo_seconds":
             if value in (None, ""):
