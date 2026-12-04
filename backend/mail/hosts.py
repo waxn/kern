@@ -16,6 +16,16 @@ class HostNotAllowed(ValueError):
     pass
 
 
+class HostUnresolvable(HostNotAllowed, OSError):
+    """The name lookup failed: a typo, or this server's network or DNS is down. Also an OSError,
+    so the mail worker treats it as a connection problem. ``temporary`` is True when the resolver
+    couldn't answer, False when it answered that there is no such name."""
+
+    def __init__(self, message: str, temporary: bool = False):
+        super().__init__(message)
+        self.temporary = temporary
+
+
 def local_allowed() -> bool:
     try:
         from accounts import site
@@ -35,8 +45,9 @@ def check(host: str, port: int) -> None:
         return
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except socket.gaierror:
-        raise HostNotAllowed(f"Couldn't find {host}. Check the spelling.") from None
+    except socket.gaierror as exc:
+        raise HostUnresolvable(f"Couldn't find {host} ({exc.strerror}). Check the spelling and the server's network.",
+                               temporary=exc.errno == socket.EAI_AGAIN) from None
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if not ip.is_global:

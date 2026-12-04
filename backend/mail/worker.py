@@ -12,13 +12,15 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from . import events, outbox
+from .hosts import HostUnresolvable
 from .imap.base import MailSender, MailServer, ServerError
 from .models import Folder, FolderRole, WorkerStatus
 from .sync import SyncEngine
 from .account import cfg as _mail_cfg
 
 log = logging.getLogger("kern.mail.worker")
-IDLE_SECONDS = 25 * 60  # re-issue IDLE before the 29-minute server timeout
+# Re-issue IDLE often: the server allows 29 minutes, but routers drop quiet connections much sooner.
+IDLE_SECONDS = 4 * 60
 
 
 _last_status: dict = {}  # per user: {"key", "at"}
@@ -84,6 +86,7 @@ class Worker:
         self.wake = threading.Event()
         self.stop = threading.Event()
         self.idle: IdleWatcher | None = None
+        self.unresolved_since: float | None = None  # monotonic time name lookups started failing
 
     def shutdown(self) -> None:
         """Stop soon (from another thread): ends the loop and any IDLE wait."""
@@ -152,10 +155,15 @@ class Worker:
             try:
                 set_status("connecting")
                 server = self.connect()
+                self.unresolved_since = None
                 WorkerStatus.objects.filter(pk=1).update(capabilities=sorted(server.capabilities))
                 backoff = 5
                 self.loop(server)
             except (ServerError, OSError) as exc:
+                if not (isinstance(exc, HostUnresolvable) and exc.temporary):
+                    self.unresolved_since = None
+                elif self.unresolved_since is None:
+                    self.unresolved_since = time.monotonic()
                 log.warning("worker connection error: %s", exc)
                 set_status("error", "Connection problem; retrying", error=str(exc))
                 self.stop.wait(backoff)

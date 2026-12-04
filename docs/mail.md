@@ -36,6 +36,8 @@ on the local network** (off by default, see Security).
 - **One worker per mailbox.** `manage.py mail_worker` runs a supervisor that keeps one sync
   thread per connected account, each running as that user, and restarts it when the account's
   settings change. Without Docker, run it next to `runserver`.
+- **After a power cut.** If DNS can't answer for any mailbox's server name for 10 minutes, the mail
+  service exits and Docker starts it fresh (`KERN_MAIL_DNS_RESTART_SECONDS`, `0` turns this off).
 - **New mail arrives in about a second.** The worker holds an IMAP IDLE connection on the
   Inbox; when the server reports new mail it fetches just that (pushed mail jumps ahead of a
   folder sweep that's in progress). The browser long-polls `/api/mail/changes?wait=20`: the

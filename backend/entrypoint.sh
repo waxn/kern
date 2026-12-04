@@ -41,6 +41,7 @@ rm -f "${KERN_DATA_DIR:-/data}/.write-test"
 
 if [ "${1:-}" = "mail-worker" ]; then
 	# The mail service (docker-compose.yml): the backend has already migrated everything.
+	export KERN_MAIL_DNS_RESTART_SECONDS="${KERN_MAIL_DNS_RESTART_SECONDS-600}"
 	exec python manage.py mail_worker
 fi
 if [ "${1:-}" = "ci-worker" ]; then

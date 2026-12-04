@@ -16,7 +16,9 @@ mix users. Hosts are checked again at every connect (mail/hosts.py).
 from __future__ import annotations
 
 import logging
+import os
 import threading
+import time
 
 from django.contrib.auth.models import User
 from django.db import connections
@@ -25,6 +27,10 @@ from kern import tenancy
 
 log = logging.getLogger("kern.mail.supervisor")
 SCAN_SECONDS = 15
+# After this long with no mailbox able to look up its server, the worker exits so that Docker starts a
+# fresh container: one started before the network was up (after a power cut) can be left without
+# working DNS. 0 = never; entrypoint.sh turns it on, since only there does something restart us.
+DNS_RESTART_ENV = "KERN_MAIL_DNS_RESTART_SECONDS"
 
 
 def wanted_version(user) -> int | None:
@@ -89,6 +95,14 @@ class Supervisor:
         self.threads: dict[int, UserThread] = {}
         self.stopping = threading.Event()
         self.factory = factory  # tests/demo: uid -> Worker
+        self.dns_restart_after = int(os.environ.get(DNS_RESTART_ENV) or 0)
+
+    def dns_stuck(self) -> bool:
+        """True when every mailbox's name lookups have been failing for dns_restart_after seconds."""
+        if not (self.dns_restart_after and self.threads):
+            return False
+        since = [getattr(t.worker, "unresolved_since", None) for t in self.threads.values()]
+        return all(s is not None and time.monotonic() - s >= self.dns_restart_after for s in since)
 
     def scan(self) -> None:
         seen = set()
@@ -121,6 +135,9 @@ class Supervisor:
                 self.scan()
             except Exception:  # noqa: BLE001
                 log.exception("mail supervisor scan failed")
+            if self.dns_stuck():
+                log.error("no mail server name has resolved for %s s; exiting to be restarted", self.dns_restart_after)
+                break
             self.stopping.wait(SCAN_SECONDS)
         self.stop_all()
 

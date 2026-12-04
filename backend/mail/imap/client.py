@@ -124,6 +124,18 @@ def parse_fetch(data: list, want_body: bool) -> list[tuple[int, list[str], datet
     return results
 
 
+def _keepalive(sock) -> None:
+    """Send TCP keepalives on a quiet connection (IDLE), so a router or NAT in between doesn't
+    forget it, and a connection that died anyway is noticed within minutes."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 30), ("TCP_KEEPCNT", 4)):
+            if hasattr(socket, name):  # not every system has all three
+                sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+    except OSError:
+        pass  # a nicety: never a reason to fail the sign-in
+
+
 class ImapClient:
     def __init__(self, host: str, port: int, username: str, password: str, *, verify_tls: bool = True,
                  timeout: float = 60, use_tls: bool = True):
@@ -138,6 +150,7 @@ class ImapClient:
                 self.conn = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=timeout)
             else:
                 self.conn = imaplib.IMAP4(host, port, timeout=timeout)
+            _keepalive(self.conn.sock)
             self.conn.login(username, password)
         except (imaplib.IMAP4.error, OSError) as exc:
             raise ServerError(f"IMAP connect/login failed: {exc}") from exc
