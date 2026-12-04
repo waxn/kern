@@ -552,6 +552,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                             right = swipeAction(swipeRightChoice, t, view, ::rowAction),
                                             left = swipeAction(swipeLeftChoice, t, view, ::rowAction),
                                             modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null), // the row folds itself away
+                                            scrolling = { listState.isScrollInProgress },
                                         ) {
                                             ThreadRow(t, me, h24, view,
                                                 onStar = { star(t) },

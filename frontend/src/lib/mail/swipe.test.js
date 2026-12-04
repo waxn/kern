@@ -62,6 +62,27 @@ describe('swipe', () => {
     expect(wrap.dataset.swipe || '').toBe('');
   });
 
+  it('a thumb arc that later drifts sideways stays a scroll', () => {
+    const onRight = vi.fn();
+    const { row } = setup({ onRight });
+    row.dispatchEvent(pointer('pointerdown', 10, 100));
+    row.dispatchEvent(pointer('pointermove', 25, 112));
+    row.dispatchEvent(pointer('pointermove', 200, 115));
+    row.dispatchEvent(pointer('pointerup', 200, 115));
+    expect(onRight).not.toHaveBeenCalled();
+  });
+
+  it('a cancelled touch runs nothing', () => {
+    vi.useFakeTimers();
+    const onRight = vi.fn();
+    const { row } = setup({ onRight });
+    row.dispatchEvent(pointer('pointerdown', 10, 100));
+    row.dispatchEvent(pointer('pointermove', 200, 100));
+    row.dispatchEvent(pointer('pointercancel', 200, 100));
+    vi.runAllTimers();
+    expect(onRight).not.toHaveBeenCalled();
+  });
+
   it('ignores the mouse', () => {
     const onRight = vi.fn();
     const { row } = setup({ onRight });

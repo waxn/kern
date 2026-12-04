@@ -13,9 +13,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,15 +41,21 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -63,9 +69,6 @@ import app.kern.data.MailAddr
 import app.kern.data.MailPackage
 import app.kern.ui.theme.KernColors
 import app.kern.ui.theme.kern
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -77,6 +80,9 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // Pieces of Kern Mail that follow the web app's rules exactly (frontend/src/lib/mail/format.js,
 // swipe.js, MessageCard.svelte), so a conversation reads the same on the phone and on the web.
@@ -292,13 +298,15 @@ internal class SwipeAction(val label: String, val icon: ImageVector, val color: 
  * Snooze opening its choices) slides back in.
  */
 @Composable
-internal fun SwipeRow(right: SwipeAction?, left: SwipeAction?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun SwipeRow(right: SwipeAction?, left: SwipeAction?, modifier: Modifier = Modifier, scrolling: () -> Boolean = { false }, content: @Composable () -> Unit) {
     val k = kern
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    val threshold = with(LocalDensity.current) { 92.dp.toPx() }
+    val minThreshold = with(LocalDensity.current) { 96.dp.toPx() }
+    val fling = with(LocalDensity.current) { 1000.dp.toPx() } // per second
     var dx by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableIntStateOf(1) }
+    val threshold by rememberUpdatedState(maxOf(minThreshold, width * 0.3f))
     var height by remember { mutableFloatStateOf(1f) } // 1 = full; folds to 0 before a leaving action runs
     val job = remember { arrayOfNulls<Job>(1) }
 
@@ -311,7 +319,7 @@ internal fun SwipeRow(right: SwipeAction?, left: SwipeAction?, modifier: Modifie
         view.performHapticFeedback(c)
     }
 
-    val drag = rememberDraggableState { d ->
+    fun drag(d: Float) {
         val next = dx + d
         val allowed = (next > 0 && right != null) || (next < 0 && left != null)
         val was = abs(dx) > threshold
@@ -322,11 +330,10 @@ internal fun SwipeRow(right: SwipeAction?, left: SwipeAction?, modifier: Modifie
 
     fun settle(velocity: Float) {
         val action = if (dx > 0) right else if (dx < 0) left else null
-        val flung = abs(velocity) > 1800f && sign(velocity) == sign(dx) && abs(dx) > threshold / 3
-        val go = action != null && (abs(dx) > threshold || flung)
+        val go = action != null && swipeFires(dx, velocity, threshold, fling)
         job[0] = scope.launch {
             if (go) {
-                if (flung && abs(dx) <= threshold) tick(true)
+                if (abs(dx) <= threshold) tick(true)
                 animate(dx, sign(dx) * width, initialVelocity = velocity, animationSpec = tween(170, easing = FastOutLinearInEasing)) { v, _ -> dx = v }
                 if (action.leaves) {
                     // The gap closes smoothly, then the list takes the row away.
@@ -345,8 +352,52 @@ internal fun SwipeRow(right: SwipeAction?, left: SwipeAction?, modifier: Modifie
         }
     }
 
+    // The gesture below outlives recompositions, so it reads the latest of these.
+    val onDrag by rememberUpdatedState(::drag)
+    val onRelease by rememberUpdatedState(::settle)
+    val enabled by rememberUpdatedState(right != null || left != null)
+    val isScrolling by rememberUpdatedState(scrolling)
+
     Box(
         modifier.fillMaxWidth().onSizeChanged { width = maxOf(1, it.width) }
+            // On the box that stays put, so the finger's travel isn't measured against the moving row.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // A touch that catches a moving list is for scrolling.
+                    if (!enabled || isScrolling()) return@awaitEachGesture
+                    val velocity = VelocityTracker()
+                    velocity.addPointerInputChange(down)
+                    var travel = Offset.Zero
+                    // Consume nothing until it's clearly a swipe, so the list can take the gesture.
+                    while (true) {
+                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                        if (!c.pressed || c.isConsumed) return@awaitEachGesture
+                        velocity.addPointerInputChange(c)
+                        travel += c.positionChange()
+                        val axis = swipeAxis(travel.x, travel.y, viewConfiguration.touchSlop)
+                        if (axis == SwipeAxis.SCROLL) return@awaitEachGesture
+                        if (axis == SwipeAxis.SWIPE) { c.consume(); break }
+                    }
+                    job[0]?.cancel()
+                    var released = false
+                    try {
+                        released = horizontalDrag(down.id) { c ->
+                            velocity.addPointerInputChange(c)
+                            onDrag(c.positionChange().x)
+                            c.consume()
+                        }
+                    } finally {
+                        // A gesture taken away from us springs back and runs nothing.
+                        if (released) {
+                            currentEvent.changes.firstOrNull { it.id == down.id }?.let { velocity.addPointerInputChange(it) }
+                            onRelease(velocity.calculateVelocity().x)
+                        } else {
+                            scope.launch { animate(dx, 0f) { v, _ -> dx = v } }.also { job[0] = it }
+                        }
+                    }
+                }
+            }
             .clipToBounds()
             .layout { m, c ->
                 val p = m.measure(c)
@@ -381,16 +432,7 @@ internal fun SwipeRow(right: SwipeAction?, left: SwipeAction?, modifier: Modifie
                 }
             }
         }
-        Box(
-            Modifier.offset { IntOffset(dx.roundToInt(), 0) }
-                .background(k.bg)
-                .draggable(
-                    drag, Orientation.Horizontal,
-                    enabled = right != null || left != null,
-                    onDragStarted = { job[0]?.cancel() },
-                    onDragStopped = { v -> settle(v) },
-                ),
-        ) { content() }
+        Box(Modifier.offset { IntOffset(dx.roundToInt(), 0) }.background(k.bg)) { content() }
     }
 }
 

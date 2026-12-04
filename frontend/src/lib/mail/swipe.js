@@ -2,7 +2,8 @@
 // Touch swipe on list rows: drag right past the threshold -> onRight, left ->
 // onLeft. Vertical scrolling is left alone (rows use touch-action: pan-y).
 
-const THRESHOLD = 90;
+const THRESHOLD = 120;
+const SLOP = 16; // sideways travel before a row starts to move
 
 export function swipe(node, opts) {
   let o = opts;
@@ -34,9 +35,13 @@ export function swipe(node, opts) {
     if (!tracking) return;
     const mx = e.clientX - x0;
     const my = e.clientY - y0;
-    if (horizontal === null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) {
-      horizontal = Math.abs(mx) > Math.abs(my) * 1.4;
-      if (horizontal) node.setPointerCapture?.(e.pointerId);
+    // A thumb scrolling in an arc is a scroll; only clearly sideways travel is a swipe.
+    if (horizontal === null) {
+      if (Math.abs(my) > 8 && Math.abs(mx) <= Math.abs(my) * 2) horizontal = false;
+      else if (Math.abs(mx) > SLOP && Math.abs(mx) > Math.abs(my) * 2) {
+        horizontal = true;
+        node.setPointerCapture?.(e.pointerId);
+      }
     }
     if (!horizontal) return;
     dx = mx;
@@ -56,6 +61,12 @@ export function swipe(node, opts) {
       set(0, true);
     }
   }
+  // The browser took the touch (to scroll, say): spring back and run nothing.
+  function cancel() {
+    if (!tracking) return;
+    tracking = false;
+    set(0, true);
+  }
   function click(e) {
     // Swallow the click that ends a swipe.
     if (horizontal && Math.abs(dx) > 8) {
@@ -67,7 +78,7 @@ export function swipe(node, opts) {
   node.addEventListener('pointerdown', down);
   node.addEventListener('pointermove', move);
   node.addEventListener('pointerup', up);
-  node.addEventListener('pointercancel', up);
+  node.addEventListener('pointercancel', cancel);
   node.addEventListener('click', click, true);
   return {
     update(next) {
@@ -77,7 +88,7 @@ export function swipe(node, opts) {
       node.removeEventListener('pointerdown', down);
       node.removeEventListener('pointermove', move);
       node.removeEventListener('pointerup', up);
-      node.removeEventListener('pointercancel', up);
+      node.removeEventListener('pointercancel', cancel);
       node.removeEventListener('click', click, true);
     },
   };
