@@ -8,7 +8,9 @@ import re
 import urllib.error
 import urllib.request
 
-from .models import Setting
+from kern import openrouter, tenancy
+
+from .models import Chat, Setting
 
 PROVIDERS = {
     "anthropic": {"label": "Anthropic (Claude)", "base_url": "", "model": "claude-opus-5-5"},
@@ -88,8 +90,33 @@ def config(app_slug: str | None = None) -> dict:
     return {
         "provider": provider,
         "model": cfg.get("model") or (PROVIDERS[provider]["model"] if provider else ""),
-        "base_url": cfg.get("base_url") or (PROVIDERS[provider]["base_url"] if provider else ""),
+        "base_url": cfg.get("base_url") or (provider_url(provider) if provider else ""),
     }
+
+
+# ------------------------------------------------------- provider URLs
+
+URLS_KEY = "ai_urls"
+
+
+def provider_url(provider: str) -> str:
+    """The address last saved for ``provider``, else its standard one."""
+    saved = _setting(URLS_KEY).get(provider)
+    if saved:
+        return saved
+    # Models saved before addresses were remembered per provider still carry theirs.
+    rows = [_setting("ai"), *(_setting("ai_models").get("items") or [])]
+    for row in rows:
+        if isinstance(row, dict) and row.get("provider") == provider and row.get("base_url"):
+            return row["base_url"]
+    return PROVIDERS.get(provider, {}).get("base_url", "")
+
+
+def remember_url(provider: str, base_url: str) -> None:
+    base = (base_url or "").strip().rstrip("/")[:500]
+    if provider not in PROVIDERS or provider == "anthropic" or not re.match(r"^https?://", base):
+        return
+    Setting.objects.update_or_create(key=URLS_KEY, defaults={"value": {**_setting(URLS_KEY), provider: base}})
 
 
 def public_config(app_slug: str | None = None) -> dict:
@@ -101,7 +128,7 @@ def public_config(app_slug: str | None = None) -> dict:
     out = {
         **cfg, "configured": ready, "has_key": bool(key), "key_hint": key[-4:] if len(key) > 8 else "",
         "web_search": ready,
-        "providers": {k: {**v, "needs_key": k in NEEDS_KEY} for k, v in PROVIDERS.items()},
+        "providers": {k: {**v, "base_url": provider_url(k), "needs_key": k in NEEDS_KEY} for k, v in PROVIDERS.items()},
     }
     if app_slug:
         out["inherited"] = not has_override(app_slug)
@@ -120,7 +147,7 @@ MODELS_KEY = "ai_models"
 
 
 def _entry(provider: str, model: str, base_url: str = "") -> dict:
-    return {"provider": provider, "model": model, "base_url": (base_url or PROVIDERS[provider]["base_url"]).rstrip("/")}
+    return {"provider": provider, "model": model, "base_url": (base_url or provider_url(provider)).rstrip("/")}
 
 
 def _eid(e: dict) -> str:
@@ -166,8 +193,8 @@ def all_models() -> list[dict]:
     ]
 
 
-def add_model(data: dict) -> None:
-    """Save a model to the list. The first one becomes the default; ``default`` makes this one the default."""
+def _form_entry(data: dict) -> dict:
+    """Validate the add/edit form; saves the typed key and address for the provider."""
     p = str(data.get("provider") or "").strip()
     if p not in PROVIDERS:
         raise AIError("Choose a provider first.")
@@ -181,6 +208,13 @@ def add_model(data: dict) -> None:
     key_val = str(data.get("api_key") or "").strip()
     if key_val:
         Setting.objects.update_or_create(key=_provider_secret_key(p), defaults={"value": {"api_key": key_val}})
+    remember_url(p, e["base_url"])
+    return e
+
+
+def add_model(data: dict) -> None:
+    """Save a model to the list. The first one becomes the default; ``default`` makes this one the default."""
+    e = _form_entry(data)
     d = default_entry()
     if d is None:
         _store_default(e)
@@ -188,6 +222,31 @@ def add_model(data: dict) -> None:
         _store_items([x for x in _saved_items() if _eid(x) != _eid(e)] + [e])
         if data.get("default"):
             make_default(_eid(e))
+
+
+def edit_model(entry_id: str, data: dict) -> None:
+    """Change a listed model in place. Chats that picked it follow the change."""
+    with tenancy.atomic():  # the user's own database
+        d = default_entry()
+        items = _saved_items()
+        old = next((x for x in ([d] if d else []) + items if _eid(x) == entry_id), None)
+        if old is None:
+            raise AIError("That model is not in your list any more.", 404)
+        # Resolve the chats first: one without its own address resolves through the provider's.
+        chats = [c for c in Chat.objects.exclude(ai_override={}) if _eid(config_for_chat(c.ai_override)) == entry_id]
+        e = _form_entry(data)
+        others = {_eid(x) for x in ([d] if d else []) + items} - {entry_id}
+        if _eid(e) in others:
+            raise AIError("That model is already in your list.", 409)
+        if d and _eid(d) == entry_id:
+            _store_default(e)
+            _store_items([x for x in items if _eid(x) != entry_id])
+        else:
+            _store_items([e if _eid(x) == entry_id else x for x in items])
+            if data.get("default"):
+                make_default(_eid(e))
+        for c in chats:
+            Chat.objects.filter(pk=c.pk).update(ai_override=e)
 
 
 def make_default(entry_id: str) -> None:
@@ -237,6 +296,8 @@ def save_config(data: dict, app_slug: str | None = None) -> dict:
     if new["base_url"] and not re.match(r"^https?://", new["base_url"]):
         raise AIError("The base URL must start with http:// or https://.")
     Setting.objects.update_or_create(key=key, defaults={"value": new})
+    if not app_slug:
+        remember_url(provider, new["base_url"])
     secret_key = _app_secret_key(app_slug) if app_slug else (_provider_secret_key(provider) if provider else None)
     if secret_key is None:
         return public_config(app_slug)
@@ -270,7 +331,7 @@ def config_for_chat(override: dict | None) -> dict:
     if p == base["provider"]:
         return {"provider": p, "model": o.get("model") or base["model"], "base_url": o.get("base_url") or base["base_url"]}
     d = PROVIDERS.get(p, {"model": "", "base_url": ""})
-    return {"provider": p, "model": o.get("model") or d["model"], "base_url": o.get("base_url") or d["base_url"]}
+    return {"provider": p, "model": o.get("model") or d["model"], "base_url": o.get("base_url") or provider_url(p)}
 
 
 def chat_override(data: dict | None) -> dict:
@@ -309,14 +370,14 @@ def list_models(provider: str, base_url: str = "", key_value: str = "", app_slug
         url = "https://api.anthropic.com/v1/models?limit=1000"
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
     else:
-        base = (base_url or PROVIDERS[provider]["base_url"]).strip().rstrip("/")
+        base = (base_url or provider_url(provider)).strip().rstrip("/")
         if not base:
             raise AIError("Enter the base URL first.")
         if not re.match(r"^https?://", base):
             raise AIError("The base URL must start with http:// or https://.")
         url = base + "/models"
         headers = {"Authorization": f"Bearer {key}"} if key else {}
-    req = urllib.request.Request(url, headers={"Accept": "application/json", **headers})
+    req = urllib.request.Request(url, headers={"Accept": "application/json", **headers, **openrouter.headers(url)})
     try:
         with urllib.request.urlopen(req, timeout=15) as res:
             data = json.loads(res.read().decode())
@@ -396,7 +457,7 @@ def _openai_compatible(cfg: dict, key: str, system: str, prompt: str) -> str:
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
         "max_tokens": MAX_TOKENS,
     }).encode()
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", **openrouter.headers(cfg["base_url"])}
     if key:
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(cfg["base_url"] + "/chat/completions", data=body, headers=headers, method="POST")

@@ -24,7 +24,10 @@ export function openAttachment(list, a) {
     });
     return;
   }
-  const items = list.filter((x) => x.preview && !isMedia(x));
+  // Everything that isn't played opens in the viewer; no dedicated viewer means the generic one.
+  list = list.map((x) => ({ ...x, preview: x.preview || 'file' }));
+  a = { ...a, preview: a.preview || 'file' };
+  const items = list.filter((x) => !isMedia(x));
   ui.viewer = {
     index: Math.max(0, items.findIndex((x) => x.id === a.id && x.messageId === a.messageId)),
     items: items.map((x) => ({

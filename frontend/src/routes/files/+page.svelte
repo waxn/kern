@@ -4,7 +4,6 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, qs } from '#lib/api.ts';
-	import FilePreview from '#lib/components/FilePreview.svelte';
 	import { fileKind, isMedia } from '#lib/files/kind.ts';
 	import { player } from '#lib/files/player.svelte.ts';
 	import { open } from '#lib/state/tabs.ts';
@@ -19,7 +18,6 @@
 	let q = $state('');
 	let type = $state('');
 	let view = $state<'grid' | 'list'>('grid');
-	let preview = $state<F | null>(null);
 	let picker = $state<HTMLInputElement>();
 	let unusedOnly = $state(false);
 	let dropping = $state(false);
@@ -83,7 +81,7 @@
 		try {
 			const f = await api.post<F>('/library/new', { name: /\.[a-z0-9]+$/i.test(name) ? name : `${name}.${kind}`, content: '', folder: cur || null });
 			await load();
-			preview = f;
+			ui.openFile(f, load);
 		} catch (e) {
 			ui.error(e);
 		}
@@ -160,7 +158,7 @@
 	/** Media plays in the app-wide player (keeps going while you browse); everything else opens a viewer. */
 	function openFile(f: F) {
 		if (isMedia(f)) player.open(f);
-		else preview = f;
+		else ui.openFile(f, load);
 	}
 
 	function dropOnFolder(e: DragEvent, id: string | null) {
@@ -272,7 +270,6 @@
 	{#if dropping}<div class="dropmsg"><Upload size={20} />Drop to upload{here ? ` to ${here.name}` : ''}</div>{/if}
 </div>
 
-{#if preview}<FilePreview file={preview} onclose={() => (preview = null)} onchange={load} />{/if}
 
 <style>
 	.wide { max-width: 1100px; }

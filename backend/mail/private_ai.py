@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 
-from kern import secretbox, tenancy
+from kern import openrouter, secretbox, tenancy
 
 from .models import Preferences
 
@@ -213,7 +213,7 @@ def configure(data: dict) -> dict:
 
 
 def _request(c: dict, path: str, payload: dict | None, timeout: float) -> dict:
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    headers = {"Content-Type": "application/json", "Accept": "application/json", **openrouter.headers(c["base_url"])}
     key = _api_key(c)
     if key:
         headers["Authorization"] = f"Bearer {key}"

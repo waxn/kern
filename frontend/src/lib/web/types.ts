@@ -56,3 +56,13 @@ export function priceDirection(c: Change | Record<string, never> | null | undefi
 	if (!c || !('type' in c) || c.type !== 'price') return '';
 	return c.new.amount < c.old.amount ? 'down' : 'up';
 }
+
+/** Linked pages saved with a bookmark, a few layers deep (see backend/notes/crawl.py). */
+export interface Crawl {
+	depth: number; status: '' | 'running' | 'done' | 'error'; pages: number;
+	progress: { done?: number; failed?: number; queued?: number; skipped?: number; depth?: number; current?: string; bytes?: number; error?: string };
+}
+export interface SavedPage {
+	id: number; parent: number | null; depth: number; url: string; title: string; status: 'done' | 'error'; error: string; size: number; created_at: string;
+}
+export const DEPTHS: [number, string][] = [[0, 'Only this page'], [1, '+ pages it links to'], [2, '+ 2 layers of links'], [3, '+ 3 layers of links']];

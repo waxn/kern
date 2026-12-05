@@ -3,7 +3,9 @@
 	import type { Block } from '#lib/types.ts';
 	import Self from './StaticBlocks.svelte';
 
-	let { blocks, parent = null }: { blocks: Block[]; parent?: string | null } = $props();
+	let { blocks, parent = null, level = 0 }: { blocks: Block[]; parent?: string | null; level?: number } = $props();
+	// Nested bullets change shape by depth, the same as in the editor.
+	const BULLETS = ['•', '◦', '∙'];
 	let kids = $derived(blocks.filter((b) => (b.parent ?? null) === parent).sort((a, b) => a.position - b.position));
 
 	function math(node: HTMLElement, _v: string) {
@@ -15,7 +17,8 @@
 {#each kids as b, i (b.id)}
 	<div class="sb t-{b.type}">
 		<div class="line">
-			{#if b.type === 'bullet' || b.type === 'toggle'}<span class="mk">•</span>
+			{#if b.type === 'bullet'}<span class="mk">{BULLETS[level % 3]}</span>
+			{:else if b.type === 'toggle'}<span class="mk">•</span>
 			{:else if b.type === 'numbered'}<span class="mk">{kids.slice(0, i + 1).filter((k) => k.type === 'numbered').length}.</span>
 			{:else if b.type === 'todo'}<span class="mk">{b.props.checked ? '☑' : '☐'}</span>
 			{:else if b.type === 'callout'}<span class="mk">{b.props.icon ?? '💡'}</span>{/if}
@@ -29,7 +32,7 @@
 			{:else if b.type === 'embed' || b.type === 'database'}<span class="faint">[{b.type === 'embed' ? 'embedded content' : 'database view'}]</span>
 			{:else}<div class="rt txt" use:math={b.html}>{@html b.html || '&nbsp;'}</div>{/if}
 		</div>
-		<div class="kids"><Self {blocks} parent={b.id} /></div>
+		<div class="kids"><Self {blocks} parent={b.id} level={level + (b.type === 'bullet' ? 1 : 0)} /></div>
 	</div>
 {/each}
 

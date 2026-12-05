@@ -12,7 +12,9 @@
 	import { mod } from '#lib/util.ts';
 	import type { FileRef } from './kind.ts';
 
-	let { file, onsaved }: { file: FileRef; onsaved?: () => void } = $props();
+	// embedded: shown inside a page (a file block), so it only takes keys while focus is inside it.
+	let { file, onsaved, embedded = false }: { file: FileRef; onsaved?: () => void; embedded?: boolean } = $props();
+	let rootEl = $state<HTMLElement>();
 
 	interface Annot { id: string; page: number; kind: 'highlight' | 'note'; color: string; rects: number[][]; text: string; note: string; created_at: string }
 	type Part = { page: number; rects: number[][]; text: string };
@@ -173,6 +175,7 @@
 	}
 
 	function keydown(e: KeyboardEvent) {
+		if (embedded && !rootEl?.contains(document.activeElement)) return;
 		if (mod(e) && e.key.toLowerCase() === 'f') {
 			e.preventDefault();
 			searchInput?.focus();
@@ -481,7 +484,7 @@
 <svelte:window onkeydown={keydown} />
 <svelte:document onselectionchange={() => sel && getSelection()?.isCollapsed && (sel = null)} />
 
-<div class="pdf">
+<div class="pdf" bind:this={rootEl} tabindex="-1">
 	<div class="tools">
 		<button class="icon-btn" class:on={side === 'pages'} title="Pages" onclick={() => (side = side === 'pages' ? null : 'pages')}><PanelLeft size={15} /></button>
 		<button class="icon-btn notes-btn" class:on={side === 'notes'} title="Highlights and notes" onclick={() => (side = side === 'notes' ? null : 'notes')}><StickyNote size={15} />{#if notesCount}<span class="count">{notesCount}</span>{/if}</button>

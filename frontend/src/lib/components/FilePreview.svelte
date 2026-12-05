@@ -1,8 +1,11 @@
 <script lang="ts">
-	/* Opens a file in the right viewer: images full-bleed; PDFs, text/Markdown/code and Word
-	   documents in a themed sheet; audio and video hand off to the app-wide player. */
+	/* Kern's file viewer, for every kind of file: images full-bleed (click to zoom); PDFs,
+	   text/Markdown/code, HTML pages, Word, Excel and PowerPoint in a themed sheet; anything else
+	   in GenericViewer (archives, OpenDocument, RTF, text, or an info card); audio and video hand
+	   off to the app-wide player. Open it from anywhere with ui.openFile(). */
 	import { Download, FileText, X } from '@lucide/svelte';
 	import DocxViewer from '#lib/files/DocxViewer.svelte';
+	import GenericViewer from '#lib/files/GenericViewer.svelte';
 	import OfficeViewer from '#lib/files/OfficeViewer.svelte';
 	import HtmlView from '#lib/files/HtmlView.svelte';
 	import PdfViewer from '#lib/files/PdfViewer.svelte';
@@ -15,7 +18,8 @@
 	let { file, onclose, onchange }: { file: FileRef; onclose: () => void; onchange?: () => void } = $props();
 	let kind = $derived(fileKind(file));
 	let dirty = $state(false);
-	let sheet = $derived(['pdf', 'markdown', 'text', 'docx', 'sheet', 'slides', 'office'].includes(kind));
+	let sheet = $derived(kind !== 'image');
+	let zoom = $state(false);
 	// CSV and TSV open as a table, with the text (editable) a click away, like HTML.
 	let isTable = $derived(kind === 'text' && ['csv', 'tsv'].includes(extOf(file.name)));
 	let tableMode = $state<'table' | 'text'>('table');
@@ -80,13 +84,7 @@
 					{:else if kind === 'markdown' || kind === 'text'}<TextEditor {file} bind:dirty onsaved={onchange} />
 					{:else if kind === 'sheet' || kind === 'slides'}<OfficeViewer {file} />
 					{:else if kind === 'docx'}<DocxViewer {file} />
-					{:else}
-						<div class="none">
-							<b>This document can't be shown here</b>
-							<p class="faint">Kern can open PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, Markdown, text and code files. Older .doc, .xls and .ppt files, and OpenDocument files, can only be downloaded and opened in another app.</p>
-							<a class="btn primary" href={file.url} download={file.name}><Download size={14} />Download</a>
-						</div>
-					{/if}
+					{:else}<GenericViewer {file} />{/if}
 				</div>
 			</div>
 		{:else}
@@ -96,9 +94,9 @@
 				<button class="icon-btn" title="Close (Esc)" onclick={close}><X size={16} /></button>
 			</div>
 			<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-			<div class="stage" onclick={(e) => e.target === e.currentTarget && close()}>
-				{#if kind === 'image'}<img src={file.url} alt={file.name} />
-				{:else}<div class="none dark"><p>No preview for this file type.</p><a class="btn primary" href={file.url} download={file.name}><Download size={14} />Download</a></div>{/if}
+			<div class="stage" class:zoom onclick={(e) => e.target === e.currentTarget && close()}>
+				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+				<img src={file.url} alt={file.name} title={zoom ? 'Fit to screen' : 'Actual size'} onclick={() => (zoom = !zoom)} />
 			</div>
 		{/if}
 	</div>
@@ -123,8 +121,8 @@
 	.bar span { flex: 1; }
 	.bar :global(.icon-btn) { color: #ddd; }
 	.stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 20px 20px; }
-	img { max-width: 100%; max-height: 100%; border-radius: 4px; }
-	.none { max-width: 460px; margin: 60px auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-	.none.dark { color: #ddd; }
+	img { max-width: 100%; max-height: 100%; border-radius: 4px; cursor: zoom-in; }
+	.stage.zoom { display: block; overflow: auto; text-align: center; }
+	.stage.zoom img { max-width: none; max-height: none; cursor: zoom-out; }
 	@media (max-width: 700px) { .overlay.sheet { padding: 0; } .panel { border-radius: 0; } }
 </style>

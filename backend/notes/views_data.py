@@ -78,6 +78,10 @@ def file_detail(request, file_id):
         from .views_files import delete_version_files
         path = a.file.path if a.file else None
         delete_version_files(a)
+        from . import snapshot
+        snapshot.remove(f"f{a.id}")  # its page view (an HTML file shown as a page)
+        from .views_files import remove_page_cache
+        remove_page_cache(a.id)
         a.delete()
         if path and os.path.exists(path):
             os.remove(path)
@@ -402,6 +406,11 @@ def ai_saved(request):
 
 
 @api_view(["POST"])
+def ai_saved_edit(request):
+    return _ai_action(lambda: ai_mod.edit_model(str(request.data.get("id") or ""), request.data))
+
+
+@api_view(["POST"])
 def ai_saved_default(request):
     return _ai_action(lambda: ai_mod.make_default(str(request.data.get("id") or "")))
 
@@ -426,6 +435,7 @@ def ai_models(request):
         )
     except ai_mod.AIError as e:
         return _ai_error(e)
+    ai_mod.remember_url(str(request.data.get("provider") or ""), str(request.data.get("base_url") or ""))
     return Response({"models": models})
 
 

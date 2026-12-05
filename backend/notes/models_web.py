@@ -79,6 +79,13 @@ class WebArchive(models.Model):
     last_changed_at = models.DateTimeField(null=True, blank=True)
     unseen_changes = models.PositiveIntegerField(default=0)
 
+    # Archiving linked pages too, like a web archive crawl (see notes/crawl.py): how many layers
+    # of links below the bookmark to save (0: only the bookmark), and how the last run went.
+    crawl_depth = models.PositiveSmallIntegerField(default=0)
+    crawl_status = models.CharField(max_length=16, blank=True, default="")  # "", running, done, error
+    # While running: {"done", "queued", "depth", "current"}; afterwards: {"done", "failed", "skipped"}
+    crawl_progress = models.JSONField(default=dict, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     last_viewed_at = models.DateTimeField(null=True, blank=True)
@@ -111,3 +118,26 @@ class WebSnapshot(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+
+
+class WebPage(models.Model):
+    """A page linked from a bookmark (or from another such page), saved with it like the bookmark itself.
+
+    All pages of one bookmark share an asset folder, ``MEDIA_ROOT/web-pages/c<bookmark>/``.
+    """
+
+    archive = models.ForeignKey(WebArchive, on_delete=models.CASCADE, related_name="pages")
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="children")
+    depth = models.PositiveSmallIntegerField(default=1)  # 1: linked from the bookmark itself
+    url = models.URLField(max_length=2048)  # the link as found (normalised)
+    final_url = models.URLField(max_length=2048, blank=True, default="")  # after redirects
+    title = models.CharField(max_length=500, blank=True, default="")
+    html = models.TextField(blank=True, default="")
+    text = models.TextField(blank=True, default="")
+    size = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=16, default="done")  # done, error
+    error = models.CharField(max_length=500, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["depth", "id"]

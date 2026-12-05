@@ -252,7 +252,7 @@
 				{#each versions as v (v.id)}
 					<div class="ver">
 						<div class="vmeta"><span>{new Date(v.created_at).toLocaleString()}</span><span class="faint">{fileSize(v.size)}{v.reason === 'restore' ? ' · before restore' : ''}</span></div>
-						<a class="icon-btn" href={v.url} target="_blank" rel="noopener" title="Open this version"><Eye size={14} /></a>
+						<button class="icon-btn" title="Open this version" onclick={() => ui.openFile({ url: v.url, name: `${file.name} (${new Date(v.created_at).toLocaleString()})`.replace(/(\.[^.\s(]+) \((.*)\)$/, ' ($2)$1'), mime: file.mime, size: v.size })}><Eye size={14} /></button>
 						<button class="icon-btn" title="Restore this version" onclick={() => restore(v)}><RotateCcw size={14} /></button>
 					</div>
 				{:else}<p class="faint small">No earlier versions yet.</p>{/each}

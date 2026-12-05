@@ -1167,7 +1167,7 @@ def suggest(request):
 def settings_view(request):
     from . import ai as ai_mod
 
-    private = {"ai", "ai_models", "git_auth"}  # managed by /api/ai/config and /api/git/config
+    private = {"ai", "ai_models", "ai_urls", "git_auth"}  # managed by /api/ai/config and /api/git/config
     if request.method == "PATCH":
         if not isinstance(request.data, dict):
             return bad("Expected an object.")

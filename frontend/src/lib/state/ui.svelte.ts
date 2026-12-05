@@ -25,6 +25,9 @@ interface ConfirmOptions {
 	danger?: boolean;
 }
 
+/** A file in Kern's viewer; `back` is what closing it returns to (an archive it was opened from). */
+interface Preview { file: import('../files/kind.ts').FileRef; onchange?: () => void; back?: Preview }
+
 class UI {
 	searchOpen = $state(false);
 	searchQuery = $state('');
@@ -37,7 +40,14 @@ class UI {
 	capturingShortcut = $state(false);
 	/** The flashcard editor dialog: an existing note, or initial values for a new one. */
 	cardEditor = $state<{ note?: import('../types.ts').Note; init?: Partial<import('../types.ts').Note>; onsaved?: () => void } | null>(null);
+	/** The file open in Kern's viewer (mounted once in AppShell), from anywhere in the app. */
+	preview = $state<Preview | null>(null);
 	private seq = 0;
+
+	/** Show a file in Kern's own viewer (audio and video go to the app-wide player) instead of the browser's. */
+	openFile(file: import('../files/kind.ts').FileRef, onchange?: () => void) {
+		this.preview = { file, onchange };
+	}
 
 	openSearch(query = '') {
 		this.searchQuery = query;

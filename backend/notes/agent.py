@@ -8,7 +8,7 @@ import json
 import uuid
 
 from django.db import transaction
-from kern import tenancy
+from kern import openrouter, tenancy
 from django.db.models import Max
 from django.utils import timezone
 
@@ -894,7 +894,8 @@ def _openai_loop(cfg: dict, run: Run, state: dict):
         system = SYSTEM + (MAIL_NO_WEB if run.mail_seen else WEB_KERN)
         body = json.dumps({"model": cfg["model"], "messages": [{"role": "system", "content": system}, *messages],
                            "tools": tools, "max_tokens": ai.MAX_TOKENS}).encode()
-        headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})}
+        headers = {"Content-Type": "application/json", **openrouter.headers(cfg["base_url"]),
+                   **({"Authorization": f"Bearer {key}"} if key else {})}
         req = urllib.request.Request(cfg["base_url"] + "/chat/completions", data=body, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=300) as res:

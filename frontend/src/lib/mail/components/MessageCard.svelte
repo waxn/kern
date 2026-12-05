@@ -22,7 +22,8 @@
         (recipients.length > 3 ? ` +${recipients.length - 3}` : '')
       : '',
   );
-  const files = $derived(m.attachments.filter((a) => !a.inline));
+  // Files the server has no dedicated viewer for ("preview": null) open in Kern's generic viewer.
+  const files = $derived(m.attachments.filter((a) => !a.inline).map((a) => ({ ...a, preview: a.preview || 'file' })));
   const showRisk = $derived(m.risk.level === 'medium' || m.risk.level === 'high');
 
   const fileItems = $derived(files.map((a) => ({ ...a, messageId: m.id, risk: m.risk.level })));

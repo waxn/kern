@@ -57,8 +57,8 @@ CSS_IMPORT = re.compile(r"""@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?\
 
 
 class Budget:
-    def __init__(self):
-        self.deadline = time.monotonic() + TIME_BUDGET
+    def __init__(self, seconds: float = TIME_BUDGET):
+        self.deadline = time.monotonic() + seconds
         self.bytes = 0
         self.count = 0
 
@@ -146,11 +146,19 @@ def best_from_srcset(srcset: str, base: str) -> str | None:
 
 
 class Snapshot:
-    def __init__(self, archive_id, page_url: str):
+    """keep=True adds to the folder instead of starting it afresh, and reuses assets already in it:
+    the pages of one crawl share a folder, so a site's stylesheets' fonts and images are saved once.
+    seconds and max_bytes bound this one capture (crawled pages get less than a bookmark)."""
+
+    def __init__(self, archive_id, page_url: str, keep: bool = False, seconds: float = TIME_BUDGET,
+                 max_bytes: int = MAX_TOTAL):
         self.dir = os.path.join(str(tenancy.media_root()), FOLDER, str(archive_id))
         self.url_prefix = f"{settings.MEDIA_URL}{FOLDER}/{archive_id}/"
         self.base = page_url
-        self.budget = Budget()
+        self.keep = keep
+        self.max_bytes = max_bytes
+        self.budget = Budget(seconds)
+        self.have: dict[str, str] = {}  # asset files already in the folder, by name stem
         self.assets: dict[str, str] = {}  # remote url -> local url (or data: uri)
         self.wanted: set[str] = set()
         self.styles: dict[str, str] = {}  # stylesheet url -> rewritten css (filled later)
@@ -208,9 +216,13 @@ class Snapshot:
                         if imp not in self.styles:
                             pending.append((imp, d + 1))
 
+    def fetch(self, url: str, accept: str, limit: int):
+        """Where the page's stylesheets and assets come from (the web; a subclass may look elsewhere)."""
+        return fetch(url, accept, limit, self.budget)
+
     def _get_css(self, url):
         try:
-            _final, ctype, data, _h = fetch(url, "text/css,*/*;q=0.1", MAX_CSS, self.budget)
+            _final, ctype, data, _h = self.fetch(url, "text/css,*/*;q=0.1", MAX_CSS)
         except Exception:
             return None
         if ctype not in ("text/css", "text/plain", ""):
@@ -220,6 +232,7 @@ class Snapshot:
     def fetch_assets(self):
         urls = list(self.wanted)[:MAX_ASSETS]
         os.makedirs(self.dir, exist_ok=True)
+        self.have = {n.split(".", 1)[0]: n for n in os.listdir(self.dir)} if self.keep else {}
         with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
             futures = {pool.submit(self._get_asset, u): u for u in urls}
             for f in concurrent.futures.as_completed(futures):
@@ -228,14 +241,17 @@ class Snapshot:
                     self.assets[futures[f]] = local
 
     def _get_asset(self, url):
-        if self.budget.left() <= 0 or self.budget.bytes > MAX_TOTAL:
+        stem = hashlib.sha1(url.encode()).hexdigest()[:20]
+        if stem in self.have:  # saved by an earlier page of the same crawl
+            return self.url_prefix + self.have[stem]
+        if self.budget.left() <= 0 or self.budget.bytes > self.max_bytes:
             return None
         try:
-            final, ctype, data, _h = fetch(url, "image/*,font/*,*/*;q=0.1", MAX_ASSET, self.budget)
+            final, ctype, data, _h = self.fetch(url, "image/*,font/*,*/*;q=0.1", MAX_ASSET)
         except Exception:
             return None
         self.budget.bytes += len(data)
-        if self.budget.bytes > MAX_TOTAL:
+        if self.budget.bytes > self.max_bytes:
             return None
         if ctype == "image/svg+xml":
             # Inline: an SVG file served from Kern's own address could run scripts if opened directly.
@@ -246,14 +262,15 @@ class Snapshot:
             ext = m.group(1).lower() if m else None
         if not ext:
             return None
-        name = hashlib.sha1(url.encode()).hexdigest()[:20] + "." + ext
+        name = stem + "." + ext
         with open(os.path.join(self.dir, name), "wb") as f:
             f.write(data)
         return self.url_prefix + name
 
     # ------------------------------------------------------------- run
     def build(self, page: str) -> str:
-        shutil.rmtree(self.dir, ignore_errors=True)
+        if not self.keep:
+            shutil.rmtree(self.dir, ignore_errors=True)
         collector = _Pass(self, collect=True)
         collector.feed(page)
         collector.close()

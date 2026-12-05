@@ -1100,7 +1100,7 @@ blockquote{{border-left:3px solid #ccc;margin:.6em 0;padding-left:1em;color:#555
 code{{font-family:ui-monospace,Menlo,monospace;font-size:.9em;background:#f5f3ef;padding:1px 4px;border-radius:3px}} pre code{{background:none;padding:0}}
 table{{border-collapse:collapse;margin:.8em 0}} td,th{{border:1px solid #ddd;padding:5px 9px;text-align:left}} th{{background:#f5f3ef}}
 img,video{{max-width:100%;border-radius:6px}} figcaption{{color:#777;font-size:.85em}} .callout{{display:flex;gap:.6em;background:#f5f3ef;padding:10px 14px;border-radius:6px;margin:.6em 0}}
-ul.todo{{list-style:none;padding-left:1.2em}} .kids{{margin-left:1.5em}} .embed{{color:#888;font-style:italic}} .synced{{border:1px solid #e3c9a0;border-radius:6px;padding:4px 10px}}
+ul.todo{{list-style:none;padding-left:1.2em}} ul ul ul:not(.todo){{list-style-type:disc}} ul ul ul:not(.todo)>li::marker{{font-size:.75em}} ul ul ul ul:not(.todo)>li::marker{{font-size:1em}} ul ul ul ul ul:not(.todo){{list-style-type:circle}} .kids{{margin-left:1.5em}} .embed{{color:#888;font-style:italic}} .synced{{border:1px solid #e3c9a0;border-radius:6px;padding:4px 10px}}
 a{{color:#a0621a}} mark{{background:#fde68a}} @media print{{body{{margin:0}} a{{color:inherit}}}}
 </style>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'">

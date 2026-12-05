@@ -18,6 +18,7 @@
 	import { ai } from '#lib/ai/ai.svelte.ts';
 	import IntelPopup from '#lib/ai/IntelPopup.svelte';
 	import MediaPlayer from '#lib/files/MediaPlayer.svelte';
+	import FilePreview from '#lib/components/FilePreview.svelte';
 	import { flushAll, syncPending } from '#lib/editor/doc.svelte.ts';
 	import { CloudOff } from '@lucide/svelte';
 	import { counts } from '#lib/learn/util.svelte.ts';
@@ -162,6 +163,9 @@
 <ConfirmDialog />
 {#if ui.cardEditor}<CardEditor />{/if}
 {#if ai.popupOpen}<IntelPopup />{/if}
+{#if ui.preview}
+	{#key ui.preview}<FilePreview file={ui.preview.file} onchange={ui.preview.onchange} onclose={() => (ui.preview = ui.preview?.back ?? null)} />{/key}
+{/if}
 <MediaPlayer />
 <Toasts />
 

@@ -7,6 +7,7 @@
   import DocxViewer from '#lib/files/DocxViewer.svelte';
   import PdfViewer from '#lib/files/PdfViewer.svelte';
   import OfficeViewer from '#lib/files/OfficeViewer.svelte';
+  import GenericViewer from '#lib/files/GenericViewer.svelte';
   import { ui } from '../state.svelte.js';
   import { bytes } from '../format.js';
   import { trapFocus } from '../focus.js';
@@ -74,6 +75,7 @@
           {:else if item.preview === 'html'}<HtmlPreview messageId={item.messageId} id={item.id} risky={item.risk === 'high'} />
           {:else if item.preview === 'docx'}<DocxViewer {file} />
           {:else if item.preview === 'sheet' || item.preview === 'slides'}<OfficeViewer file={{ ...file, name: item.name }} />
+          {:else if item.preview === 'file'}<GenericViewer {file} />
           {:else}<TextPreview url={item.href} name={item.name} />{/if}
         </div>
       {/if}

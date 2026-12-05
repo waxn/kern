@@ -5,6 +5,7 @@ import posixpath
 import re
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from django.conf import settings
 from django.core.files import File
@@ -18,7 +19,7 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.response import Response
 
-from .models import Attachment, AttachmentVersion, FileAnnotation
+from .models import Attachment, AttachmentVersion, FileAnnotation, FileFolder
 from .views import as_uuid, attachment_json, bad
 
 MAX_EDIT_BYTES = 20 * 1024 * 1024
@@ -293,5 +294,101 @@ def serve_media(request, path):
     r["Accept-Ranges"] = "bytes"
     r["Last-Modified"] = http_date(stat.st_mtime)
     # Text files can now be edited in place under the same URL, so revalidate instead of caching forever.
+    r["Cache-Control"] = "private, no-cache"
+    return r
+
+
+# ------------------------------------------------------------------ HTML files as pages
+
+FILES_HOST = "kern-files.invalid"
+
+
+def _folder_files(folder, limit: int = 3000) -> dict[str, tuple[str, str, int]]:
+    """Every file under a folder in Files, by its path relative to it: (path on disk, type, size).
+    Read here, on the request's thread: the snapshot fetches on worker threads, away from the database."""
+    out: dict[str, tuple[str, str, int]] = {}
+    todo = [(folder, "")]
+    while todo and len(out) < limit:
+        f, prefix = todo.pop()
+        for a in Attachment.objects.filter(folder=f).only("file", "name", "mime", "size")[:limit]:
+            if a.file:
+                out[prefix + a.name] = (a.file.path, a.mime or mimetypes.guess_type(a.name)[0] or "", a.size)
+        todo.extend((sub, prefix + sub.name + "/") for sub in FileFolder.objects.filter(parent=f))
+    return out
+
+
+def _file_snapshot_class():
+    from . import snapshot
+
+    class FileSnapshot(snapshot.Snapshot):
+        """A snapshot of an HTML file in Files: its relative stylesheets and images come from the
+        file's own folder in Files, anything on the web is fetched (and inlined) like a bookmark's."""
+
+        def __init__(self, a: Attachment, key: str):
+            super().__init__(key, f"https://{FILES_HOST}/{a.name}")
+            self.files = _folder_files(a.folder)
+
+        def fetch(self, url, accept, limit):
+            p = urlparse(url)
+            if p.hostname != FILES_HOST:
+                return super().fetch(url, accept, limit)
+            found = self.files.get(unquote(p.path.lstrip("/")))
+            if not found or found[2] > limit:
+                raise ValueError("not found")
+            with open(found[0], "rb") as fh:
+                data = fh.read(limit + 1)
+            ctype = found[1].split(";")[0].strip().lower()
+            return url, ctype, data, ctype
+
+    return FileSnapshot
+
+
+def page_cache_dir() -> str:
+    return os.path.join(str(tenancy.data_dir()), "cache", "file-pages")
+
+
+def remove_page_cache(file_id) -> None:
+    d = page_cache_dir()
+    if os.path.isdir(d):
+        for name in os.listdir(d):
+            if name.startswith(f"{file_id}-"):
+                os.remove(os.path.join(d, name))
+
+
+def file_page(request, file_id):
+    """An HTML file shown as a page: styles, images and fonts it links to are inlined (from its folder
+    in Files, or the web), scripts and everything active removed, served sandboxed like a saved bookmark.
+    The result is cached until the file changes."""
+    import hashlib
+
+    from . import snapshot
+    from .views_web import FILE_PAGE_CSP, _serve_page
+    if request.method != "GET":
+        raise Http404
+    a = get_attachment(file_id)
+    if a.size > snapshot.MAX_HTML:
+        return HttpResponse("This page is too large to show.", status=413, content_type="text/plain")
+    key = f"f{a.id}"
+    # The rendered page is cached outside media: nothing HTML is ever served as a file from Kern's origin.
+    cache_dir = page_cache_dir()
+    stamp = hashlib.sha1(f"{marker(a)}:{a.size}".encode()).hexdigest()
+    cached = os.path.join(cache_dir, f"{a.id}-{stamp[:16]}.htm")
+    if os.path.exists(cached):
+        with open(cached, encoding="utf-8") as fh:
+            html = fh.read()
+    else:
+        with a.file.open("rb") as fh:
+            raw = fh.read(snapshot.MAX_HTML)
+        page = snapshot.decode_html(raw, a.mime or "text/html")
+        html = _file_snapshot_class()(a, key).build(page)
+        # Links to sibling files can't be followed from the sandboxed page: make them inert.
+        html = re.sub(r'href="https://' + re.escape(FILES_HOST) + r'/[^"]*"', 'href="#"', html)
+        from .crawl import strip_targets
+        html = strip_targets(html)
+        os.makedirs(cache_dir, exist_ok=True)
+        remove_page_cache(a.id)
+        with open(cached, "w", encoding="utf-8") as fh:
+            fh.write(html)
+    r = _serve_page(html, key, csp=FILE_PAGE_CSP)
     r["Cache-Control"] = "private, no-cache"
     return r

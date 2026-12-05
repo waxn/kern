@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { ArrowLeft, Bookmark, Check, Download, ExternalLink, Eye, FileText, Film, History as HistoryIcon, Image as ImageIcon, Play, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte';
+	import { ArrowLeft, Bookmark, Check, Download, ExternalLink, Eye, FileText, Film, History as HistoryIcon, Image as ImageIcon, Layers, Maximize2, Minimize2, Play, Plus, RefreshCw, Search, Trash2, X } from '@lucide/svelte';
+	import { player } from '#lib/files/player.svelte.ts';
+	import LinkedPages from '#lib/web/LinkedPages.svelte';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -10,7 +12,7 @@
 	import { fullDate, relTime } from '#lib/util.ts';
 	import History from '#lib/web/History.svelte';
 	import WatchPanel from '#lib/web/WatchPanel.svelte';
-	import type { Monitor, MonitorSummary, Version } from '#lib/web/types.ts';
+	import { DEPTHS, type Crawl, type Monitor, type MonitorSummary, type SavedPage, type Version } from '#lib/web/types.ts';
 
 	type Kind = 'web' | 'video' | 'image' | 'mixed';
 	interface Todo { text: string; done: boolean }
@@ -29,7 +31,7 @@
 	}
 	interface Detail extends Omit<Item, 'monitor'> {
 		has_html: boolean; has_snapshot: boolean; notes: string; todos: Todo[]; video_format: 'best' | 'audio'; video_quality: '' | '1080p' | '720p' | '480p';
-		monitor: Monitor; versions: number;
+		monitor: Monitor; versions: number; crawl: Crawl;
 	}
 
 	let list = $state<Item[]>([]);
@@ -41,6 +43,13 @@
 	let tag = $state(page.url.searchParams.get('tag') ?? '');
 	let newUrl = $state('');
 	let adding = $state(false);
+	// How many layers of linked pages a new bookmark saves with it (remembered on this device).
+	let newDepth = $state(2);
+	try { const d = localStorage.getItem('kern:web-depth'); if (d != null) newDepth = Math.max(0, Math.min(3, +d)); } catch { /* storage unavailable */ }
+	// A saved linked page shown in place of the bookmark (?page=<id>), and the reader at full size.
+	let pageId = $state<number | null>(null);
+	let pageTitle = $state('');
+	let expanded = $state(false);
 	let tagText = $state('');
 	// A saved version shown in place of the current page.
 	let viewing = $state<Version | null>(null);
@@ -99,7 +108,15 @@
 	}
 	onMount(() => {
 		const id = page.url.searchParams.get('open');
-		if (id) open(id);
+		if (id) open(id, page.url.searchParams.get('page'));
+	});
+	// Links between saved pages (and the browser's back button) change ?open / ?page.
+	$effect(() => {
+		const id = page.url.searchParams.get('open');
+		const pg = page.url.searchParams.get('page');
+		if (!id || !detail) return;
+		if (id !== detail.id) open(id, pg);
+		else pageId = pg ? +pg : null;
 	});
 	onDestroy(() => clearInterval(poll));
 	$effect(() => {
@@ -131,12 +148,14 @@
 		}
 	}
 
-	async function open(id: string) {
+	async function open(id: string, pg: string | null = null) {
 		try {
 			setDetail(await api.get<Detail>('/web/' + id));
 			html = '';
 			playing = false;
 			viewing = null;
+			pageId = pg ? +pg : null;
+			pageTitle = '';
 			if (detail?.monitor.unseen) {
 				// Opening it counts as seeing the change; the panel still shows what it was.
 				api.patch('/web/' + id, { seen: true }).then(() => counts.refresh()).catch(() => {});
@@ -154,6 +173,8 @@
 		clearInterval(poll);
 		detail = null;
 		viewing = null;
+		pageId = null;
+		expanded = false;
 		if (page.url.searchParams.has('open')) goto('/web', { replaceState: true });
 		load();
 	}
@@ -191,7 +212,8 @@
 		if (!url || adding) return;
 		adding = true;
 		try {
-			const d = await api.post<Detail>('/web/archive', { url });
+			try { localStorage.setItem('kern:web-depth', String(newDepth)); } catch { /* storage unavailable */ }
+			const d = await api.post<Detail>('/web/archive', { url, crawl_depth: newDepth });
 			newUrl = '';
 			if (d.error_message) ui.toast(d.error_message, { kind: 'error' });
 			await load();
@@ -279,8 +301,25 @@
 		return parts.join(' · ');
 	}
 	const dur = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '');
+	function showPage(p: SavedPage | null) {
+		if (!detail) return;
+		viewing = null;
+		pageId = p ? p.id : null;
+		pageTitle = p ? p.title || p.url : '';
+		goto(`/web?open=${detail.id}` + (p ? `&page=${p.id}` : ''));
+	}
+	function playVideo() {
+		if (!detail) return;
+		const audio = detail.video_format === 'audio' && !/\.(mp4|webm|mkv|mov)$/i.test(detail.video_url);
+		player.open({ url: detail.video_url, name: detail.title || host(detail.url), mime: audio ? 'audio/x-unknown' : 'video/mp4' });
+	}
+	// Saved pages may navigate Kern's tab, but only through links to other saved pages (the server
+	// drops every other link target), so the archive can be read from page to page.
+	const SNAP_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation';
 	const frameDoc = (h: string) => `<base target="_blank"><style>body{font-family:system-ui,sans-serif;line-height:1.5;padding:12px;max-width:900px;margin:auto}img{max-width:100%;height:auto}</style>${h}`;
 </script>
+
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && expanded && !ui.confirmState) expanded = false; }} />
 
 <div class="page-scroll">
 	<div class="page wide">
@@ -291,14 +330,37 @@
 				<h1 class="truncate">{detail.title || host(detail.url)}</h1>
 				{#if detail.monitor.enabled}<span class="watching" title="Watching for {detail.monitor.resolved_mode === 'price' ? 'price changes' : detail.monitor.resolved_mode === 'posts' ? 'new posts' : 'changes'}"><Eye size={13} />Watching</span>{/if}
 				<span class="grow"></span>
+				{#if detail.has_snapshot || pageId || viewing}
+					<button class="icon-btn" title={expanded ? 'Exit full screen (Esc)' : 'Read full screen'} onclick={() => (expanded = !expanded)}>
+						{#if expanded}<Minimize2 size={14} />{:else}<Maximize2 size={14} />{/if}
+					</button>
+				{/if}
 				<button class="icon-btn" title="Re-fetch page" onclick={reprocess}><RefreshCw size={14} /></button>
 				<a class="icon-btn" title="Open original" href={detail.url} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /></a>
 				<button class="icon-btn" title="Delete" onclick={remove}><Trash2 size={14} /></button>
 			</div>
 
 			<div class="content">
-				<div class="main">
-					{#if viewing}
+				<div class="main" class:expanded>
+					{#if expanded}
+						<div class="xbar">
+							<b class="truncate">{viewing ? 'Saved version' : pageId ? pageTitle || 'Linked page' : detail.title || host(detail.url)}</b>
+							<span class="grow"></span>
+							<button class="icon-btn" title="Exit full screen (Esc)" onclick={() => (expanded = false)}><Minimize2 size={14} /></button>
+						</div>
+					{/if}
+					{#if pageId && !viewing}
+						{#if !expanded}
+							<div class="vbanner">
+								<Layers size={14} />
+								<span class="truncate">Linked page{pageTitle ? ':' : ''} <b>{pageTitle}</b> <span class="faint">saved with this bookmark</span></span>
+								<span class="grow"></span>
+								<button class="btn ghost" onclick={() => showPage(null)}>Back to bookmark</button>
+							</div>
+						{/if}
+						<iframe class="frame snap" title="Saved linked page" src="/api/web/{detail.id}/pages/{pageId}"
+							sandbox={SNAP_SANDBOX} referrerpolicy="no-referrer"></iframe>
+					{:else if viewing}
 						<div class="vbanner">
 							<HistoryIcon size={14} />
 							<span>Saved version from <b>{fullDate(viewing.created_at)}</b> <span class="faint">({relTime(viewing.created_at)})</span></span>
@@ -306,10 +368,13 @@
 							<button class="btn ghost" onclick={() => (viewing = null)}>Back to current</button>
 						</div>
 						<iframe class="frame snap" title="Saved version" src="/api/web/{detail.id}/versions/{viewing.id}/page"
-							sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+							sandbox={SNAP_SANDBOX} referrerpolicy="no-referrer"></iframe>
 					{:else if detail.video_url}
-						<!-- svelte-ignore a11y_media_has_caption -->
-						<video class="media" src={detail.video_url} poster={detail.thumbnail || undefined} controls preload="metadata"></video>
+						<div class="poster">
+							{#if detail.thumbnail}<img src={detail.thumbnail} alt="" referrerpolicy="no-referrer" />{:else}<Film size={72} strokeWidth={1.25} />{/if}
+							<button class="play" title="Play" onclick={playVideo}><Play size={30} fill="currentColor" /></button>
+							{#if detail.duration}<span class="dur">{dur(detail.duration)}</span>{/if}
+						</div>
 					{:else if detail.kind === 'video'}
 						{@const embed = embedUrl(detail.url)}
 						{#if embed && playing}
@@ -330,7 +395,7 @@
 					{:else if detail.has_snapshot}
 						<!-- The server sandboxes it too (CSP): no scripts, nothing loaded from the internet. -->
 						<iframe class="frame snap" title="Saved page" src="/api/web/{detail.id}/snapshot?v={encodeURIComponent(detail.updated_at ?? '')}"
-							sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+							sandbox={SNAP_SANDBOX} referrerpolicy="no-referrer"></iframe>
 					{:else if html}
 						<iframe class="frame" title="Archived page" sandbox="" srcdoc={frameDoc(html)}></iframe>
 					{:else if detail.kind === 'image' && detail.thumbnail}
@@ -339,6 +404,10 @@
 						<div class="placeholder">
 							{#if detail.thumbnail}<img src={detail.thumbnail} alt="" />{:else}<Icon size={96} strokeWidth={1.25} />{/if}
 						</div>
+					{/if}
+					{#if (detail.kind === 'web' || detail.kind === 'mixed') && detail.has_html}
+						<LinkedPages id={detail.id} crawl={detail.crawl} current={pageId} ontitle={(t) => (pageTitle = t)}
+							onopen={showPage} onupdate={(c) => { if (detail) detail = { ...detail, crawl: c }; }} />
 					{/if}
 					{#if detail.kind === 'web' || detail.kind === 'mixed' || detail.versions}
 						<History id={detail.id} count={detail.versions} {viewing} canSave={detail.kind === 'web' || detail.kind === 'mixed'}
@@ -428,6 +497,9 @@
 				<span class="grow"></span>
 				<form class="add" onsubmit={(e) => { e.preventDefault(); add(); }}>
 					<input placeholder="Paste a URL to save…" bind:value={newUrl} disabled={adding} />
+					<select bind:value={newDepth} title="Also save the pages it links to" aria-label="Linked pages to save">
+						{#each DEPTHS as [d, label] (d)}<option value={d}>{label}</option>{/each}
+					</select>
 					<button class="btn primary" disabled={adding || !newUrl.trim()}><Plus size={14} />{adding ? 'Saving…' : 'Save'}</button>
 				</form>
 			</div>
@@ -556,7 +628,12 @@
 
 	.content { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(280px, 380px); gap: 24px; align-items: start; }
 	.media { width: 100%; max-height: 70vh; border-radius: 10px; background: #000; object-fit: contain; }
-	.frame { width: 100%; height: 70vh; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+	.frame { display: block; width: 100%; height: calc(100vh - 170px); min-height: 420px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+	/* Reading full screen: the saved page fills the window, the panels below it hidden. */
+	.main.expanded { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; background: var(--bg); }
+	.main.expanded > :global(:not(.xbar):not(.frame)) { display: none; }
+	.main.expanded .frame { flex: 1; height: auto; min-height: 0; border: 0; border-radius: 0; }
+	.xbar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); flex: none; }
 	.player { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 10px; background: #000; }
 	.poster { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000; color: var(--text-3); }
 	.poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.85; }

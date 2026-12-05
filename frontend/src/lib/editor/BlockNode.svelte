@@ -49,6 +49,14 @@
 		return n;
 	});
 
+	// Nested bullets change shape by depth, like Notion: filled dot, ring, smaller dot, then round again.
+	let bulletLevel = $derived.by(() => {
+		if (b?.type !== 'bullet') return 0;
+		let d = 0;
+		for (let p = b.parent; p && doc.blocks[p]; p = doc.blocks[p].parent) if (doc.blocks[p].type === 'bullet') d++;
+		return d % 3;
+	});
+
 	// Keeps the DOM in step with stored HTML without disturbing the caret while typing.
 	function content(node: HTMLElement, value: string) {
 		const set = (v: string) => {
@@ -87,7 +95,7 @@
 			{/if}
 
 			{#if b.type === 'bullet'}
-				<span class="marker" contenteditable="false"><span class="dot"></span></span>
+				<span class="marker" contenteditable="false"><span class="dot l{bulletLevel}"></span></span>
 			{:else if b.type === 'numbered'}
 				<span class="marker num" contenteditable="false">{number}.</span>
 			{:else if b.type === 'todo'}
@@ -198,7 +206,9 @@
 
 	.block { --lh: calc(var(--editor-size) * 1.6); }
 	.marker { flex: none; width: 24px; height: var(--lh); display: grid; place-items: center; user-select: none; color: var(--text-2); }
-	.dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+	.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+	.dot.l1 { background: none; box-shadow: inset 0 0 0 1.3px currentColor; }
+	.dot.l2 { width: 4px; height: 4px; }
 	.num { width: auto; min-width: 24px; padding-right: 5px; justify-content: end; font-variant-numeric: tabular-nums; }
 	.box { width: 15px; height: 15px; display: grid; place-items: center; border: 1.5px solid var(--text-3); border-radius: 3.5px; color: #17130c; transition: background 0.1s, border-color 0.1s; }
 	.box:hover { border-color: var(--accent); }

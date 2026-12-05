@@ -43,6 +43,7 @@ urlpatterns = [
     path("library/new", data.file_new),
     path("library/<str:file_id>", data.file_detail),
     path("library/<str:file_id>/content", files.file_content),
+    path("library/<str:file_id>/page", files.file_page),
     path("library/<str:file_id>/versions", files.file_versions),
     path("library/<str:file_id>/versions/<str:version_id>/restore", files.file_version_restore),
     path("library/<str:file_id>/annotations", files.file_annotations),
@@ -64,6 +65,7 @@ urlpatterns = [
     path("ai/config", data.ai_config),
     path("ai/models", data.ai_models),
     path("ai/saved", data.ai_saved),
+    path("ai/saved/edit", data.ai_saved_edit),
     path("ai/saved/default", data.ai_saved_default),
     path("ai/saved/remove", data.ai_saved_remove),
     path("ai/key/remove", data.ai_key_remove),
@@ -155,4 +157,6 @@ urlpatterns = [
     path("web/<str:archive_id>/versions/<str:version_id>", web.web_version),
     path("web/<str:archive_id>/versions/<str:version_id>/diff", web.web_version_diff),
     path("web/<str:archive_id>/versions/<str:version_id>/page", web.web_version_page),
+    path("web/<str:archive_id>/pages", web.web_pages),
+    path("web/<str:archive_id>/pages/<str:page_id>", web.web_page),
 ]

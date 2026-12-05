@@ -9,7 +9,7 @@
 	import { comboOf, prefs, SHORTCUT_ACTIONS, shortcut } from '#lib/state/prefs.svelte.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { ws } from '#lib/state/workspace.svelte.ts';
-	import { ai, type AiConfig } from '#lib/ai/ai.svelte.ts';
+	import { ai, type AiConfig, type AiModel } from '#lib/ai/ai.svelte.ts';
 	import Sparkle from '#lib/ai/Sparkle.svelte';
 	import { fileSize, fullDate, modKey } from '#lib/util.ts';
 	import AccountSettings from '#lib/admin/AccountSettings.svelte';
@@ -28,6 +28,9 @@
 	// ----- AI: a list of models (one is the default) and a form to add more
 	let aiForm = $state({ provider: '', model: '', base_url: '', api_key: '' });
 	let aiAddDefault = $state(false);
+	/** The id of the model being edited; empty while adding a new one. */
+	let aiEditing = $state('');
+	let aiFormEl = $state<HTMLElement>();
 	let aiTest = $state<{ ok: boolean; text: string } | null>(null);
 	let aiModels = $state<string[]>([]);
 	let aiDetecting = $state(false);
@@ -51,6 +54,7 @@
 		untrack(() => (aiForm = { ...aiForm, provider: c.provider }));
 	});
 	function pickProvider(p: string) {
+		if (aiEditing && p === aiForm.provider) return;
 		const info = ai.config?.providers[p];
 		aiForm = { provider: p, model: '', base_url: info?.base_url ?? '', api_key: '' };
 		aiTest = null;
@@ -68,6 +72,7 @@
 				provider: aiForm.provider, base_url: aiForm.base_url, api_key: aiForm.api_key.trim()
 			});
 			aiModels = r.models;
+			ai.load(true);
 			if (!aiModels.length) aiModelNote = 'No models found.';
 			else if (!aiForm.model.trim()) aiForm = { ...aiForm, model: aiModels[0] };
 		} catch (e) {
@@ -88,16 +93,31 @@
 			busy = '';
 		}
 	}
-	async function addAi() {
+	function resetAiForm() {
+		aiAddDefault = false;
+		aiModels = [];
+		aiModelNote = '';
+		aiForm = { ...aiForm, model: '', api_key: '' };
+	}
+	function editAi(m: AiModel) {
+		aiEditing = m.id;
+		resetAiForm();
+		aiForm = { provider: m.provider, model: m.model, base_url: m.base_url, api_key: '' };
+		aiFormEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	}
+	function cancelEditAi() {
+		aiEditing = '';
+		resetAiForm();
+		aiForm = { ...aiForm, base_url: ai.config?.providers[aiForm.provider]?.base_url ?? '' };
+	}
+	async function saveAi() {
 		const body = { provider: aiForm.provider, model: aiForm.model.trim(), base_url: aiForm.base_url, api_key: aiForm.api_key.trim(), default: aiAddDefault };
 		busy = 'ai';
 		try {
-			ai.config = await api.post<AiConfig>('/ai/saved', body);
-			aiForm = { ...aiForm, model: '', api_key: '' };
-			aiAddDefault = false;
-			aiModels = [];
-			aiModelNote = '';
-			ui.toast('Model added');
+			ai.config = await api.post<AiConfig>(aiEditing ? '/ai/saved/edit' : '/ai/saved', { ...body, id: aiEditing });
+			ui.toast(aiEditing ? 'Model saved' : 'Model added');
+			aiEditing = '';
+			resetAiForm();
 		} catch (e) {
 			ui.error(e);
 		} finally {
@@ -341,12 +361,13 @@
 						<div class="item">
 							<div><b>{m.model}</b><span>{m.label}{m.ready ? '' : ' · needs an API key'}</span></div>
 							<div class="row">
+								<button class="btn ghost" disabled={!!busy} onclick={() => editAi(m)}>Edit</button>
 								{#if m.default}
 									<span class="chip" data-c="green">Default</span>
 									{#if (ai.config.models?.length ?? 0) > 1}<span class="faint small">Make another model the default to remove this one.</span>{/if}
 								{:else}
 									<button class="btn ghost" disabled={!!busy} onclick={() => aiAction('/ai/saved/default', { id: m.id }, 'Default model changed')}>Make default</button>
-									<button class="btn ghost" disabled={!!busy} onclick={() => aiAction('/ai/saved/remove', { id: m.id }, 'Model removed')}>Remove</button>
+									<button class="btn ghost" disabled={!!busy} onclick={() => { if (aiEditing === m.id) cancelEditAi(); aiAction('/ai/saved/remove', { id: m.id }, 'Model removed'); }}>Remove</button>
 								{/if}
 							</div>
 						</div>
@@ -355,7 +376,7 @@
 					{/each}
 				</div>
 
-				<div class="section-title">Add a model</div>
+				<div class="section-title" bind:this={aiFormEl}>{aiEditing ? 'Edit model' : 'Add a model'}</div>
 				<div class="group">
 					<div class="item col"><div><b>Provider</b></div>
 						<div class="providers">
@@ -366,7 +387,7 @@
 					</div>
 					{#if aiForm.provider}
 						{#if aiKeyNeeded}
-							<div class="item"><div><b>API key</b><span>{aiKeySaved ? 'Saved for this provider. Leave empty to keep it.' : ai.config.providers[aiForm.provider].needs_key ? 'Stored on your Kern server only; the browser never receives it.' : 'Optional for local servers.'}</span></div>
+							<div class="item"><div><b>API key</b><span>{aiKeySaved ? 'Saved for this provider and shared by its models. Leave empty to keep it.' : ai.config.providers[aiForm.provider].needs_key ? 'Stored on your Kern server only; the browser never receives it.' : 'Optional for local servers.'}</span></div>
 								<div class="row">
 									<input class="input wide" type="password" autocomplete="off" bind:value={aiForm.api_key} placeholder={aiKeySaved ? '••••••••' : aiForm.provider === 'anthropic' ? 'sk-ant-…' : 'API key'} />
 									{#if aiKeySaved}<button class="btn ghost" disabled={!!busy} onclick={() => aiAction('/ai/key/remove', { provider: aiForm.provider }, 'Key removed')}>Remove key</button>{/if}
@@ -385,9 +406,11 @@
 								<input class="input wide" bind:value={aiForm.base_url} onchange={() => detectAiModels()} placeholder="https://…/v1" /></div>
 						{/if}
 						<div class="item">
-							<label class="row faint small"><input type="checkbox" bind:checked={aiAddDefault} /> Make it the default</label>
+							{#if aiEditing && ai.config.models?.some((m) => m.id === aiEditing && m.default)}<span class="faint small">This is the default model.</span>
+							{:else}<label class="row faint small"><input type="checkbox" bind:checked={aiAddDefault} /> Make it the default</label>{/if}
 							<div class="row">
-								<button class="btn primary" disabled={!!busy || !aiForm.model.trim()} onclick={addAi}>{busy === 'ai' ? 'Adding…' : 'Add model'}</button>
+								{#if aiEditing}<button class="btn ghost" disabled={!!busy} onclick={cancelEditAi}>Cancel</button>{/if}
+								<button class="btn primary" disabled={!!busy || !aiForm.model.trim()} onclick={saveAi}>{busy === 'ai' ? 'Saving…' : aiEditing ? 'Save changes' : 'Add model'}</button>
 							</div>
 						</div>
 					{/if}

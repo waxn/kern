@@ -1,12 +1,16 @@
 <script lang="ts">
-	/* An HTML file rendered as a page. It is treated as untrusted: DOMPurify cleans it, and it is
-	   shown in an <iframe srcdoc> with no allow-scripts and a CSP that allows no network access
-	   except images embedded as data: URLs. Links open in a new tab. */
+	/* An HTML file rendered as a page, as it is meant to look. Files in the library are rendered by
+	   the server (/library/<id>/page): the stylesheets, images and fonts the page links to (from its
+	   folder in Files, or the web) are inlined, everything active is removed, and it is served
+	   sandboxed with no scripts and no network access. Other HTML (no library id) is cleaned here
+	   with DOMPurify and shown the same way, without its linked files. Links open in a new tab. */
 	import type { FileRef } from './kind.ts';
 
 	let { file, version = 0 }: { file: FileRef; version?: number } = $props();
 	let srcdoc = $state('');
 	let error = $state('');
+	let loading = $state(true);
+	let src = $derived(file.id ? `/api/library/${file.id}/page?v=${version}` : '');
 
 	const CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'";
 
@@ -30,15 +34,21 @@
 	$effect(() => {
 		void version;
 		void file.url;
-		load();
+		loading = true;
+		if (!file.id) load();
 	});
 </script>
 
-{#if error}<div class="msg">{error}</div>
+{#if src}
+	<!-- The server sandboxes it too (CSP): no scripts, nothing loaded from the internet. -->
+	{#if loading}<div class="msg faint over">Rendering the page…</div>{/if}
+	<iframe title={file.name} {src} sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" onload={() => (loading = false)}></iframe>
+{:else if error}<div class="msg">{error}</div>
 {:else if srcdoc}<iframe title={file.name} sandbox="allow-popups allow-popups-to-escape-sandbox" {srcdoc} referrerpolicy="no-referrer"></iframe>
 {:else}<div class="msg faint">Loading…</div>{/if}
 
 <style>
 	iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
 	.msg { padding: 40px; text-align: center; }
+	.over { position: absolute; inset: 0 0 auto; z-index: 1; }
 </style>

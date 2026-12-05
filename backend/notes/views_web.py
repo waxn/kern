@@ -20,6 +20,7 @@ from django.utils import timezone
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from . import snapshot
 from .models import Tag
 from .models_web import WebArchive, WebSnapshot
 from .views import bad
@@ -165,8 +166,38 @@ def detail(a: WebArchive) -> dict:
         last_viewed_at=a.last_viewed_at.isoformat() if a.last_viewed_at else None,
         monitor=monitor_detail(a),
         versions=a.snapshots.count(),
+        crawl=crawl_detail(a),
     )
     return d
+
+
+def crawl_detail(a: WebArchive) -> dict:
+    from . import crawl
+    running = crawl.is_running(a)
+    return {
+        "depth": a.crawl_depth,
+        "status": "running" if running else ("error" if a.crawl_status == "error" else ("done" if a.crawl_status else "")),
+        "progress": a.crawl_progress or {},
+        "pages": a.pages.filter(status="done").count(),
+    }
+
+
+def start_crawl(a: WebArchive, depth) -> None:
+    from . import crawl
+    try:
+        depth = max(0, min(crawl.MAX_DEPTH, int(depth)))
+    except (TypeError, ValueError):
+        depth = crawl.DEFAULT_DEPTH
+    a.crawl_depth = depth
+    if depth == 0:
+        crawl.clear(a)
+        a.crawl_status, a.crawl_progress = "", {}
+        a.save(update_fields=["crawl_depth", "crawl_status", "crawl_progress"])
+        return
+    a.crawl_status = "running"
+    a.crawl_progress = {"done": 0, "queued": 0, "at": time.time()}
+    a.save(update_fields=["crawl_depth", "crawl_status", "crawl_progress"])
+    tenancy.spawn(crawl.run, a.id, depth)
 
 
 def get_archive(archive_id) -> WebArchive:
@@ -347,6 +378,12 @@ def web_create(request):
     from . import monitor
     if a.html_content:
         monitor.record_version(a, "saved")
+    # Pages are archived with the pages they link to (two layers by default; crawl_depth=0 for none).
+    if kind in ("web", "mixed") and a.html_content:
+        from .crawl import DEFAULT_DEPTH
+        depth = request.data.get("crawl_depth", DEFAULT_DEPTH)
+        if depth:
+            start_crawl(a, depth)
     # Pages are watched for changes by default (daily, see monitor_interval); send watch=false to opt out.
     if request.data.get("watch", kind in ("web", "mixed")):
         a.monitor_enabled = True
@@ -369,6 +406,8 @@ def web_detail(request, archive_id):
         snapshot.remove(a.id)
         from . import monitor
         monitor.remove_history(a)
+        from . import crawl
+        snapshot.remove(crawl.key(a.id))
         a.delete()
         return Response(status=204)
 
@@ -641,23 +680,34 @@ def web_preview(request, archive_id):
 
 
 # Served with a policy that makes the snapshot inert: no scripts, no forms, its own origin (so it
-# cannot touch Kern even when opened directly), and nothing loaded from the internet.
+# cannot touch Kern even when opened directly), and nothing loaded from the internet. A click may
+# navigate Kern's tab, which only links to other saved pages do (crawl.rewrite_links drops every
+# other target), so the archive can be browsed from page to page.
 SNAPSHOT_CSP = (
-    "sandbox allow-popups allow-popups-to-escape-sandbox; default-src 'none'; img-src data:; "
+    "sandbox allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation; default-src 'none'; img-src data:; "
     "style-src 'unsafe-inline'; font-src data:; media-src data:; frame-ancestors 'self'; "
     "base-uri 'none'; form-action 'none'"
 )
 
 
-def _serve_page(html: str, key):
+# The same for a page that is not part of the archive (an HTML file): it may not navigate Kern.
+FILE_PAGE_CSP = SNAPSHOT_CSP.replace(" allow-top-navigation-by-user-activation", "")
+
+
+def _serve_page(html: str, key, archive: WebArchive | None = None, csp: str = SNAPSHOT_CSP):
     from django.http import HttpResponse
 
+    from .crawl import rewrite_links
     from .snapshot import self_contained
-    r = HttpResponse(self_contained(key, html), content_type="text/html; charset=utf-8")
-    r["Content-Security-Policy"] = SNAPSHOT_CSP
+    html = self_contained(key, html)
+    if archive is not None:
+        html = rewrite_links(html, archive)
+    r = HttpResponse(html, content_type="text/html; charset=utf-8")
+    r["Content-Security-Policy"] = csp
     r["X-Content-Type-Options"] = "nosniff"
     r["Referrer-Policy"] = "no-referrer"
-    r["Cache-Control"] = "private, max-age=86400"
+    # Not cached: links in it follow the bookmark's saved pages, which a new crawl replaces.
+    r["Cache-Control"] = "private, no-cache"
     return r
 
 
@@ -668,20 +718,56 @@ def web_version_page(request, archive_id, version_id):
     v = get_version(a, version_id)
     if request.method != "GET" or not v.html:
         raise Http404
-    return _serve_page(v.html, version_key(v.id))
+    return _serve_page(v.html, version_key(v.id), a)
 
 
 def web_snapshot(request, archive_id):
     """The saved page itself, as HTML, for the bookmark view's iframe."""
-    from django.http import HttpResponse
-
-    from .snapshot import is_snapshot, self_contained
+    from .snapshot import is_snapshot
     a = get_archive(archive_id)
     if request.method != "GET" or not is_snapshot(a.html_content):
         raise Http404
-    r = HttpResponse(self_contained(a.id, a.html_content), content_type="text/html; charset=utf-8")
-    r["Content-Security-Policy"] = SNAPSHOT_CSP
-    r["X-Content-Type-Options"] = "nosniff"
-    r["Referrer-Policy"] = "no-referrer"
-    r["Cache-Control"] = "private, no-cache"
-    return r
+    return _serve_page(a.html_content, a.id, a)
+
+
+# ------------------------------------------------------------------ linked pages (crawl)
+
+
+def page_json(p) -> dict:
+    return {"id": p.id, "parent": p.parent_id, "depth": p.depth, "url": p.final_url or p.url, "title": p.title,
+            "status": p.status, "error": p.error, "size": p.size, "created_at": p.created_at.isoformat()}
+
+
+@api_view(["GET", "POST"])
+def web_pages(request, archive_id):
+    """The pages saved with a bookmark (its links, and theirs). POST {depth} archives them (again)."""
+    from . import crawl
+    a = get_archive(archive_id)
+    if request.method == "POST":
+        if a.kind not in ("web", "mixed"):
+            return bad("Only web pages have linked pages to save.")
+        if crawl.is_running(a):
+            return bad("Already saving linked pages.", 409)
+        if not a.html_content:
+            return bad("Save the page itself first (Re-fetch).")
+        start_crawl(a, request.data.get("depth", crawl.DEFAULT_DEPTH))
+        return Response(detail(a), status=202)
+    rows = a.pages.defer("html", "text")
+    q = request.query_params.get("q", "").strip()
+    if q:
+        rows = a.pages.filter(Q(title__icontains=q) | Q(url__icontains=q) | Q(text__icontains=q)).defer("html", "text")
+    return Response({"crawl": crawl_detail(a), "pages": [page_json(p) for p in rows]})
+
+
+def web_page(request, archive_id, page_id):
+    """One saved linked page, for the bookmark view's iframe (sandboxed like the snapshot)."""
+    from .crawl import key
+    from .models_web import WebPage
+    a = get_archive(archive_id)
+    try:
+        p = a.pages.get(id=int(page_id), status="done")
+    except (WebPage.DoesNotExist, ValueError):
+        raise Http404
+    if request.method != "GET" or not p.html:
+        raise Http404
+    return _serve_page(p.html, key(a.id), a)

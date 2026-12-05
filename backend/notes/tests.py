@@ -1181,6 +1181,10 @@ class WebArchiveTests(TestCase):
         f = mock.patch("notes.views_web.fetch_page", side_effect=lambda u: (u, "text/html", self.PAGE))
         f.start()
         self.addCleanup(f.stop)
+        self.crawls = []
+        c = mock.patch("notes.crawl.run", side_effect=lambda aid, depth: self.crawls.append((aid, depth)))
+        c.start()
+        self.addCleanup(c.stop)
 
     def test_create_list_edit_delete(self):
         r = self.c.post("/api/web/archive", {"url": "example.com/a"}, format="json")
@@ -1191,6 +1195,8 @@ class WebArchiveTests(TestCase):
         self.assertEqual(a["description"], "Desc")
         self.assertEqual(a["thumbnail"], "https://example.com/img.png")
         self.assertTrue(a["is_processed"])
+        self.assertEqual(a["crawl"]["depth"], 2)               # linked pages saved too, two layers by default
+        self.assertEqual(self.crawls, [(int(a["id"]), 2)])
 
         self.assertEqual(len(self.c.get("/api/web/list").json()), 1)
         self.assertEqual(len(self.c.get("/api/web/list?q=nomatch").json()), 0)
@@ -1247,6 +1253,37 @@ class FileEditingTests(TestCase):
         r = self.c.post("/api/files", {"file": SimpleUploadedFile(name, data, content_type=mime)}, format="multipart")
         self.assertEqual(r.status_code, 201, r.content)
         return r.json()
+
+    def test_html_file_page_uses_its_folder_and_runs_nothing(self):
+        import os
+        import tempfile
+        data = tempfile.TemporaryDirectory()
+        self.addCleanup(data.cleanup)
+        o = override_settings(DATA_DIR=data.name)
+        o.enable()
+        self.addCleanup(o.disable)
+        self.upload("site.css", b"body{color:rgb(1,2,3)} h1{background:url(dot.png)}", "text/css")
+        self.upload("dot.png", b"\x89PNGdata", "image/png")
+        page = self.upload("index.html", b'<html><head><link rel="stylesheet" href="site.css"><script>steal()</script></head>'
+                           b'<body onload="x()"><h1>Hi</h1><a href="other.html">next</a><a href="https://w.test/" target="_top">w</a></body></html>',
+                           "text/html")
+        r = self.c.get(f"/api/library/{page['id']}/page")
+        self.assertEqual(r.status_code, 200)
+        body = r.content.decode()
+        self.assertIn("color:rgb(1,2,3)", body)            # its stylesheet, from the same folder, inlined
+        self.assertIn("data:image/png;base64,", body)       # and the stylesheet's image
+        for bad in ("<script", "steal()", "onload", "other.html", 'target="_top"'):
+            self.assertNotIn(bad, body)
+        csp = r["Content-Security-Policy"]
+        self.assertTrue(csp.startswith("sandbox"))
+        self.assertNotIn("allow-top-navigation", csp)
+        self.assertEqual(self.c.get(f"/api/library/{page['id']}/page").content.decode(), body)  # cached
+        cached = os.listdir(os.path.join(data.name, "cache", "file-pages"))
+        self.assertEqual(len(cached), 1)                    # outside media: never served as a file
+        for root, _d, names in os.walk(self.media):
+            self.assertFalse([n for n in names if n.endswith((".htm", ".html")) and "f" + page["id"] in root])
+        self.c.delete(f"/api/library/{page['id']}")
+        self.assertEqual(os.listdir(os.path.join(data.name, "cache", "file-pages")), [])
 
     def media_bytes(self, url, **headers):
         self.client.force_login(User.objects.get(username="tester"))
@@ -1713,6 +1750,9 @@ class MonitorTests(TestCase):
         f = mock.patch("notes.views_web.fetch_page", side_effect=lambda u: (u, "text/html", self.pages[u]))
         f.start()
         self.addCleanup(f.stop)
+        c = mock.patch("notes.crawl.run")  # linked pages are CrawlTests' business
+        c.start()
+        self.addCleanup(c.stop)
         self.feeds = {}
         s = mock.patch("notes.snapshot.fetch", side_effect=self.fake_fetch)
         s.start()
@@ -1933,7 +1973,7 @@ class SavedModelTests(TestCase):
         self.c = authed()
         # Clear whatever earlier tests left in the shared database.
         from notes.models import Setting
-        Setting.objects.filter(key__in=["ai", "ai_models"]).delete()
+        Setting.objects.filter(key__in=["ai", "ai_models", "ai_urls"]).delete()
         Setting.objects.filter(key__startswith="ai_secret").delete()
 
     def _add(self, provider, model, **extra):
@@ -1970,6 +2010,64 @@ class SavedModelTests(TestCase):
         r = self.c.post("/api/ai/saved/remove", {"id": self._ids()["mistral"]}, format="json")
         self.assertEqual([m["model"] for m in r.json()["models"]], ["llama"])
 
+    def _edit(self, name, **data):
+        return self.c.post("/api/ai/saved/edit", {"id": self._ids()[name], **data}, format="json")
+
+    def test_each_provider_keeps_its_address(self):
+        self._add("ollama", "llama", base_url="http://box:11434/v1")
+        self._add("lmstudio", "qwen", base_url="http://other:1234/v1")
+        self._add("ollama", "second")
+        r = self.c.get("/api/ai/config").json()
+        self.assertEqual(r["providers"]["ollama"]["base_url"], "http://box:11434/v1")
+        self.assertEqual(r["providers"]["lmstudio"]["base_url"], "http://other:1234/v1")
+        self.assertEqual({m["base_url"] for m in r["models"] if m["provider"] == "ollama"}, {"http://box:11434/v1"})
+        # The address outlives the models that used it.
+        self.c.post("/api/ai/saved/remove", {"id": self._ids()["qwen"]}, format="json")
+        r = self.c.get("/api/ai/config").json()
+        self.assertEqual(r["providers"]["lmstudio"]["base_url"], "http://other:1234/v1")
+
+    def test_a_listed_model_can_be_edited_in_place(self):
+        for name in ("llama", "a", "b"):
+            self._add("ollama", name)
+        r = self._edit("a", provider="ollama", model="a2", base_url="http://new:1/v1")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([m["model"] for m in r.json()["models"]], ["llama", "a2", "b"])
+
+    def test_the_default_can_be_edited_and_stays_default(self):
+        self._add("ollama", "llama")
+        r = self._edit("llama", provider="ollama", model="llama2")
+        self.assertEqual([(m["model"], m["default"]) for m in r.json()["models"]], [("llama2", True)])
+
+    def test_editing_a_model_into_another_is_refused_and_saves_nothing(self):
+        self._add("ollama", "llama")
+        self._add("ollama", "a")
+        r = self._edit("a", provider="ollama", model="llama", api_key="should-not-stick")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(self.c.get("/api/ai/config").json()["keys"], [])
+        self.assertEqual(set(self._ids()), {"llama", "a"})
+
+    def test_a_chat_follows_its_edited_model(self):
+        self._add("ollama", "llama")
+        self._add("lmstudio", "qwen")
+        chat = self.c.post("/api/chats", {"ai": {"provider": "lmstudio", "model": "qwen"}}, format="json").json()["id"]
+        self._edit("qwen", provider="lmstudio", model="qwen3", base_url="http://new:1/v1")
+        self.assertEqual(self.c.get(f"/api/chats/{chat}").json()["ai"],
+                         {"provider": "lmstudio", "model": "qwen3", "base_url": "http://new:1/v1"})
+
+    def test_only_openrouter_is_told_the_app_name(self):
+        from unittest import mock
+        from kern import openrouter
+        sent = openrouter.headers("https://openrouter.ai/api/v1")
+        self.assertEqual(sent["X-OpenRouter-Title"], "Kern")
+        self.assertTrue(sent["HTTP-Referer"])
+        self.assertEqual(openrouter.headers("https://api.openai.com/v1"), {})
+        self.assertEqual(openrouter.headers("https://openrouter.ai.example.com/v1"), {})
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")) as opened:
+            with self.assertRaises(Exception):
+                from notes import ai
+                ai._openai_compatible({"base_url": "https://openrouter.ai/api/v1", "model": "m"}, "", "s", "p")
+        self.assertEqual(opened.call_args[0][0].get_header("X-openrouter-title"), "Kern")
+
     def test_a_chat_can_be_created_with_its_model(self):
         self._add("ollama", "llama")
         self._add("lmstudio", "qwen")
@@ -1989,6 +2087,7 @@ class SavedModelTests(TestCase):
         self.assertEqual(r.json()["keys"], ["anthropic"])
         settings = self.c.get("/api/settings").json()
         self.assertNotIn("ai_models", settings)
+        self.assertNotIn("ai_urls", settings)
         self.assertNotIn("ai", settings)
         self.assertNotIn("sk-ant-secret", json.dumps(settings))
 
@@ -2064,3 +2163,131 @@ class AIKeySafetyTests(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
         self.assertIsNone(seen[0].get_header("Authorization"))
         self.assertEqual(self.c.get("/api/ai/config").json()["has_key"], False)
+
+
+class CrawlTests(TestCase):
+    """A bookmark's linked pages are archived a few layers deep, and browsable from page to page."""
+
+    SITE = {
+        "https://blog.test/": '<html><head><title>Blog</title></head><body><nav><a href="/about">About</a>'
+            '<a href="/tag/x">Tag</a><a href="https://twitter.com/intent/tweet?u=1">Share</a></nav>'
+            '<main><a href="/posts/one?utm_source=home">One</a><a href="/posts/two#top">Two</a>'
+            '<a href="/file.pdf">PDF</a><a href="https://other.test/">Elsewhere</a></main></body></html>',
+        "https://blog.test/posts/one": '<html><head><title>Post one</title></head><body><article>'
+            '<a href="https://ext.test/ref">Ref</a><a href="/posts/two">Two again</a><a href="/">Home</a>'
+            '</article></body></html>',
+        "https://blog.test/posts/two": '<html><head><title>Post two</title></head><body><article>'
+            '<a href="https://ext.test/deep">Deep</a></article></body></html>',
+        "https://blog.test/about": "<html><head><title>About</title></head><body>Me</body></html>",
+        "https://blog.test/tag/x": '<html><head><title>Tag</title></head><body><a href="/posts/one">One</a></body></html>',
+        "https://other.test/": '<html><head><title>Other</title></head><body><a href="https://other.test/b">B</a></body></html>',
+        "https://ext.test/ref": '<html><head><title>Ref</title></head><body><a href="https://ext.test/next">Next</a></body></html>',
+        "https://ext.test/deep": "<html><head><title>Deep</title></head><body>deep</body></html>",
+        "https://ext.test/next": "<html><head><title>Next</title></head><body>never</body></html>",
+        "https://other.test/b": "<html><head><title>B</title></head><body>b</body></html>",
+    }
+
+    def fake_fetch(self, url, accept, limit, budget=None):
+        from notes.crawl import normalize
+        page = self.SITE.get(normalize(url)) or self.SITE.get(url)
+        if page is None:
+            raise ValueError("404")
+        self.fetched.append(url)
+        return url, "text/html", page.encode(), "text/html; charset=utf-8"
+
+    def setUp(self):
+        import tempfile
+        from unittest import mock
+        from notes import crawl
+        self.fetched = []
+        self.media = tempfile.TemporaryDirectory()
+        self.addCleanup(self.media.cleanup)
+        o = override_settings(MEDIA_ROOT=self.media.name)
+        o.enable()
+        self.addCleanup(o.disable)
+        for target, kw in (("notes.snapshot.fetch", {"side_effect": self.fake_fetch}),
+                           ("notes.views_web.check_url", {"return_value": None}),
+                           ("notes.crawl.HOST_DELAY", {"new": 0})):
+            p = mock.patch(target, **kw)
+            p.start()
+            self.addCleanup(p.stop)
+        from notes.models_web import WebArchive
+        from notes.snapshot import Snapshot
+        self.a = WebArchive.objects.create(url="https://blog.test/", kind="web",
+                                           html_content=Snapshot(1, "https://blog.test/").build(self.SITE["https://blog.test/"]))
+        self.crawl = crawl
+
+    def titles(self, depth=None):
+        qs = self.a.pages.filter(status="done")
+        if depth:
+            qs = qs.filter(depth=depth)
+        return sorted(qs.values_list("title", flat=True))
+
+    def test_depth_two_same_site_then_leaves(self):
+        self.crawl.crawl(self.a, 2)
+        # Layer 1: the bookmark's own site only; posts (content) before nav, tag listings last; no share or file links.
+        self.assertEqual(self.titles(1), ["About", "Post one", "Post two", "Tag"])
+        order = list(self.a.pages.filter(depth=1).values_list("title", flat=True))
+        self.assertEqual(order[:2], ["Post one", "Post two"])
+        self.assertEqual(order[-1], "Tag")
+        # Layer 2 (the last): links from those pages, on any site, each saved once; nothing deeper.
+        self.assertEqual(self.titles(2), ["Deep", "Ref"])
+        self.assertNotIn("https://ext.test/next", self.fetched)
+        self.assertNotIn("https://other.test/", self.fetched)   # off-site before the last layer
+        self.assertFalse([u for u in self.fetched if "twitter" in u or u.endswith(".pdf")])
+        ref = self.a.pages.get(title="Ref")
+        self.assertEqual(ref.parent.title, "Post one")
+
+    def test_depth_one_includes_other_sites_and_caps(self):
+        from unittest import mock
+        self.crawl.crawl(self.a, 1)
+        self.assertIn("Other", self.titles(1))
+        self.assertFalse(self.a.pages.filter(depth=2).exists())
+        with mock.patch.object(self.crawl, "MAX_PAGES", 2):
+            self.crawl.crawl(self.a, 3)
+        self.assertEqual(self.a.pages.count(), 2)  # a new crawl replaces the old one, and stops at the cap
+
+    def test_pages_share_assets_and_links_stay_inside(self):
+        import os
+        self.crawl.crawl(self.a, 2)
+        self.assertTrue(os.path.isdir(os.path.join(self.media.name, "web-pages", f"c{self.a.id}")))
+        c = authed()
+        listing = c.get(f"/api/web/{self.a.id}/pages").json()
+        self.assertEqual(listing["crawl"]["pages"], 6)
+        one = next(p for p in listing["pages"] if p["title"] == "Post one")
+        r = c.get(f"/api/web/{self.a.id}/pages/{one['id']}")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("allow-top-navigation-by-user-activation", r["Content-Security-Policy"])
+        body = r.content.decode()
+        two = next(p for p in listing["pages"] if p["title"] == "Post two")
+        self.assertIn(f'href="/web?open={self.a.id}&amp;page={two["id"]}" target="_top"', body)
+        self.assertIn(f'href="/web?open={self.a.id}" target="_top"', body)   # home: the bookmark itself
+        self.assertNotIn("ext.test/ref", body)                               # saved too, so rewritten
+        self.assertEqual(body.count('target="_top"'), 3)
+        about = c.get(f"/api/web/{self.a.id}/snapshot").content.decode()
+        self.assertIn('href="https://other.test/"', about)                  # not saved: stays a normal link
+        self.assertEqual(about.count("https://twitter.com"), 1)
+        self.assertNotIn('twitter.com/intent/tweet?u=1" target="_top"', about)
+        root = c.get(f"/api/web/{self.a.id}/snapshot").content.decode()
+        self.assertIn(f"/web?open={self.a.id}&amp;page={one['id']}", root)
+        # Search inside the saved pages, then delete removes them and their files.
+        self.assertEqual(sorted(p["title"] for p in c.get(f"/api/web/{self.a.id}/pages?q=deep").json()["pages"]), ["Deep", "Post two"])
+        self.assertEqual(c.delete(f"/api/web/{self.a.id}").status_code, 204)
+        self.assertFalse(os.path.exists(os.path.join(self.media.name, "web-pages", f"c{self.a.id}")))
+
+    def test_rewrite_drops_foreign_targets(self):
+        html = ('<a href="https://evil.test/" target="_top">x</a><a target=_parent href="https://blog.test/">home</a>'
+                '<map><area shape="rect" coords="0,0,9,9" href="https://evil.test/" target="_top"></map><abbr target="_top">k</abbr>')
+        out = self.crawl.rewrite_links(html, self.a, {"https://blog.test/": None})
+        self.assertNotIn("_parent", out)
+        self.assertEqual(out.count('target="_top" data-kern-archived'), 1)
+        self.assertEqual(out.count("_top"), 2)  # ours, and the <abbr> (not a link; it cannot navigate)
+        self.assertIn('<a href="https://evil.test/">', out)
+        self.assertIn('<area shape="rect" coords="0,0,9,9" href="https://evil.test/">', out)
+        self.assertEqual(self.crawl.strip_targets('<area href="/x" target="_top">'), '<area href="/x">')
+
+    def test_normalize(self):
+        n = self.crawl.normalize
+        self.assertEqual(n("HTTPS://Blog.Test:443/a?utm_source=x&b=1#frag"), "https://blog.test/a?b=1")
+        self.assertEqual(n("https://blog.test"), "https://blog.test/")
+        self.assertEqual(n("ftp://x/"), "")

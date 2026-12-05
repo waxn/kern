@@ -28,7 +28,9 @@
     try {
       const r = await api.get('/attachments', { kind, q, ...(more && next ? { before: next } : {}) });
       if (mine !== seq) return;
-      files = more ? [...files, ...r.files] : r.files;
+      // No dedicated viewer ("preview": null) means Kern's generic one: every file opens here.
+      const got = r.files.map((f) => ({ ...f, preview: f.preview || 'file' }));
+      files = more ? [...files, ...got] : got;
       next = r.next;
     } catch (e) {
       errorToast(e);

@@ -350,7 +350,9 @@ git push -u origin main</code></pre>
 						{#if isImage}
 							<div class="img"><img src={rawUrl(blob.path, true)} alt={blob.path} /></div>
 						{:else if blob.binary}
-							<p class="faint pad">Binary file not shown. <a href={rawUrl(blob.path)}>Download</a></p>
+							<p class="faint pad">Binary file.
+								<button class="btn" onclick={() => blob && ui.openFile({ url: rawUrl(blob.path), name: blob.path.split('/').pop() || blob.path, mime: '', size: blob.size })}>Open</button>
+								<a href={rawUrl(blob.path)}>Download</a></p>
 						{:else if isMarkdown && mdMode === 'preview'}
 							<div class="md">{@html renderReadme(blob.text ?? '', resolveImg(blob.path.split('/').slice(0, -1).join('/')))}</div>
 						{:else}

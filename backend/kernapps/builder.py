@@ -17,7 +17,7 @@ import time
 from django.db import close_old_connections, connections
 from django.utils import timezone
 
-from kern import tenancy
+from kern import openrouter, tenancy
 from notes import ai
 
 from . import core, dbexplore, deploy, source, tasks
@@ -427,7 +427,8 @@ def _openai_loop(cfg, sess: Session, messages: list, key: str) -> str:
         sess.check_stop()
         body = json.dumps({"model": cfg["model"], "messages": [{"role": "system", "content": SYSTEM}, *messages],
                            "tools": tools, "max_tokens": ai.MAX_TOKENS}).encode()
-        headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})}
+        headers = {"Content-Type": "application/json", **openrouter.headers(cfg["base_url"]),
+                   **({"Authorization": f"Bearer {key}"} if key else {})}
         req = urllib.request.Request(cfg["base_url"] + "/chat/completions", data=body, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=600) as res:
