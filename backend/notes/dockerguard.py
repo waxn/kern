@@ -12,6 +12,9 @@ the worker is given, and passes on only the handful of calls the CI runner makes
   neither Kern's own containers nor anything else on the host can be touched;
 * image pulls and inspects, ping and the listing of labelled containers are the only other calls.
 
+The docker-guard service runs the Rust version of this (dockerguard-rs/); this one is the reference it is
+tested against and the fallback. Keep the two in step.
+
 Standard library only, so it runs without Django.
 """
 from __future__ import annotations
@@ -152,6 +155,18 @@ def clean_exec(raw: bytes) -> bytes:
     return json.dumps(spec).encode()
 
 
+def clean_exec_start(raw: bytes) -> bytes:
+    """Attached starts only: a detached one leaves the connection to Docker open for more requests."""
+    try:
+        spec = json.loads(raw)
+    except ValueError:
+        raise Denied("The exec start spec is not JSON.", 400) from None
+    if (not isinstance(spec, dict) or set(spec) - {"Detach", "Tty"} or spec.get("Detach", False) is not False
+            or not isinstance(spec.get("Tty", False), bool)):
+        raise Denied("Only attached exec starts are allowed.")
+    return json.dumps(spec).encode()
+
+
 class Plan:
     """What to do with one request: ``kind`` names the call, ``cid``/``eid`` the container or exec it is about."""
 
@@ -161,13 +176,16 @@ class Plan:
 
 def _query(qs: str, allowed: set[str]) -> dict:
     q = parse_qs(qs, keep_blank_values=True)
-    if set(q) - allowed:
+    # Once each: Docker reads the first of a repeated option, which would slip past a check of the last.
+    if set(q) - allowed or any(len(v) > 1 for v in q.values()):
         raise Denied("That query option is not allowed.")
     return {k: v[-1] for k, v in q.items()}
 
 
 def plan(method: str, target: str) -> Plan:
     """Decide whether a request is one the CI runner makes; raises Denied if not."""
+    if not target.startswith("/") or target.startswith("//"):
+        raise Denied("Bad request target.", 400)
     u = urlsplit(target)
     path = VERSION_RE.sub("", u.path)
     m = method.upper()
@@ -315,7 +333,7 @@ def _reply(sock: socket.socket, status: int, message: str) -> None:
         pass
 
 
-def _pump(src: socket.socket, dst: socket.socket, close_write: bool = True) -> None:
+def _pump(src: socket.socket, dst: socket.socket) -> None:
     try:
         while True:
             data = src.recv(65536)
@@ -324,12 +342,20 @@ def _pump(src: socket.socket, dst: socket.socket, close_write: bool = True) -> N
             dst.sendall(data)
     except OSError:
         pass
+
+
+def _watch_hangup(client: socket.socket, up: socket.socket) -> None:
+    """Throw away anything more the client sends (it must never reach Docker); tell Docker when it hangs up."""
+    try:
+        while client.recv(4096):
+            pass
+    except OSError:
+        pass
     finally:
-        if close_write:
-            try:
-                dst.shutdown(socket.SHUT_WR)
-            except OSError:
-                pass
+        try:
+            up.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -347,6 +373,9 @@ class Handler(socketserver.BaseRequestHandler):
                 raise Denied("Bad request.", 400) from None
             headers = []
             for ln in lines[1:]:
+                # Docker also ends a line at a bare LF, so one inside a "header" would smuggle in requests.
+                if any((c < " " and c != "\t") or c == "\x7f" for c in ln):
+                    raise Denied("Bad header.", 400)
                 k, sep, v = ln.partition(":")
                 if not sep:
                     raise Denied("Bad header.", 400)
@@ -362,7 +391,7 @@ class Handler(socketserver.BaseRequestHandler):
             self.upstream.authorise(p)
 
             body = None
-            if p.kind in ("create", "exec_create", "net_create"):
+            if p.kind in ("create", "exec_create", "net_create", "exec_start"):
                 if clen > MAX_JSON:
                     raise Denied("Body too large.", 413)
                 raw = rest[:clen]
@@ -371,12 +400,14 @@ class Handler(socketserver.BaseRequestHandler):
                     if not chunk:
                         raise ConnectionError("closed")
                     raw += chunk
-                body = {"create": clean_create, "exec_create": clean_exec, "net_create": clean_network}[p.kind](raw)
+                clean = {"create": clean_create, "exec_create": clean_exec, "net_create": clean_network,
+                         "exec_start": clean_exec_start}
+                body = clean[p.kind](raw)
                 rest = b""
                 clen = len(body)
-            elif p.kind not in ("archive_put", "exec_start") and clen:
-                if clen > MAX_JSON:
-                    raise Denied("Body too large.", 413)
+            elif p.kind != "archive_put" and clen:
+                # Older Docker versions take settings from the body of other calls (container start).
+                raise Denied("This call takes no body.", 400)
 
             hijack = p.kind == "exec_start"
             out = [f"{method} {p.target} HTTP/1.1", "Host: docker"]
@@ -406,9 +437,9 @@ class Handler(socketserver.BaseRequestHandler):
                     up.sendall(chunk)
                     sent += len(chunk)
             if hijack:
-                # The step's output flows back; anything the client sends flows on (a hijacked stream).
-                threading.Thread(target=_pump, args=(client, up), daemon=True).start()
-            _pump(up, client, close_write=False)
+                # The step's output flows back. The runner sends no input.
+                threading.Thread(target=_watch_hangup, args=(client, up), daemon=True).start()
+            _pump(up, client)
         except Denied as e:
             log.warning("refused: %s", e)
             _reply(client, e.status, str(e))

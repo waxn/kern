@@ -1,0 +1,17 @@
+[package]
+name = "kern-docker-guard"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+# A workspace of its own: nothing else in the repository builds this crate.
+[workspace]

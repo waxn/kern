@@ -115,11 +115,13 @@ services:
       - kern_data:/data
       - ci_socket:/run/kern-docker
 
-  # The only service with the host's Docker socket (see notes/dockerguard.py): a small filter that
+  # The only service with the host's Docker socket (see backend/dockerguard-rs/): a small filter that
   # passes on just the calls the CI worker makes, and only for containers it created itself.
+  # The Python version it replaces still works: use `build: ./backend`, `command: ["ci-guard"]` and its
+  # old health check (docs/git-ci.md).
   docker-guard:
-    build: ./backend
-    command: ["ci-guard"]
+    build: ./backend/dockerguard-rs
+    init: true  # so `docker compose down` stops it at once
     restart: unless-stopped
     environment:
       KERN_DOCKER_GUARD_SOCKET: /run/kern-docker/docker.sock
@@ -128,7 +130,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ci_socket:/run/kern-docker
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket;s=socket.socket(socket.AF_UNIX);s.connect('/run/kern-docker/docker.sock');s.sendall(b'GET /_ping HTTP/1.0\\r\\n\\r\\n');assert b' 200 ' in s.recv(200)"]
+      test: ["CMD", "/usr/local/bin/kern-docker-guard", "--health"]
       interval: 10s
       timeout: 5s
       retries: 5
