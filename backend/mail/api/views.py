@@ -49,7 +49,7 @@ def followup_json(f) -> dict:
 
 def thread_json(t: Thread, folders: dict[int, list[int]] | None = None, snoozes: dict | None = None,
                 fups: dict | None = None, muted: set | None = None, pkgs: dict | None = None,
-                me: set | None = None) -> dict:
+                me: set | None = None, codes: dict | None = None) -> dict:
     from ..names import participants_label
 
     s = (snoozes or {}).get(t.id)
@@ -72,6 +72,7 @@ def thread_json(t: Thread, folders: dict[int, list[int]] | None = None, snoozes:
         "followup": followup_json(f) if f else None,
         "muted": t.id in (muted or set()),
         "package": (pkgs or {}).get(t.id),
+        "code": (codes or {}).get(t.id),
     }
 
 
@@ -114,6 +115,7 @@ def message_json(m: Message, drafts_by_key: dict[str, int], teach: bool | None =
         "pending": m.folder_id != m.server_folder_id or m.uid is None,
         "fromMe": m.from_addr in my_addresses(),
         "defects": bool(m.parse_defects),
+        "code": m.otp_code or None,
     }
 
 
@@ -488,8 +490,9 @@ def _threads_json(page: list[Thread], q: str = "") -> list[dict]:
     fups = followups.open_for_threads(ids)
     muted = mute_mod.muted_thread_ids(ids)
     pkgs = _package_chips(ids)
+    codes = _fresh_codes(ids)
     me = my_addresses()
-    out = [thread_json(t, folders_by_thread, snoozes, fups, muted, pkgs, me) for t in page]
+    out = [thread_json(t, folders_by_thread, snoozes, fups, muted, pkgs, me, codes) for t in page]
     if q:
         found = search.hits(q, ids)
         for t in out:
@@ -981,6 +984,20 @@ def sender_info(request):
         "trustedImages": TrustedImageSender.objects.filter(address=addr).exists(),
         "domainBlockAllowed": bool(dom) and not spam.is_shared_provider(dom),
     }
+
+
+# How long a one-time code is offered in the list and in notifications: most expire in 10 to 30 minutes.
+# The opened email always shows its code.
+CODE_FRESH = timedelta(minutes=30)
+
+
+def _fresh_codes(thread_ids: list[int]) -> dict:
+    """thread id -> the newest one-time code that arrived in it in the last CODE_FRESH. One query."""
+    if not thread_ids:
+        return {}
+    rows = (Message.objects.filter(thread_id__in=thread_ids, sort_date__gte=timezone.now() - CODE_FRESH)
+            .exclude(otp_code="").exclude(risk_level="high").order_by("sort_date").values_list("thread_id", "otp_code"))
+    return dict(rows)
 
 
 def _recent_shipments():

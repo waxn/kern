@@ -290,6 +290,7 @@ class PackageStage(Stage):
 
         m, pm = ctx.message, ctx.parsed
         found = packages.scan(m.subject, pm.text or "", m.from_addr, m.sort_date).packages
+        ctx.shipping = bool(found)  # CodeStage: a shipping email's numbers are not sign-in codes
         sender_dom = m.from_addr.rpartition("@")[2]
         for f in found:
             s, created = Shipment.objects.get_or_create(
@@ -317,6 +318,28 @@ class PackageStage(Stage):
                 from .. import events
 
                 events.emit("package", id=s.pk, status=s.status, thread=s.thread_id)
+
+
+class CodeStage(Stage):
+    """One-time sign-in codes (mail/codes.py), for the Copy code button. Never on suspicious mail:
+    a phishing email gets no friendly button for the code it wants you to hand over."""
+
+    name = "otp-code"
+    version = 1
+
+    def applies(self, ctx: Context) -> bool:
+        m = ctx.message
+        return not ctx.from_me and m.risk_level != "high" and m.folder.role not in (
+            FolderRole.SENT, FolderRole.DRAFTS, FolderRole.JUNK, FolderRole.TRASH)
+
+    def run(self, ctx: Context) -> None:
+        from .. import codes
+
+        found = None if getattr(ctx, "shipping", False) else codes.find_code(ctx.message.subject, ctx.parsed.text or "")
+        code = found or ""
+        if code != ctx.message.otp_code:
+            ctx.message.otp_code = code
+            ctx.message.save(update_fields=["otp_code"])
 
 
 class MuteStage(Stage):
@@ -360,4 +383,4 @@ class SnoozeReplyStage(Stage):
             snooze.wake_for_new_message(ctx.message)
 
 
-__all__ = ["RiskStage", "ContactsStage", "BlockListStage", "SpamFilterStage", "PrivateSortStage", "SnoozeReplyStage", "Q"]
+__all__ = ["RiskStage", "ContactsStage", "BlockListStage", "SpamFilterStage", "PrivateSortStage", "CodeStage", "SnoozeReplyStage", "Q"]

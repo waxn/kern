@@ -148,6 +148,8 @@ class Message(models.Model):
     routed_by_block = models.ForeignKey(
         "BlockRule", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # A one-time sign-in code in the email (mail/codes.py), shown above it with a Copy button.
+    otp_code = models.CharField(max_length=16, blank=True, default="")
 
     created = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)

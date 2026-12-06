@@ -16,6 +16,7 @@
   import { api } from '../api.svelte.js';
   import { openDraft } from '../compose.svelte.js';
   import Icon from './Icon.svelte';
+  import { copyCode } from '../clipboard.js';
 
   let { wide } = $props();
   let sentinel = $state();
@@ -449,6 +450,13 @@
           {:else}
             <span class="snippet">{#each highlight(t.snippet, hits) as p}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
           {/if}
+          {#if t.code}
+            <button class="otp num" title="Copy the sign-in code" aria-label={`Copy code ${t.code}`}
+                    onpointerdown={(e) => e.stopPropagation()}
+                    onclick={(e) => { e.stopPropagation(); copyCode(t.code, toast); }}>
+              <Icon name="copy" size={12} /> {t.code}
+            </button>
+          {/if}
         </div>
         {#if t.labels.length || folderChips(t).length}
           <div class="chips">
@@ -615,6 +623,12 @@
   .line2 { margin-top: 3px; display: flex; gap: 8px; min-width: 0; font-size: 13.5px; }
   .subject { color: var(--text-2); flex: none; max-width: 72%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .unread .subject { color: var(--text); font-weight: 600; }
+  .otp {
+    pointer-events: auto; position: relative; z-index: 1; flex: none; display: inline-flex; align-items: center; gap: 4px;
+    margin: -2px 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg);
+    color: var(--text); font: 600 12px var(--mono); letter-spacing: .06em; cursor: pointer;
+  }
+  .otp:hover { border-color: var(--accent); color: var(--accent-ink); }
   .snippet { color: var(--text-3); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }

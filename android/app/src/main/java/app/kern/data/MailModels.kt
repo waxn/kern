@@ -48,6 +48,8 @@ data class MailThread(
     val muted: Boolean = false,
     val hit: String = "",
     val `package`: MailPackageChip? = null,
+    /** A one-time sign-in code that arrived in the last half hour (backend/mail/codes.py), for "Copy code". */
+    val code: String? = null,
 )
 
 @Serializable
@@ -134,6 +136,8 @@ data class MailMessage(
     val risk: MailRisk = MailRisk(),
     /** The private model's placement of this message, with its reason (null when it hasn't sorted it). */
     val privateSort: PrivateSort? = null,
+    /** The one-time sign-in code in this email, shown above it with a Copy button. */
+    val code: String? = null,
 )
 
 /** Why a message is where it is. [verdict] is "junk", "inbox" or "unclear"; [by] is "model" (the private model)

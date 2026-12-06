@@ -16,6 +16,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -868,6 +871,26 @@ private fun PackageItem(p: app.kern.data.MailPackage, nav: Nav, ctx: android.con
 }
 
 /** One conversation in the list, laid out like the web's ThreadList row. */
+/** "Copy code" on a conversation that just brought a sign-in code, like Gmail's list. */
+@Composable
+private fun CodeChip(code: String) {
+    val k = kern
+    val ctx = LocalContext.current
+    val snack = LocalSnack.current
+    Spacer(Modifier.width(6.dp))
+    Row(
+        Modifier.clip(CircleShape).border(1.dp, k.border, CircleShape)
+            .clickable(onClickLabel = "Copy code $code") { if (!app.kern.notify.CodeClip.copy(ctx, code)) snack.show("Code copied") }
+            .padding(horizontal = 8.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.ContentCopy, null, tint = k.text2, modifier = Modifier.size(12.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(code, fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = k.text,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, maxLines = 1)
+    }
+}
+
 @Composable
 private fun ThreadRow(
     t: MailThread, me: String, h24: Boolean, view: String,
@@ -936,6 +959,7 @@ private fun ThreadRow(
                                 Spacer(Modifier.width(8.dp))
                                 Text(preview, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp, color = k.text3, modifier = Modifier.weight(1f))
                             }
+                            t.code?.let { code -> CodeChip(code) }
                         }
                     }
                 }
@@ -1171,6 +1195,40 @@ private fun threadSummary(msgs: List<MailMessage>, h24: Boolean): String {
 private val PREVIEWABLE = setOf("image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp")
 
 /** One message of a conversation: the web's MessageCard, edge to edge on the phone. */
+/** The email's one-time sign-in code, large, with a Copy button (the web's .otp card). */
+@Composable
+private fun CodeCard(code: String) {
+    val k = kern
+    val ctx = LocalContext.current
+    val snack = LocalSnack.current
+    var copied by remember(code) { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(2000); copied = false } }
+    Row(
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp).fillMaxWidth()
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(k.surface2)
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Sign-in code", fontSize = 12.sp, lineHeight = 15.sp, color = k.text3)
+            Text(code, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = k.text,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, letterSpacing = 3.sp, maxLines = 1,
+                modifier = Modifier.semantics { contentDescription = "Code " + code.toList().joinToString(" ") })
+        }
+        Row(
+            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).clickable(onClickLabel = "Copy code") {
+                if (!app.kern.notify.CodeClip.copy(ctx, code)) snack.show("Code copied")
+                copied = true
+            }.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy, null, tint = k.accent, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (copied) "Copied" else "Copy code", color = k.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
 @Composable
 private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<String>, h24: Boolean, expanded: Boolean, onToggle: () -> Unit) {
     var body by remember(m.id) { mutableStateOf<MailBody?>(null) }
@@ -1256,6 +1314,7 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
         }
         if (expanded) {
             if (details) MessageDetails(m, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
+            m.code?.takeIf { !m.fromMe && m.risk.level != "high" }?.let { CodeCard(it) }
             val b = body
             when {
                 failed && b == null -> Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {

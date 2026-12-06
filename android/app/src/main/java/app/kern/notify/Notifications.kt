@@ -256,7 +256,18 @@ object Notifications {
                     .setPublicVersion(generic)
                     .setOnlyAlertOnce(true)
                     .setContentIntent(openIntent(ctx, "mail/thread/${t.id}", id))
-                    .addAction(0, "Archive", mailAction(ctx, MailActionReceiver.ACTION_ARCHIVE, t.id, id + 1))
+                // A sign-in code goes first, as on Gmail: copy it without opening the app. Only with details
+                // shown: a notification that hides the sender shouldn't hand out the code either.
+                val code = t.code?.takeIf { details && t.risk != "high" }
+                if (code != null) {
+                    b.addAction(0, "Copy code", PendingIntent.getBroadcast(
+                        ctx, id + 3,
+                        Intent(ctx, MailActionReceiver::class.java).setAction(MailActionReceiver.ACTION_COPY_CODE)
+                            .putExtra(MailActionReceiver.EXTRA_THREAD, t.id).putExtra(MailActionReceiver.EXTRA_CODE, code),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    ))
+                }
+                b.addAction(0, "Archive", mailAction(ctx, MailActionReceiver.ACTION_ARCHIVE, t.id, id + 1))
                     .addAction(0, "Mark read", mailAction(ctx, MailActionReceiver.ACTION_READ, t.id, id + 2))
                 if (details) {
                     val subject = t.subject.ifBlank { "(no subject)" }

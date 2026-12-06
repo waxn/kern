@@ -226,10 +226,15 @@ class MailBootReceiver : BroadcastReceiver() {
     }
 }
 
-/** "Archive" and "Mark read" on a new-mail notification. */
+/** "Copy code", "Archive" and "Mark read" on a new-mail notification. */
 class MailActionReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val thread = intent.getLongExtra(EXTRA_THREAD, -1L).takeIf { it > 0 } ?: return
+        if (intent.action == ACTION_COPY_CODE) {
+            val code = intent.getStringExtra(EXTRA_CODE)?.takeIf { it.isNotBlank() } ?: return
+            if (!CodeClip.copy(ctx, code)) android.widget.Toast.makeText(ctx, "Code copied", android.widget.Toast.LENGTH_SHORT).show()
+            return // the notification stays: the email may still be worth reading
+        }
         val action = when (intent.action) {
             ACTION_ARCHIVE -> "archive"
             ACTION_READ -> "read"
@@ -253,6 +258,8 @@ class MailActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_ARCHIVE = "app.kern.mail.ARCHIVE"
         const val ACTION_READ = "app.kern.mail.READ"
+        const val ACTION_COPY_CODE = "app.kern.mail.COPY_CODE"
         const val EXTRA_THREAD = "thread"
+        const val EXTRA_CODE = "code"
     }
 }

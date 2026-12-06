@@ -162,6 +162,21 @@ conversation's tab is its newest Inbox message's, kept in `ThreadFolder.category
 `GET /api/threads?view=inbox&category=promotions` lists one tab (`primary` for Primary), the same `category` goes in
 the `all` scope of `POST /api/threads/actions`, and `GET /api/folders` returns `tabs` with each tab's unread and total.
 
+### Sign-in codes
+
+A sign-in or verification email shows its **one-time code** above the email with a **Copy code** button (web and
+Android), as Gmail does. A conversation that brought a code in the last 30 minutes also has a copy chip in the list,
+and on Android the new-mail notification gets a **Copy code** action (only when notifications show details). The
+Android copy is marked sensitive, so the clipboard preview and keyboards keep it hidden.
+
+The `otp-code` pipeline stage (`mail/codes.py`) finds the code with rules and stores it in `Message.otp_code`. It is
+careful on purpose: a number needs a code word right beside it ("Your code is 482913", "482913 is your code", or a
+line of its own under "Enter this code:"), the email has to read like a sign-in or verification email, and order,
+invoice, phone and card numbers, prices, dates, promo and booking codes are left alone. Two different codes in one
+email: none is offered. High-risk (phishing) mail never gets a code or a button. API: `code` on each message, and on
+each conversation in `GET /api/threads` while it is fresh. Mail from before this existed: `manage.py reprocess
+--stage otp-code`.
+
 ## Security
 
 Mail makes Kern a much more valuable target, so these are deliberate:

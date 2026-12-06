@@ -126,6 +126,7 @@ MAIL_PIPELINE = [
     "mail.pipeline.stages.CategoryStage",
     "mail.pipeline.stages.PrivateSortStage",
     "mail.pipeline.stages.PackageStage",
+    "mail.pipeline.stages.CodeStage",
     "mail.pipeline.stages.MuteStage",
     "mail.pipeline.stages.SnoozeReplyStage",
 ]

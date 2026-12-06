@@ -24,7 +24,7 @@ def test_thread_list_query_count_is_constant(loaded, api, monkeypatch):
     monkeypatch.setattr(views, "PAGE", 25)
     big = count(lambda: api.get("/api/threads", view=view))
     assert big == small, (small, big)
-    assert big <= 12
+    assert big <= 13  # one of them: fresh one-time codes (_fresh_codes)
 
 
 def test_thread_detail_query_count_is_constant(loaded, api):

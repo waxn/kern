@@ -10,10 +10,19 @@
   import RiskPanel from './RiskPanel.svelte';
   import Icon from './Icon.svelte';
   import { attUrl, isMedia, openAttachment } from '../preview.js';
+  import { copyCode } from '../clipboard.js';
 
   let { m, open, onToggle, last } = $props();
   let showDetails = $state(false);
   let menu = $state(false);
+  let copied = $state(false);
+
+  async function copy() {
+    if (await copyCode(m.code, toast)) {
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    }
+  }
 
   const recipients = $derived([...(m.to || []), ...(m.cc || [])]);
   const toLine = $derived(
@@ -177,6 +186,18 @@
       </div>
     {/if}
 
+    {#if m.code && !m.fromMe && m.risk.level !== 'high'}
+      <div class="otp">
+        <div class="otp-text">
+          <span class="otp-label">Sign-in code</span>
+          <span class="otp-code" aria-label={`Code ${m.code.split('').join(' ')}`}>{m.code}</span>
+        </div>
+        <button class="btn small" class:primary={!copied} onclick={copy} title="Copy the code">
+          <Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? 'Copied' : 'Copy code'}
+        </button>
+      </div>
+    {/if}
+
     <EmailBody {m} />
 
     {#if files.length}
@@ -278,6 +299,14 @@
     background: var(--bg-sunken); color: var(--text-2);
   }
   .note.warn { background: var(--warn-soft); color: var(--warn); }
+  .otp {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    margin: 0 14px 12px 62px; padding: 10px 12px 10px 14px; border-radius: 10px;
+    background: var(--bg-sunken); border: 1px solid var(--line);
+  }
+  .otp-text { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
+  .otp-label { font-size: 12.5px; color: var(--text-3); }
+  .otp-code { font: 600 20px var(--mono); letter-spacing: .14em; color: var(--text); user-select: all; }
   .files { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 14px 12px 62px; }
   .file {
     display: flex; align-items: center; width: 240px; border: 1px solid var(--line); border-radius: var(--radius-sm);
@@ -301,7 +330,7 @@
   .foot { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 10px 10px 56px; }
   .foot:empty { display: none; }
   @media (max-width: 640px) {
-    .details, .note, .files { margin-left: 14px; }
+    .details, .note, .files, .otp { margin-left: 14px; }
     .foot { padding-left: 10px; }
     .file { width: 100%; }
     .meta time { display: none; }
