@@ -504,7 +504,7 @@ def _db_file(request, body=None) -> str:
 @api_view(["GET"])
 @handle
 def app_db(request, slug):
-    """The SQLite files in the app's data folder and the tables of one of them (read-only)."""
+    """The SQLite files in the app's data folder and the tables of one of them."""
     a = _app(request, slug)
     return Response(dbexplore.overview(a.id, _db_file(request) or None))
 
@@ -533,6 +533,33 @@ def app_db_query(request, slug):
     body = _body(request)
     rel = dbexplore.pick_file(a.id, _db_file(request, body))
     return Response(dbexplore.run_query(a.id, rel, body.get("sql")))
+
+
+@api_view(["GET"])
+@handle
+def app_db_cell(request, slug):
+    """One value in full, to edit it."""
+    a = _app(request, slug)
+    q = request.query_params
+    rel = dbexplore.pick_file(a.id, _db_file(request))
+    return Response(dbexplore.cell_value(a.id, rel, str(q.get("table") or ""), str(q.get("key") or ""),
+                                         str(q.get("column") or "")))
+
+
+@api_view(["POST"])
+@handle
+def app_db_write(request, slug):
+    """Insert, update or delete one row. The apps service does it, as the app's own user."""
+    a = _app(request, slug)
+    body = _body(request)
+    change = {k: body.get(k) for k in ("op", "table", "key", "values", "expect")}
+    change["file"] = dbexplore.pick_file(a.id, _db_file(request, body))
+    r = worker_post(f"/db/{a.id}", change, timeout=dbexplore.WRITE_TIMEOUT + 5)
+    if r is None:
+        raise ApiError("The apps service did not answer. Reload to see whether the change was made.", 503)
+    if not r.get("ok"):
+        raise ApiError(str(r.get("error") or "The change could not be made."), int(r.get("status") or 400))
+    return Response({"ok": True})
 
 
 # ------------------------------------------------------------------------ env

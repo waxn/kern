@@ -104,7 +104,18 @@ export interface DbTable { name: string; kind: 'table' | 'view'; rows: number; c
 export interface DbInfo { files: DbFile[]; file: string | null; tables: DbTable[] }
 /** A BLOB cell arrives as { blob: size }. */
 export type DbCell = string | number | boolean | null | { blob: number };
-export interface DbRows { columns: string[]; rows: DbCell[][]; total: number; offset: number; limit: number }
+export interface DbRows {
+	columns: string[]; rows: DbCell[][]; total: number; offset: number; limit: number;
+	/** [row, column, full length] of every shortened value. */
+	truncated_cells: [number, number, number][];
+	/** What names each row when editing it; null for a row that cannot be edited. */
+	keys: (string | null)[];
+	editable: boolean;
+}
+export interface DbChange {
+	file: string; table: string; op: 'insert' | 'update' | 'delete'; key?: string;
+	values?: Record<string, string | number | null>; expect?: Record<string, string | number | null>;
+}
 export interface DbQueryResult { columns: string[]; rows: DbCell[][]; truncated: boolean; seconds: number }
 
 export interface TaskProcess { pid: number; ppid: number; cmd: string; cpu: number; mem_bytes: number; age_s: number }
@@ -169,5 +180,8 @@ export const appsApi = {
 	dbRows: (slug: string, p: { file: string; table: string; offset: number; limit: number; order?: string; dir?: 'asc' | 'desc' }) =>
 		api.get<DbRows>(`/apps/${slug}/db/rows${qs(p)}`),
 	dbQuery: (slug: string, file: string, sql: string) => api.post<DbQueryResult>(`/apps/${slug}/db/query`, { file, sql }),
+	dbCell: (slug: string, p: { file: string; table: string; key: string; column: string }) =>
+		api.get<{ value: string | number | null }>(`/apps/${slug}/db/cell${qs(p)}`),
+	dbWrite: (slug: string, change: DbChange) => api.post<{ ok: true }>(`/apps/${slug}/db/write`, change),
 	tasks: (slug: string) => api.get<TasksInfo>(`/apps/${slug}/tasks`)
 };

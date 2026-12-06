@@ -803,6 +803,140 @@ class DbExploreTests(AppsRoot, TestCase):
         self.assertNotIn("the-key", r.content.decode())
 
 
+class DatabaseEditTests(AppsRoot, TestCase):
+    """Row edits: the API hands them to the apps worker, here replaced by a direct call to what it runs."""
+
+    def setUp(self):
+        super().setUp()
+        self.c = authed()
+        user = User.objects.get(username="tester")
+        self.app = App.objects.create(owner=user.id, slug="hens", name="Hens", secret="s", hook_secret="h")
+        data = core.data_dir(self.app.id)
+        data.mkdir(parents=True)
+        self.db = data / "app.db"
+        con = sqlite3.connect(self.db)
+        con.executescript("""
+            CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, weight REAL, note TEXT DEFAULT 'none');
+            INSERT INTO items VALUES (1, 'hen', 1.5, 'a'), (9007199254740993, 'big', NULL, 'b');
+            CREATE TABLE pairs (a TEXT, b INTEGER, v, PRIMARY KEY (a, b)) WITHOUT ROWID;
+            INSERT INTO pairs VALUES ('x', 1, 5);
+            CREATE TABLE odd ("rowid" TEXT, v TEXT);
+            INSERT INTO odd VALUES ('same', 'first'), ('same', 'second');
+            CREATE VIEW names AS SELECT name FROM items;
+        """)
+        con.close()
+
+        def worker(path, change=None, timeout=3):
+            try:
+                dbexplore.write(int(path.rsplit("/", 1)[1]), change.pop("file"), change)
+            except dbexplore.DbError as e:
+                return {"error": str(e), "status": e.status}
+            return {"ok": True}
+
+        patch = mock.patch.object(api, "worker_post", worker)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def rows(self, table):
+        return self.c.get(f"/api/apps/hens/db/rows?file=app.db&table={table}").json()
+
+    def send(self, table, op, **more):
+        return self.c.post("/api/apps/hens/db/write", {"file": "app.db", "table": table, "op": op, **more}, format="json")
+
+    def sql(self, q):
+        con = sqlite3.connect(self.db)
+        try:
+            return con.execute(q).fetchall()
+        finally:
+            con.close()
+
+    def test_update_insert_delete(self):
+        r = self.rows("items")
+        self.assertTrue(r["editable"])
+        self.assertEqual(r["rows"][1][0], "9007199254740993")  # as text: a browser would round the number
+        big = r["keys"][1]
+        r2 = self.send("items", "update", key=big, values={"name": "huge", "weight": "2.5"}, expect={"name": "big", "weight": None})
+        self.assertEqual(r2.status_code, 200, r2.content)
+        self.assertEqual(self.sql("SELECT name, weight FROM items WHERE id = 9007199254740993"), [("huge", 2.5)])
+        self.assertEqual(self.send("items", "insert", values={"name": "new"}).status_code, 200)
+        self.assertEqual(self.sql("SELECT note FROM items WHERE name = 'new'"), [("none",)])
+        self.assertEqual(self.send("items", "delete", key=big, expect={"name": "huge"}).status_code, 200)
+        self.assertEqual(self.sql("SELECT count(*) FROM items"), [(2,)])
+
+    def test_without_rowid_and_a_column_called_rowid(self):
+        key = self.rows("pairs")["keys"][0]
+        self.assertEqual(self.send("pairs", "update", key=key, values={"v": 6}, expect={"v": 5}).status_code, 200)
+        self.assertEqual(self.sql("SELECT v FROM pairs"), [(6,)])
+        key = self.rows("odd")["keys"][1]
+        self.assertEqual(self.send("odd", "delete", key=key).status_code, 200)
+        self.assertEqual(self.sql("SELECT v FROM odd"), [("first",)])
+
+    def test_full_value_of_long_text(self):
+        long = "y" * 5000
+        self.send("items", "update", key="[1]", values={"note": long})
+        r = self.c.get("/api/apps/hens/db/cell?file=app.db&table=items&key=%5B1%5D&column=note")
+        self.assertEqual(r.json(), {"value": long})
+
+    def test_the_longest_editable_value_gets_through(self):
+        long = "\u65e5" * dbexplore.EDIT_TEXT
+        self.assertEqual(self.send("items", "update", key="[1]", values={"note": long}).status_code, 200)
+        r = self.send("items", "update", key="[1]", values={"note": long[::-1] + ""}, expect={"note": long})
+        self.assertEqual(r.status_code, 200, r.content[:300])
+
+    def test_large_integers_and_infinity_in_untyped_columns(self):
+        con = sqlite3.connect(self.db)
+        con.execute("CREATE TABLE loose (a, b)")
+        con.execute("INSERT INTO loose VALUES (?, 9e999)", (2 ** 60,))
+        con.commit()
+        con.close()
+        r = self.rows("loose")
+        shown = dict(zip(r["columns"], r["rows"][0]))
+        self.assertEqual(shown, {"a": str(2 ** 60), "b": "inf"})
+        up = self.send("loose", "update", key=r["keys"][0], values={"a": str(2 ** 60 + 1)}, expect={"a": shown["a"]})
+        self.assertEqual(up.status_code, 200, up.content)
+        self.assertEqual(self.sql("SELECT a, typeof(a) FROM loose"), [(2 ** 60 + 1, "integer")])
+        gone = self.send("loose", "delete", key=r["keys"][0], expect={"a": str(2 ** 60 + 1), "b": "inf"})
+        self.assertEqual(gone.status_code, 200, gone.content)
+
+    def test_refusals_change_nothing(self):
+        before = sha(self.db)
+        for status, args in (
+            (409, dict(table="items", op="update", key="[1]", values={"name": "z"}, expect={"name": "stale"})),
+            (409, dict(table="items", op="delete", key="[77]")),
+            (400, dict(table="items", op="update", key="[1]", values={"name": None})),
+            (400, dict(table="items", op="update", key="[1]", values={"nope": 1})),
+            (400, dict(table="items", op="update", key="[1]", values={"name": {"a": 1}})),
+            (400, dict(table="items", op="delete", key="[1, 2]")),
+            (400, dict(table="items", op="drop", key="[1]")),
+            (400, dict(table="names", op="insert", values={"name": "z"})),
+            (404, dict(table='items"; DROP TABLE items; --', op="insert")),
+        ):
+            r = self.send(args.pop("table"), args.pop("op"), **args)
+            self.assertEqual(r.status_code, status, r.content)
+        self.assertEqual(sha(self.db), before)
+
+    def test_links_are_not_written_through(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        outside = Path(folder) / "secret.db"
+        shutil.copy(self.db, outside)
+        before = sha(outside)
+        os.symlink(outside, core.data_dir(self.app.id) / "link.db")
+        r = self.c.post("/api/apps/hens/db/write", {"file": "link.db", "table": "items", "op": "delete", "key": "[1]"}, format="json")
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertEqual(sha(outside), before)
+
+    def test_someone_else_and_a_silent_worker(self):
+        from rest_framework.test import APIClient
+
+        other = User.objects.create_user("other", password=TEST_PASSWORD, is_staff=True)
+        c2 = APIClient(HTTP_X_KERN="1")
+        c2.force_login(other)
+        self.assertEqual(c2.post("/api/apps/hens/db/write", {"table": "items", "op": "insert"}, format="json").status_code, 404)
+        with mock.patch.object(api, "worker_post", return_value=None):
+            self.assertEqual(self.send("items", "insert", values={"name": "z"}).status_code, 503)
+
+
 # ---------------------------------------------------------------------------------------- tasks
 
 
@@ -903,6 +1037,12 @@ class TasksTests(AppsRoot, TestCase):
                     self.assertEqual((await client.get("/processes/5")).status, 403)
                     r = await client.get("/processes/5", headers={"X-Kern-Control": "tok"})
                     self.assertEqual(await r.json(), {"processes": [{"pid": 5}]})
+                    change = {"file": "a.db", "op": "insert", "table": "t", "values": {}}
+                    self.assertEqual((await client.post("/db/5", json=change)).status, 403)
+                    with mock.patch.object(dbexplore, "write") as write:
+                        r = await client.post("/db/5", json=change, headers={"X-Kern-Control": "tok"})
+                        self.assertEqual(await r.json(), {"ok": True})
+                    write.assert_called_once_with(5, "a.db", {"op": "insert", "table": "t", "key": None, "values": {}, "expect": None})
                 finally:
                     await client.close()
 

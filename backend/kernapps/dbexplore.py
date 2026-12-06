@@ -1,4 +1,4 @@
-"""Read-only look at the SQLite files in an app's data folder (``APP_DATA_DIR``).
+"""The SQLite files in an app's data folder (``APP_DATA_DIR``): reading them, and handing row edits on.
 
 Used by the database explorer of the API and by the AI builder's ``query_db`` tool.
 
@@ -17,6 +17,8 @@ there is hostile input: a symlink to one of Kern's own databases, a hard link, a
 * Table and column names the caller sends are only ever used when they exist in the database, and then
   only as quoted identifiers. Values are bound, never interpolated.
 * Every query has a time cap (progress handler) and row and size caps.
+* Everything Kern itself opens is read-only. Row edits (:func:`write`, called by the apps worker) run in a
+  separate process as the app's own user (``dbwrite.py``).
 
 Known gap: between the check of the path and the moment SQLite opens it the app could swap the file for
 a symlink. :func:`connect` closes it by checking that the file SQLite opened is the one that was checked
@@ -25,16 +27,22 @@ SQLite file changes nothing.
 """
 from __future__ import annotations
 
+import json
+import logging
 import math
 import os
 import re
 import sqlite3
 import stat
+import subprocess
+import sys
 import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import core
+from . import core, dbwrite, isolation
+
+log = logging.getLogger("kern.apps")
 
 MAX_DEPTH = 4  # folders below the data folder that are searched
 MAX_SCAN = 4000  # entries looked at while searching
@@ -48,6 +56,9 @@ ROWS_MAX = 200
 CELL_TEXT = 2000
 RESULT_BYTES = 8 * 1024 * 1024  # what one query may hand back, before it is cut off
 SQL_MAX = 20_000
+EDIT_TEXT = 1_000_000  # the longest value that can be opened for editing
+SAFE_INT = 2 ** 53 - 1  # larger integers go out as text: JavaScript would round them
+WRITE_TIMEOUT = 15
 
 # The only PRAGMAs a query may run (all read-only).
 PRAGMAS = {"table_info", "table_xinfo", "index_list", "index_info", "foreign_key_list"}
@@ -294,6 +305,8 @@ def cell(v):
         return {"blob": len(v)}
     if isinstance(v, str) and len(v) > CELL_TEXT:
         return v[:CELL_TEXT]
+    if isinstance(v, int) and abs(v) > SAFE_INT:
+        return str(v)
     if isinstance(v, float) and not math.isfinite(v):
         return str(v)
     return v
@@ -386,6 +399,8 @@ def table_rows(app_id: int, rel: str, table: str, offset=0, limit=50, order: str
             if table not in known:
                 raise DbError("No such table.", 404)
             cols = [c["name"] for c in _columns(con, table)]
+            is_table = bool(con.execute("SELECT 1 FROM sqlite_master WHERE name = ? AND type = 'table'", (table,)).fetchone())
+            keys = dbwrite.key_columns(con, table) if is_table else []
             if order and order not in cols:
                 raise DbError("No such column to order by.")
             # BLOBs and long text are cut inside SQLite, so a 50 MB cell never reaches Python.
@@ -394,6 +409,9 @@ def table_rows(app_id: int, rel: str, table: str, offset=0, limit=50, order: str
                 q = quote_ident(c)
                 parts.append(f"typeof({q}), CASE typeof({q}) WHEN 'blob' THEN length({q}) WHEN 'text' THEN substr({q}, 1, {CELL_TEXT}) ELSE {q} END, "
                              f"CASE typeof({q}) WHEN 'text' THEN length({q}) END")
+            # What names each row, for editing: null for a key that is a BLOB or too long to send back.
+            for k in keys:
+                parts.append(f"CASE WHEN typeof({k}) = 'blob' OR length({k}) > {CELL_TEXT} THEN NULL ELSE {k} END")
             sql = f"SELECT {', '.join(parts) or '1'} FROM {quote_ident(table)}"
             if order:
                 sql += f" ORDER BY {quote_ident(order)} {'DESC' if direction.lower() == 'desc' else 'ASC'}"
@@ -403,7 +421,7 @@ def table_rows(app_id: int, rel: str, table: str, offset=0, limit=50, order: str
             raise _sql_error(e)
     finally:
         con.close()
-    rows, cut = [], []
+    rows, cut, row_keys = [], [], []
     for ri, r in enumerate(raw):
         row = []
         for i in range(len(cols)):
@@ -415,7 +433,72 @@ def table_rows(app_id: int, rel: str, table: str, offset=0, limit=50, order: str
                     cut.append([ri, i, full])
                 row.append(cell(val))
         rows.append(row)
-    return {"columns": cols, "rows": rows, "total": total, "offset": offset, "limit": limit, "truncated_cells": cut}
+        key = list(r[3 * len(cols):])
+        # Sent as one opaque string, so that large integers survive the browser.
+        row_keys.append(json.dumps(key) if keys and None not in key else None)
+    return {"columns": cols, "rows": rows, "total": total, "offset": offset, "limit": limit, "truncated_cells": cut,
+            "keys": row_keys, "editable": bool(keys)}
+
+
+def cell_value(app_id: int, rel: str, table: str, key: str, column: str) -> dict:
+    """One text value in full (the grid only carries the first CELL_TEXT characters)."""
+    clock = Clock()
+    con = connect(app_id, rel, clock)
+    try:
+        try:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE name = ? AND type = 'table'", (table,)).fetchone():
+                raise DbError("No such table.", 404)
+            if column not in [c["name"] for c in _columns(con, table)]:
+                raise DbError("No such column.")
+            keys = dbwrite.key_columns(con, table)
+            try:
+                values = json.loads(key)
+            except ValueError:
+                values = None
+            if not keys or not isinstance(values, list) or len(values) != len(keys) \
+                    or not all(isinstance(v, (str, int, float)) for v in values):
+                raise DbError("No such row.", 404)
+            q = quote_ident(column)
+            where = " AND ".join(f"{k} IS ?" for k in keys)
+            row = con.execute(f"SELECT CASE WHEN length({q}) > {EDIT_TEXT} THEN 1 ELSE 0 END, "
+                              f"CASE WHEN length({q}) > {EDIT_TEXT} THEN NULL ELSE {q} END "
+                              f"FROM {quote_ident(table)} WHERE {where}", values).fetchone()
+        except (sqlite3.DatabaseError, OverflowError) as e:
+            raise _sql_error(e)
+    finally:
+        con.close()
+    if row is None:
+        raise DbError("The row changed or is gone. Reload and try again.", 409)
+    if row[0] or isinstance(row[1], bytes):
+        raise DbError("That value is too large to edit here.")
+    return {"value": row[1] if isinstance(row[1], str) else cell(row[1])}
+
+
+# ---------------------------------------------------------------------------- changes
+
+
+def write(app_id: int, rel: str, change: dict) -> None:
+    """Insert, update or delete one row. Only the apps worker may call this: it can become the app's user."""
+    path, _ = safe_file(app_id, rel)
+    if not _sniff(path):
+        raise DbError("That file is not a SQLite database.")
+    source = Path(dbwrite.__file__).read_text()
+    request = json.dumps({**change, "path": path}).encode()
+    r = None
+    try:
+        r = isolation.run_as(app_id, [sys.executable, "-I", "-c", source], input=request, cwd="/", timeout=WRITE_TIMEOUT)
+        out = json.loads(r.stdout[:10_000])
+    except subprocess.TimeoutExpired:
+        raise DbError(f"The change took longer than {WRITE_TIMEOUT} seconds and was stopped.")
+    except (OSError, ValueError):
+        log.exception("database change for app %s failed (exit %s): %s", app_id, getattr(r, "returncode", None),
+                      (getattr(r, "stderr", b"") or b"")[-1000:].decode(errors="replace"))
+        raise DbError("The change could not be made.", 500)
+    if not isinstance(out, dict) or out.get("ok") is not True:
+        out = out if isinstance(out, dict) else {}
+        status = out.get("status")
+        raise DbError(str(out.get("error") or "The change could not be made.")[:300],
+                      status if status in (400, 404, 409) else 400)
 
 
 # --------------------------------------------------------------------------- queries

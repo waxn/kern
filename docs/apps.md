@@ -130,11 +130,17 @@ the app, environment variables or anything outside the app.
 restarts and rebuilds. It is **not part of Kern's backups** (Settings → Data & backups): download
 it from the app's Settings → Data now and then. The code is in your repository.
 
-**Looking inside.** The app's Database view opens the SQLite files in `APP_DATA_DIR` read-only:
+**Looking inside, and changing rows.** The app's Database view opens the SQLite files in `APP_DATA_DIR`:
 `GET /api/apps/<slug>/db` (files, and the tables of one), `GET /api/apps/<slug>/db/rows` (a page of one
 table) and `POST /api/apps/<slug>/db/query` (one SELECT, WITH, EXPLAIN or `PRAGMA table_info` statement,
 500 rows, 5 seconds). Kern refuses links: a file is only opened when no part of its path is a symbolic link,
-it is a regular file owned by the app's user, and nothing else can be written through the connection.
+it is a regular file owned by the app's user, and nothing can be written through Kern's own connection.
+
+Rows of a table can be added, edited and deleted (double-click a cell, or the pencil beside a row):
+`POST /api/apps/<slug>/db/write` with `op` (`insert`, `update`, `delete`), and `db/cell` for a long value
+in full. The apps service makes the change in a process running as the app's own user, so it needs that
+service. An edit is refused if the row changed since you loaded it; foreign keys are enforced (including
+their cascades). Views, BLOB values and the SQL box are read-only.
 `GET /api/apps/<slug>/tasks` shows what the app is running (its processes, the deployment in progress,
 those waiting, the builder). The AI builder has the same two views as its `query_db` and `list_processes` tools.
 

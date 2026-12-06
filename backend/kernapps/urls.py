@@ -20,6 +20,8 @@ urlpatterns = [
     path("<str:slug>/db", v.app_db),
     path("<str:slug>/db/rows", v.app_db_rows),
     path("<str:slug>/db/query", v.app_db_query),
+    path("<str:slug>/db/cell", v.app_db_cell),
+    path("<str:slug>/db/write", v.app_db_write),
     path("<str:slug>/builder", v.builder),
     path("<str:slug>/builder/chats", v.builder_chats),
     path("<str:slug>/builder/stop", v.builder_stop),

@@ -25,7 +25,7 @@ import aiohttp
 from aiohttp import web
 from django.conf import settings
 
-from . import core
+from . import core, dbexplore
 from .supervisor import Runtime, Supervisor, db
 
 log = logging.getLogger("kern.apps")
@@ -378,9 +378,10 @@ class Control:
         self.token = core.control_token()
 
     def app(self) -> web.Application:
-        a = web.Application(middlewares=[self.auth])
+        a = web.Application(middlewares=[self.auth], client_max_size=16 * 1024 * 1024)
         a.router.add_get("/status", self.status)
         a.router.add_get(r"/processes/{id:\d+}", self.processes)
+        a.router.add_post(r"/db/{id:\d+}", self.db_write)
         a.router.add_post("/kick", self.kick)
         a.router.add_post(r"/restart/{id:\d+}", self.restart)
         a.router.add_post(r"/request/{id:\d+}", self.request)
@@ -401,6 +402,16 @@ class Control:
         """What runs for one app (its process group and children): pid, parent, command line, cpu, memory, age."""
         procs = await asyncio.to_thread(self.sup.processes, int(request.match_info["id"]))
         return web.json_response({"processes": procs})
+
+    async def db_write(self, request):
+        """Change a row of one of the app's databases, as the app's user (only this service can become it)."""
+        body = await request.json()
+        change = {k: body.get(k) for k in ("op", "table", "key", "values", "expect")}
+        try:
+            await asyncio.to_thread(dbexplore.write, int(request.match_info["id"]), str(body.get("file") or ""), change)
+        except dbexplore.DbError as e:
+            return web.json_response({"error": str(e), "status": e.status})
+        return web.json_response({"ok": True})
 
     async def kick(self, request):
         self.sup.wake.set()

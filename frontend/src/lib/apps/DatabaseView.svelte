@@ -1,11 +1,13 @@
 <script lang="ts">
-	// Read-only look into the app's SQLite database: tables on the left, a paged data grid, the
-	// schema of the table, and a collapsible box for ad-hoc SELECT queries.
-	import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Database, Info, KeyRound, Play, RefreshCw, Table2, Eye } from '@lucide/svelte';
+	// The app's SQLite database: tables on the left, a paged data grid whose rows can be added, edited
+	// and deleted, the schema of the table, and a collapsible box for ad-hoc SELECT queries.
+	import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Database, Info, KeyRound, Pencil, Play, Plus, RefreshCw, Table2, Eye } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { ApiError } from '#lib/api.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { fileSize, modKey } from '#lib/util.ts';
+	import RowDialog from './RowDialog.svelte';
+	import { isBlob } from './dbedit.ts';
 	import { appsApi, type App, type DbCell, type DbInfo, type DbQueryResult, type DbRows, type DbTable } from './types.ts';
 
 	let { app }: { app: App } = $props();
@@ -161,13 +163,36 @@
 		}
 	}
 
-	function isBlob(c: DbCell): c is { blob: number } {
-		return typeof c === 'object' && c !== null && 'blob' in c;
-	}
 	function text(c: DbCell): string {
 		if (c === null) return 'NULL';
 		if (isBlob(c)) return `BLOB · ${fileSize(c.blob)}`;
 		return String(c);
+	}
+
+	// The row open in the dialog: an existing one, or `row: null` for a new one.
+	let editing = $state<{ file: string; table: DbTable; focus: string; row: { key: string; values: Record<string, DbCell>; cut: string[] } | null } | null>(null);
+
+	function edit(ri: number, focus = '') {
+		const key = data?.keys[ri];
+		if (!data || !file || !table || key == null) return;
+		const { columns, rows, truncated_cells } = data;
+		editing = {
+			file, table, focus,
+			row: {
+				key,
+				values: Object.fromEntries(columns.map((c, i) => [c, rows[ri][i]])),
+				cut: truncated_cells.filter((t) => t[0] === ri).map((t) => columns[t[1]])
+			}
+		};
+	}
+
+	function add() {
+		if (file && table) editing = { file, table, focus: '', row: null };
+	}
+
+	function saved() {
+		editing = null;
+		loadInfo(file); // row counts as well as the rows
 	}
 
 	function onWindowKey(e: KeyboardEvent) {
@@ -202,12 +227,16 @@
 			</thead>
 			<tbody>
 				{#each rows as row, ri (ri)}
+					{@const can = opts.sortable && data?.keys[ri] != null}
 					<tr>
-						<td class="rn">{(opts.sortable && data ? data.offset : 0) + ri + 1}</td>
+						<td class="rn">
+							{#if can}<button class="edit" title="Edit row" aria-label="Edit row {(data?.offset ?? 0) + ri + 1}" onclick={() => edit(ri)}><Pencil size={11} /></button>{/if}
+							{(opts.sortable && data ? data.offset : 0) + ri + 1}
+						</td>
 						{#each row as cell, ci (ci)}
 							{@const k = `${ri}:${ci}`}
 							<td class:null={cell === null} class:blob={isBlob(cell)} class:num={typeof cell === 'number'} class:open={opts.exp[k]}>
-								<button class="cell" title={opts.exp[k] ? 'Collapse' : 'Expand'} onclick={() => opts.toggle(k)}>{text(cell)}</button>
+								<button class="cell" title="{opts.exp[k] ? 'Collapse' : 'Expand'}{can ? ' · double-click to edit' : ''}" onclick={() => opts.toggle(k)} ondblclick={() => can && edit(ri, columns[ci])}>{text(cell)}</button>
 							</td>
 						{/each}
 					</tr>
@@ -284,6 +313,7 @@
 						</div>
 						<span class="grow"></span>
 						{#if rowsLoading}<span class="faint">Loading…</span>{/if}
+						{#if data?.editable}<button class="btn" onclick={add}><Plus size={13} />Add row</button>{/if}
 					</div>
 					{#if rowsError}
 						<p class="err pad">{rowsError}</p>
@@ -335,6 +365,11 @@
 	</div>
 {/if}
 
+{#if editing}
+	<RowDialog slug={app.slug} file={editing.file} table={editing.table.name} columns={editing.table.columns} row={editing.row} focus={editing.focus}
+		onclose={() => (editing = null)} onsaved={saved} />
+{/if}
+
 <style>
 	.db { display: flex; flex-direction: column; gap: 10px; }
 	.bar { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
@@ -372,6 +407,9 @@
 	tbody tr:hover td { background: var(--hover); }
 	.rn { position: sticky; left: 0; z-index: 1; min-width: 40px; padding: 4px 8px; text-align: right; color: var(--text-3); background: var(--surface); font-size: 11.5px; user-select: none; }
 	thead .rn { z-index: 3; }
+	.rn { white-space: nowrap; }
+	.edit { display: inline-flex; margin-right: 6px; padding: 2px; border-radius: 4px; color: var(--text-3); vertical-align: -3px; }
+	.edit:hover { color: var(--text); background: var(--active); }
 	.cell { display: block; width: 100%; padding: 4px 10px; text-align: left; font: inherit; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 	td.open { max-width: 640px; }
 	td.open .cell { white-space: pre-wrap; overflow-wrap: anywhere; }
