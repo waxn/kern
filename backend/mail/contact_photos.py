@@ -5,10 +5,17 @@ Where a picture can come from, best first:
 1. **upload**: you chose it.
 2. **email**: it came with their mail: a contact card (.vcf) with an embedded photo, or a
    ``Face`` header. Nothing leaves the server.
-3. **gravatar** (opt-in): gravatar.com is asked for the SHA-256 of the address.
-4. **site** (opt-in): the icon of the company's website, for addresses at their own domain.
+3. **bimi** (on unless turned off): the company's own logo, published in DNS for mail that
+   passes DMARC (mail/brand.py). Kept per domain under ``@<domain>`` and only shown next to a
+   message that itself passed (the message's ``from.brand``).
+4. **gravatar** (opt-in): gravatar.com is asked for the SHA-256 of the address.
+5. **site** (opt-in): the icon of the company's website, for addresses at their own domain.
 
-(Profile pictures that Gmail or Outlook show are not part of the email and have no IMAP access.)
+(Profile pictures that Gmail or Outlook show are not part of the email: Google and Microsoft
+only give them to someone signed in to their own accounts.)
+
+Opening a message whose sender has no picture asks for one (``want``): the worker looks that
+sender up first, within seconds.
 
 SECURITY (review carefully):
 * Outside lookups are off until you turn them on, and run only in the mail worker.
@@ -30,10 +37,10 @@ import logging
 import re
 from datetime import timedelta
 
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
-from . import imgproxy, preferences, spam
+from . import brand, imgproxy, preferences, spam
 from .identity import my_addresses
 from .models import ContactPhoto, Correspondent, FolderRole, Message
 from .parsing import normalize_addr
@@ -43,10 +50,11 @@ log = logging.getLogger("kern.mail.photos")
 
 MAX_BYTES = 512 * 1024
 MAX_CARD_BYTES = 2 * 1024 * 1024
-RANK = {"": 0, "site": 1, "gravatar": 2, "email": 3, "upload": 4}
+RANK = {"": 0, "site": 1, "gravatar": 2, "bimi": 3, "email": 4, "upload": 5}
 RECHECK = timedelta(days=30)  # nothing found, or an outside picture that may have changed
 RETRY = timedelta(hours=6)    # the lookup itself failed
 BATCH = 10
+WANTED = timedelta(minutes=10)  # how long an opened message's request stays first in line
 PAUSE = 0.5                   # seconds between addresses
 STAGE = "contact-photo"       # pipeline/stages.ContactPhotoStage
 CARD_TYPES = ("text/vcard", "text/x-vcard", "text/directory")
@@ -219,14 +227,109 @@ def look_up(c: Correspondent, prefs: dict) -> bool:
 
 
 def _due():
+    """Addresses to look up, the ones you just opened first. Businesses (newsletters, receipts)
+    count too: their mail is where a company picture helps most."""
     now = timezone.now()
     fresh = ContactPhoto.objects.filter(
         Q(source__in=("upload", "email")) | Q(checked_at__gt=now - RECHECK)).values("address")
+    wanted = ContactPhoto.objects.filter(wanted_at__gt=now - WANTED).values("address")
     junk_free = Message.objects.exclude(folder__role__in=(FolderRole.JUNK, FolderRole.TRASH)).values("from_addr")
     return (Correspondent.objects.filter(hidden=False)
-            .filter(Q(sent_count__gt=0) | Q(saved=True) | Q(automated=False, received_count__gt=0, address__in=junk_free))
+            .filter(Q(sent_count__gt=0) | Q(saved=True) | Q(received_count__gt=0, address__in=junk_free))
             .exclude(address__in=fresh).exclude(address__in=list(my_addresses()))
-            .order_by("-starred", "-sent_count", F("last_seen").desc(nulls_last=True), "id"))
+            .annotate(is_wanted=Exists(wanted.filter(address=OuterRef("address"))))
+            .order_by("-is_wanted", "-starred", "automated", "-sent_count", F("last_seen").desc(nulls_last=True), "id"))
+
+
+def want(addr: str) -> None:
+    """Someone opened mail from `addr` and it has no picture: look it (and its company logo) up next."""
+    addr = normalize_addr(addr)
+    now = timezone.now()
+    prefs = preferences.get()
+    keys = []
+    if prefs["photos_gravatar"] or prefs["photos_site_icons"]:
+        keys.append(addr)
+    dom = brand.domain_of(addr)
+    if prefs["photos_brand_logos"] and dom and Correspondent.objects.filter(address=addr, brand=True).exists():
+        keys.append(brand.key(dom))  # only for mail that can show a logo
+    for k in keys:
+        p, _ = ContactPhoto.objects.get_or_create(address=k)
+        if p.source in ("upload", "email") or (p.data and p.checked_at and p.checked_at > now - RECHECK):
+            continue
+        if p.wanted_at and p.wanted_at > now - WANTED:
+            continue  # already asked; don't let a page that keeps asking hammer anyone
+        p.wanted_at = now
+        if not p.source and p.checked_at and p.checked_at > now - RETRY:
+            p.save(update_fields=["wanted_at"])  # looked very recently and found none
+            continue
+        p.checked_at = None
+        p.save(update_fields=["wanted_at", "checked_at"])
+
+
+def has_wanted(since) -> bool:
+    """Whether a message was opened without a picture after `since` (the worker's last pass), so
+    each request wakes the worker once, whether or not that address can be looked up."""
+    return ContactPhoto.objects.filter(wanted_at__gt=since).exists()
+
+
+# --- company logos (BIMI) -------------------------------------------------------------
+
+def _brand_due(limit: int) -> list[str]:
+    """From domains (newest mail first) whose mail passed DMARC and whose logo is due."""
+    now = timezone.now()
+    done = set(ContactPhoto.objects.filter(address__startswith="@", checked_at__gt=now - RECHECK)
+               .values_list("address", flat=True))
+    wanted = list(ContactPhoto.objects.filter(address__startswith="@", wanted_at__gt=now - WANTED,
+                                              checked_at__isnull=True).values_list("address", flat=True))
+    mine = list(my_addresses())
+    out, seen = [], set()
+    candidates = (Message.objects.filter(auth_results__dmarc="pass")
+                  .exclude(folder__role__in=NOT_FROM).exclude(risk_level__in=("medium", "high"))
+                  .exclude(from_addr__in=mine).exclude(from_addr="")
+                  .order_by("-sort_date").select_related("folder"))
+    # Wanted domains first (still only if some of their mail passed), then by newest mail.
+    wanted_doms = {w[1:] for w in wanted}
+    for pass_ in (True, False):
+        if pass_ and not wanted_doms:
+            continue
+        qs = candidates
+        if pass_:
+            q = Q()
+            for d in wanted_doms:
+                q |= Q(from_addr__iendswith="@" + d)
+            qs = qs.filter(q)
+        for m in qs[:2000].iterator():
+            dom = brand.domain_of(m.from_addr)
+            k = brand.key(dom) if dom else ""
+            if not k or k in seen or k in done or not brand.shows_logo(m):
+                continue
+            seen.add(k)
+            out.append(dom)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def refresh_brands(limit: int = BATCH, stop=None) -> int:
+    if not preferences.get()["photos_brand_logos"]:
+        return 0
+    done = 0
+    for dom in _brand_due(limit):
+        if stop is not None and stop.wait(PAUSE):
+            break
+        k = brand.key(dom)
+        try:
+            data = brand.look_up(dom)
+        except brand.Unreachable as exc:
+            log.info("logo lookup failed: %s", exc)
+            ContactPhoto.objects.update_or_create(
+                address=k, defaults={"checked_at": timezone.now() - RECHECK + RETRY, "wanted_at": None})
+        else:
+            if not (data and store(k, "bimi", data)):
+                remove(k)  # none (any more): they may have taken it down
+            ContactPhoto.objects.update_or_create(address=k, defaults={"checked_at": timezone.now(), "wanted_at": None})
+        done += 1
+    return done
 
 
 def refresh(limit: int = BATCH, stop=None) -> int:
@@ -244,18 +347,22 @@ def refresh(limit: int = BATCH, stop=None) -> int:
         except Unreachable as exc:
             log.info("picture lookup failed: %s", exc)
             found, checked = False, timezone.now() - RECHECK + RETRY
+        p, _ = ContactPhoto.objects.get_or_create(address=c.address)
         if not found:
-            p, _ = ContactPhoto.objects.get_or_create(address=c.address)
             p.checked_at = checked
-            p.save(update_fields=["checked_at"])
+        p.wanted_at = None
+        p.save(update_fields=["checked_at", "wanted_at"])
         done += 1
     return done
 
 
 def settings_changed(before: dict, after: dict) -> None:
     """Turning a source off deletes what it fetched; turning one on looks everyone up again."""
-    for key, source in (("photos_gravatar", "gravatar"), ("photos_site_icons", "site")):
+    for key, source in (("photos_gravatar", "gravatar"), ("photos_site_icons", "site"), ("photos_brand_logos", "bimi")):
         if before[key] and not after[key]:
             ContactPhoto.objects.filter(source=source).delete()
         elif after[key] and not before[key]:
-            ContactPhoto.objects.filter(source="").delete()
+            if source == "bimi":
+                ContactPhoto.objects.filter(source="", address__startswith="@").delete()
+            else:
+                ContactPhoto.objects.filter(source="").exclude(address__startswith="@").delete()

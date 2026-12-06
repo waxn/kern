@@ -225,6 +225,12 @@ class Correspondent(models.Model):
     starred = models.BooleanField(default=False)
     saved = models.BooleanField(default=False)  # added or edited by you
     hidden = models.BooleanField(default=False)  # removed from contacts and suggestions
+    dismissed = models.BooleanField(default=False)  # "not now" on a suggestion to add them
+    phone = models.CharField(max_length=64, blank=True, default="")
+    company = models.CharField(max_length=200, blank=True, default="")
+    job_title = models.CharField(max_length=200, blank=True, default="")
+    # Their newest mail passed DMARC for their domain (mail/brand.py): their company logo may show.
+    brand = models.BooleanField(default=False)
 
     @property
     def shown_name(self) -> str:
@@ -240,6 +246,7 @@ class ContactPhoto(models.Model):
     data = models.BinaryField(blank=True, default=b"")
     checked_at = models.DateTimeField(null=True)
     version = models.IntegerField(default=0)  # bumped on every new picture: part of its URL
+    wanted_at = models.DateTimeField(null=True)  # a message from them was opened without a picture
 
 
 class BlockKind(models.TextChoices):

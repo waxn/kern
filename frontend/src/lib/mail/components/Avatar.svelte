@@ -3,20 +3,25 @@
   // A person's picture, or their initials on a color of their own.
   import { onMount } from 'svelte';
   import { hue, initials } from '../format.js';
-  import { loadPhotos, photoUrl } from '../photos.svelte.js';
+  import { loadPhotos, photos, photoUrl, wantPhoto } from '../photos.svelte.js';
 
-  let { addr = '', name = '', size = 38, version = undefined } = $props();
-  const url = $derived(photoUrl(addr, version));
+  // brand: this message passed DMARC for its domain, so the company's logo may stand in.
+  // want: ask the server to look for a picture now if there is none (an opened message).
+  let { addr = '', name = '', size = 38, version = undefined, brand = false, want = false } = $props();
+  const url = $derived(photoUrl(addr, version, brand));
   let failed = $state('');
+  let loaded = $state('');
   onMount(() => loadPhotos());
+  $effect(() => {
+    if (want && photos.ready && !url && addr) wantPhoto(addr);
+  });
 </script>
 
 <span class="avatar display" aria-hidden="true" style:width={`${size}px`} style:height={`${size}px`}
       style:font-size={`${Math.round(size * 0.39)}px`} style:background={`var(--tint-${(hue(addr) % 6) + 1})`}>
+  {initials({ name, addr })}
   {#if url && failed !== url}
-    <img src={url} alt="" loading="lazy" onerror={() => (failed = url)} />
-  {:else}
-    {initials({ name, addr })}
+    <img src={url} alt="" loading="lazy" class:in={loaded === url} onload={() => (loaded = url)} onerror={() => (failed = url)} />
   {/if}
 </span>
 
@@ -25,5 +30,6 @@
     flex: none; display: grid; place-items: center; border-radius: 50%; overflow: hidden; color: var(--text);
     position: relative; pointer-events: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
   }
-  img { width: 100%; height: 100%; object-fit: cover; }
+  img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.18s ease; background: var(--bg-elev); }
+  img.in { opacity: 1; }
 </style>

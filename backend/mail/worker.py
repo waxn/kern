@@ -123,15 +123,32 @@ class Worker:
         a slow website never holds up mail."""
         from . import contact_photos
 
+        from django.utils import timezone
+
         while not self.stop.is_set():
             found = 0
+            started = timezone.now()
             try:
-                found = contact_photos.scan_cards() + contact_photos.refresh(stop=self.stop)
+                found = (contact_photos.scan_cards() + contact_photos.refresh_brands(stop=self.stop)
+                         + contact_photos.refresh(stop=self.stop))
             except Exception:  # noqa: BLE001 - pictures must never take the worker down
                 log.exception("contact picture lookup failed")
             finally:
                 close_old_connections()
-            self.stop.wait(5 if found else 60)
+            if found:
+                self.stop.wait(5)
+                continue
+            # Idle: a minute, but a message opened without a picture is looked up within seconds.
+            for _ in range(30):
+                if self.stop.wait(2):
+                    break
+                try:
+                    if contact_photos.has_wanted(started):
+                        break
+                except Exception:  # noqa: BLE001
+                    log.exception("contact picture check failed")
+                finally:
+                    close_old_connections()
 
     def sort_private(self):
         """Private-model sorting, in its own thread: the model can take a minute per message and

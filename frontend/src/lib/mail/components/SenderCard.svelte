@@ -72,7 +72,7 @@
   <button class="scrim" aria-label="Close sender card" onclick={close}></button>
   <div class="card" style={pos} role="dialog" aria-label={`About ${card.addr}`} tabindex="-1" use:trapFocus>
     <div class="top">
-      <Avatar addr={card.addr} name={card.name} size={44} />
+      <Avatar addr={card.addr} name={card.name} size={44} brand={card.brand} want />
       <div class="who">
         <div class="name">{card.name || card.addr.split('@')[0]}</div>
         <div class="addr num">{card.addr}</div>

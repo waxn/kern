@@ -113,19 +113,28 @@ on the local network** (off by default, see Security).
   this mailbox. With the address's own SMTP server (Gmail: smtp.gmail.com, an app password) mail
   goes out through it and one copy is saved in Sent here; replies default to the address the
   email was written to (`backend/mail/identities.py`).
-- **Contacts** (`/mail/contacts`, `g c`) are built from your mail. **Contacts** are people you've
-  written to, starred or added; **Other contacts** have only written to you (newsletters, no-reply
-  addresses and senders found only in Junk or Trash are left out, though a search finds them);
-  **Frequent** ranks the people you write to. A contact shows how much you've exchanged, when you
-  last wrote, recent conversations, and your own name and notes for them. Removing one takes it out
+- **Contacts** (`/mail/contacts`, `g c`) work like Google Contacts. **Contacts** are the people you
+  chose: added, starred or edited. **Other contacts** are everyone else you've written to or heard
+  from (newsletters, no-reply addresses and senders found only in Junk or Trash are left out, though
+  a search finds them); the people you write to most and haven't added are offered as
+  **suggestions** (Add, Add all, or Not now). **Frequently contacted** ranks the people you write
+  to. Contacts are listed A to Z with starred ones first, with email, phone, job title and company.
+  A contact shows how much you've exchanged, when you last wrote, recent conversations, and your
+  own name, phone, company, job title and notes for them. Removing one takes it out
   of the lists and suggestions and keeps only the history the safety rules need. People you've saved
   are never junked automatically. Contacts you added, starred or edited are kept when you disconnect
   the mailbox, and all contacts are in backups (`backend/mail/contacts.py`).
 - **Contact pictures** (`backend/mail/contact_photos.py`), best first: one you upload; one that came
-  with their email (a `.vcf` contact card with an embedded photo, or a `Face` header); Gravatar; the
-  icon of their company's website. The last two are off until you turn them on in Settings → Mail,
-  and turning one off deletes what it fetched. The profile pictures Gmail or Outlook show aren't
-  part of the email and can't be read over IMAP.
+  with their email (a `.vcf` contact card with an embedded photo, or a `Face` header); the company's
+  logo, as Gmail and Apple Mail show it (BIMI, `backend/mail/brand.py`: published in DNS by companies
+  that strictly authenticate their mail, looked up once per domain, and shown only next to a message
+  that passed DMARC for its From domain); Gravatar; the icon of their company's website. Company
+  logos are on by default; Gravatar and website icons are off until you turn them on in Settings →
+  Mail, and turning a source off deletes what it fetched. Pictures show on an opened message, the
+  sender card and Contacts, not in the message list. Opening a message from someone without a
+  picture looks them up within seconds. The profile pictures Gmail or Outlook show for personal
+  accounts aren't part of the email: Google and Microsoft only give them to someone signed in to
+  their own account, so they can't be shown here.
 - **Stats** (`/mail/stats`): received and sent per day, time of day, weekdays, read rate, typical
   reply time, newsletters, top senders and domains, mailbox size.
 - **Intelligence** asks before reading mail: searching, opening an email or a conversation
@@ -212,8 +221,16 @@ Mail makes Kern a much more valuable target, so these are deliberate:
   sender). They then load through Kern's image proxy, which signs each URL, refuses private
   and local addresses and pins the address it checked, so senders never see your IP address or
   browser and can't use Kern to reach your network.
-- **Contact picture lookups** are opt-in. Gravatar receives a SHA-256 hash of each contact's
-  address (not of newsletters and other automatic senders you never wrote to). Company icons are requested only from the registrable domain, only for people you've
+- **Company logos** (BIMI) need DMARC at quarantine or reject for the domain; the logo address must
+  be https. The SVG is fetched through the image proxy's public-address check, capped at 64 KB,
+  refused if it refers to anything outside itself (any link but `#...`, images, scripts, entities),
+  and rendered by resvg to a 160 px PNG; the SVG is never served. A logo is shown only beside mail
+  that passed DMARC for its own From domain and isn't suspicious, so spoofed mail never gets one,
+  and never for shared providers such as gmail.com. Only the company's domain is looked up, never
+  an address: with the server's own DNS resolver, or Cloudflare's and Quad9's when that one
+  doesn't answer.
+- **Other contact picture lookups** are opt-in. Gravatar receives a SHA-256 hash of each sender's
+  address, newsletters and receipts included. Company icons are requested only from the registrable domain, only for people you've
   written to, added or read mail from, never for junk or suspicious senders (unless you've written
   to or added them). Both go through the image proxy's public-address check from the mail worker.
   Only raster pictures up to 512 KB are stored (never SVG), in your own database, and a card in an
@@ -272,6 +289,7 @@ Frontend: `cd frontend && npm test` runs the mail helpers' unit tests.
 - Calendar invites are shown as attachments, not as events.
 - The Android app reads, sorts and writes plain-text mail; images from the web, attachments
   downloads, labels and settings are in the web app.
-- No import from or sync with Google Contacts or CardDAV. Which outside picture sources to use
-  is set in the web app (the Android app shows and edits contacts).
+- No import from or sync with Google Contacts or CardDAV, and no Google or Microsoft profile
+  pictures. Which outside picture sources to use is set in the web app (the Android app shows and
+  edits contacts).
 - One mailbox per Kern user.

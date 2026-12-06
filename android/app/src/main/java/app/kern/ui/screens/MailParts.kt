@@ -279,9 +279,9 @@ private fun avatarColor(k: KernColors, addr: String): Color = when (addrHue(addr
 }
 
 @Composable
-internal fun MailAvatar(p: MailAddr, size: Dp = 38.dp, modifier: Modifier = Modifier) {
+internal fun MailAvatar(p: MailAddr, size: Dp = 38.dp, modifier: Modifier = Modifier, want: Boolean = false) {
     val k = kern
-    val picture = contactPictureUrl(p.addr)
+    val picture = contactPictureUrl(p.addr, p.brand, want)
     // Initials until the picture has loaded, and whenever it can't.
     var shown by remember(picture) { mutableStateOf(false) }
     Box(

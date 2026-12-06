@@ -93,11 +93,11 @@
 <section class="card" class:open class:unread={!m.seen} aria-label={`Message from ${displayName(m.from)}`}>
   <header>
     <button class="toggle" onclick={onToggle} aria-expanded={open} aria-label={open ? 'Collapse message' : 'Expand message'}></button>
-    <Avatar addr={m.from.addr} name={m.from.name} />
+    <Avatar addr={m.from.addr} name={m.from.name} brand={m.from.brand} want={open && !m.fromMe} />
     <div class="who">
       <div class="line">
         <button class="name" title="About this sender"
-                onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); ui.senderCard = { addr: m.from.addr, name: m.from.name, x: r.left, y: r.bottom }; }}>
+                onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); ui.senderCard = { addr: m.from.addr, name: m.from.name, brand: m.from.brand, x: r.left, y: r.bottom }; }}>
           {displayName(m.from) || '(unknown sender)'}
         </button>
         {#if open && m.from.name}<span class="addr">&lt;{m.from.addr}&gt;</span>{/if}

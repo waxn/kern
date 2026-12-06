@@ -1,10 +1,12 @@
 """Contacts: who you know, built from your mail (the Correspondent table) plus what you add.
 
-Like Google Contacts it splits in two: **Contacts** are people you have written to, starred or
-added yourself; **Other contacts** are people who have only written to you. Newsletters,
-no-reply addresses and senders whose mail is only in Junk or Trash are left out of the latter
-(a search still finds them). The counts follow incoming mail (pipeline/stages.ContactsStage);
-names, notes, stars and "removed" are yours and mail never overwrites them.
+Like Google Contacts it splits in two: **Contacts** are the people you chose: added, starred or
+edited (a name, phone, company or note). **Other contacts** are everyone else you've been in
+touch with: people you wrote to, and people who wrote to you. Newsletters, no-reply addresses and
+senders whose mail is only in Junk or Trash are left out of the latter (a search still finds
+them). The people you write to most and haven't added yet are offered as **suggestions**.
+The counts follow incoming mail (pipeline/stages.ContactsStage); names, phones, notes, stars and
+"removed" are yours and mail never overwrites them.
 """
 
 from __future__ import annotations
@@ -49,7 +51,8 @@ def _visible():
         Q(sent_count__gt=0) | Q(received_count__gt=0) | Q(saved=True) | Q(starred=True) | Q(hidden=True))
 
 
-_MINE = Q(sent_count__gt=0) | Q(saved=True) | Q(starred=True)
+_MINE = Q(saved=True) | Q(starred=True)
+SUGGESTIONS = 8
 
 
 def _wanted_senders():
@@ -78,15 +81,27 @@ def view_queryset(view: str, q: str = ""):
         else:
             qs = qs.exclude(_MINE)
             if not q:
-                qs = qs.filter(automated=False, address__in=_wanted_senders())
+                qs = qs.filter(Q(sent_count__gt=0) | Q(automated=False, address__in=_wanted_senders()))
     if q:
-        qs = qs.filter(Q(address__icontains=q) | Q(name__icontains=q) | Q(custom_name__icontains=q))
+        qs = qs.filter(_matches(q))
     if view == "frequent":
         return _scored(qs).order_by("-score", F("last_sent").desc(nulls_last=True), "address")
     if view == "other":
         return qs.order_by(F("last_seen").desc(nulls_last=True), "address")
     return qs.extra(select={"sort_name": "lower(coalesce(nullif(custom_name, ''), nullif(name, ''), address))"},
                     order_by=["sort_name", "address"])
+
+
+def _matches(q: str) -> Q:
+    return (Q(address__icontains=q) | Q(name__icontains=q) | Q(custom_name__icontains=q)
+            | Q(company__icontains=q) | Q(phone__icontains=q))
+
+
+def suggestions(limit: int = SUGGESTIONS) -> list:
+    """People you write to most who aren't in your contacts yet (and you haven't said "not now")."""
+    qs = (_visible().filter(hidden=False, saved=False, starred=False, dismissed=False, automated=False,
+                            sent_count__gt=0))
+    return list(_scored(qs).order_by("-score", F("last_sent").desc(nulls_last=True), "address")[:limit])
 
 
 def counts() -> dict:
@@ -97,7 +112,7 @@ def suggest(q: str, limit: int = 12) -> list:
     """For To/Cc fields and search: starred first, then the people you write to most."""
     qs = _visible().filter(hidden=False)
     if q:
-        qs = qs.filter(Q(address__icontains=q) | Q(name__icontains=q) | Q(custom_name__icontains=q))
+        qs = qs.filter(_matches(q))
     return list(_scored(qs).order_by("-starred", "automated", "-score", F("last_seen").desc(nulls_last=True), "address")[:limit])
 
 
@@ -116,7 +131,8 @@ def as_json(c: Correspondent, photos: dict[str, int]) -> dict:
         "lastSeen": c.last_seen.isoformat() if c.last_seen else None,
         "lastSent": c.last_sent.isoformat() if c.last_sent else None,
         "starred": c.starred, "saved": c.saved, "hidden": c.hidden, "automated": c.automated,
-        "photo": photos.get(c.address),
+        "phone": c.phone, "company": c.company, "jobTitle": c.job_title,
+        "photo": photos.get(c.address), "brand": c.brand,
     }
 
 
@@ -129,7 +145,7 @@ def add(data: dict) -> Correspondent:
     c, _ = Correspondent.objects.get_or_create(address=addr)
     c.saved, c.hidden = True, False
     c.save(update_fields=["saved", "hidden"])
-    return change(c, {k: v for k, v in data.items() if k in ("name", "notes", "starred")})
+    return change(c, {k: v for k, v in data.items() if k in ("name", "notes", "starred", "phone", "company", "jobTitle")})
 
 
 def change(c: Correspondent, data: dict) -> Correspondent:
@@ -140,12 +156,17 @@ def change(c: Correspondent, data: dict) -> Correspondent:
     if "notes" in data:
         c.notes = str(data.get("notes") or "").replace("\r\n", "\n")[:10_000]
         fields.append("notes")
-    for key in ("starred", "saved", "hidden"):
+    for key, field, limit in (("phone", "phone", 64), ("company", "company", 200), ("jobTitle", "job_title", 200)):
+        if key in data:
+            setattr(c, field, " ".join(str(data.get(key) or "").split())[:limit])
+            fields.append(field)
+    for key in ("starred", "saved", "hidden", "dismissed"):
         if key in data:
             setattr(c, key, bool(data[key]))
             fields.append(key)
     # Editing or starring someone makes them yours, unless this very change says otherwise.
-    if "saved" not in data and (c.custom_name or c.notes or c.starred) and not c.saved:
+    edited = c.custom_name or c.notes or c.starred or c.phone or c.company or c.job_title
+    if "saved" not in data and edited and not c.saved:
         c.saved = True
         fields.append("saved")
     if fields:
@@ -157,5 +178,6 @@ def remove(c: Correspondent) -> None:
     """Take someone out of contacts and suggestions. The history counts stay (the phishing and
     spam rules need to know you have written to them), so the row is hidden, not deleted."""
     c.custom_name, c.notes, c.starred, c.saved, c.hidden = "", "", False, False, True
-    c.save(update_fields=["custom_name", "notes", "starred", "saved", "hidden"])
+    c.phone = c.company = c.job_title = ""
+    c.save(update_fields=["custom_name", "notes", "starred", "saved", "hidden", "phone", "company", "job_title"])
     ContactPhoto.objects.filter(address=c.address, source="upload").delete()

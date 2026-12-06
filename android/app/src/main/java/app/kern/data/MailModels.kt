@@ -7,7 +7,11 @@ import kotlinx.serialization.json.JsonObject
 // Mail (/api/mail/...): the same JSON the web app reads (backend/mail/api/views.py).
 
 @Serializable
-data class MailAddr(val name: String = "", val addr: String = "", val to: Boolean = false) {
+data class MailAddr(
+    val name: String = "", val addr: String = "", val to: Boolean = false,
+    /** A message's sender only: it passed DMARC for its domain, so the company's logo may show (mail/brand.py). */
+    val brand: Boolean = false,
+) {
     val label: String get() = name.ifBlank { addr }
     /** The same rule as the web app and the server (mail/names.py): their name, else the part before the @. */
     val display: String get() = name.trim().ifBlank { addr.substringBefore('@') }
@@ -254,21 +258,32 @@ data class MailContact(
     val saved: Boolean = false,
     val hidden: Boolean = false,
     val automated: Boolean = false,
+    val phone: String = "",
+    val company: String = "",
+    val jobTitle: String = "",
+    /** Their newest mail passed DMARC for their domain: their company's logo may stand in. */
+    val brand: Boolean = false,
     val photo: Int? = null,
     // Only on a single contact.
     val notes: String = "",
-    /** "upload", "email", "gravatar", "site" or "". */
+    /** "upload", "email", "bimi", "gravatar", "site" or "". */
     val photoSource: String = "",
     val threads: List<MailThread> = emptyList(),
 ) {
-    val asAddr: MailAddr get() = MailAddr(name, addr)
+    val asAddr: MailAddr get() = MailAddr(name, addr, brand = brand)
+    /** "Job title, Company", or "". */
+    val role: String get() = listOf(jobTitle, company).filter { it.isNotBlank() }.joinToString(", ")
 }
 
 @Serializable
 data class MailContactCounts(val contacts: Int = 0, val other: Int = 0, val starred: Int = 0, val hidden: Int = 0)
 
 @Serializable
-data class MailContactList(val contacts: List<MailContact> = emptyList(), val total: Int = 0, val counts: MailContactCounts = MailContactCounts())
+data class MailContactList(
+    val contacts: List<MailContact> = emptyList(), val total: Int = 0, val counts: MailContactCounts = MailContactCounts(),
+    /** People you write to most who aren't contacts yet (the Contacts list's first page only). */
+    val suggestions: List<MailContact> = emptyList(),
+)
 
 /** A suggestion for To, Cc and Bcc. */
 @Serializable

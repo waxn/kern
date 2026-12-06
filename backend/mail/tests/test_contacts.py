@@ -1,10 +1,12 @@
 """Contacts (mail/contacts.py) and contact pictures (mail/contact_photos.py)."""
 import base64
+from datetime import timedelta
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
-from mail import contact_photos, contacts, imgproxy, lifecycle, preferences, spamfilter
+from mail import brand, contact_photos, contacts, imgproxy, lifecycle, preferences, spamfilter
 from mail.models import ContactPhoto, Correspondent, Folder, FolderRole, Message
 from mail.testing import corpus
 
@@ -41,10 +43,15 @@ def row(addr):
 
 
 def test_split_between_contacts_and_other(mailbox):
-    assert addrs("contacts") == ["friend@acme.test"]
+    # Like Google: Contacts are the people you chose; writing to someone makes them a suggestion.
+    assert addrs("contacts") == []
     assert addrs("frequent") == ["friend@acme.test"]
-    assert addrs("other") == ["stranger@other.test"]          # the newsletter is left out
+    assert set(addrs("other")) == {"friend@acme.test", "stranger@other.test"}  # the newsletter is left out
     assert addrs("other", "shop") == ["news@shop.test"]       # but a search finds it
+    assert [c.address for c in contacts.suggestions()] == ["friend@acme.test"]
+    contacts.change(row("friend@acme.test"), {"saved": True})
+    assert addrs("contacts") == ["friend@acme.test"] and "friend@acme.test" not in addrs("other")
+    assert contacts.suggestions() == []
     friend = row("friend@acme.test")
     assert (friend.sent_count, friend.received_count) == (1, 1) and friend.last_sent
 
@@ -127,7 +134,9 @@ def test_upload_wins_and_svg_is_refused(mailbox, api):
 
 def test_outside_lookups_are_off_by_default(mailbox, monkeypatch):
     monkeypatch.setattr(imgproxy, "fetch", lambda *a, **k: pytest.fail("went outside"))
+    monkeypatch.setattr(brand, "_txt", lambda *a, **k: pytest.fail("went outside"))
     assert contact_photos.refresh() == 0
+    assert contact_photos.refresh_brands() == 0               # on, but no mail here passed DMARC for its domain
 
 
 def fake_web(monkeypatch, pictures):
@@ -150,7 +159,7 @@ def fake_web(monkeypatch, pictures):
 def test_gravatar_sends_only_a_hash_and_remembers_misses(mailbox, monkeypatch):
     asked = fake_web(monkeypatch, {})
     preferences.update({"photos_gravatar": True})
-    assert contact_photos.refresh() == 2                      # people, not the newsletter
+    assert contact_photos.refresh() == 3                      # businesses too: their pictures help most
     assert asked and all(u.startswith("https://gravatar.com/avatar/") and "@" not in u for u in asked)
     assert contact_photos.refresh() == 0                      # not again for a month
 
@@ -176,3 +185,131 @@ def test_local_addresses_are_refused(monkeypatch):
     monkeypatch.setattr(imgproxy.socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("127.0.0.1", 443))])
     with pytest.raises(contact_photos.Unreachable):
         contact_photos._get("https://intranet.test/apple-touch-icon.png")
+
+
+# --- suggestions and details -----------------------------------------------------------
+
+def test_suggestions_can_be_dismissed_and_details_saved(mailbox, api):
+    c = row("friend@acme.test")
+    listed = api.get("/api/contacts/list", view="contacts").json()
+    assert listed["contacts"] == [] and [x["addr"] for x in listed["suggestions"]] == ["friend@acme.test"]
+    api.patch(f"/api/contacts/{c.id}", {"dismissed": True})
+    assert api.get("/api/contacts/list", view="contacts").json()["suggestions"] == []
+    got = api.patch(f"/api/contacts/{c.id}", {"phone": " +1 555  0100 ", "company": "Acme", "jobTitle": "Boss"}).json()
+    assert (got["phone"], got["company"], got["jobTitle"], got["saved"]) == ("+1 555 0100", "Acme", "Boss", True)
+    assert addrs("contacts", "acme") == ["friend@acme.test"] and addrs("contacts", "555") == ["friend@acme.test"]
+    api.delete(f"/api/contacts/{c.id}")
+    assert (row(c.address).phone, row(c.address).company) == ("", "")
+
+
+# --- company logos (BIMI) --------------------------------------------------------------
+
+SVG = (b'<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps" viewBox="0 0 10 10">'
+       b'<title>Acme</title><rect width="10" height="10" fill="#c00"/></svg>')
+
+
+def signed(n, sender, result="pass", header_from=None, extra=()):
+    dom = header_from or sender.rpartition("@")[2]
+    ar = f"{corpus.AUTHSERV}; spf={result} smtp.mailfrom={dom}; dkim={result} header.d={dom}; dmarc={result} header.from={dom}"
+    return corpus.msg([("Authentication-Results", ar), ("From", f"Acme <{sender}>"), ("To", corpus.ME),
+                       ("Subject", f"Receipt {n}"), ("Message-ID", f"<b{n}@x.test>"),
+                       ("Date", f"Mon, 16 Nov 2026 11:0{n}:00 +0000"), *extra], "Thanks", auth=None)
+
+
+def test_logo_only_next_to_mail_that_passed_for_its_own_domain(loaded, server, engine):
+    server.deliver("INBOX", signed(1, "receipts@acme.test"))
+    server.deliver("INBOX", signed(2, "spoof@acme.test", result="fail"))
+    server.deliver("INBOX", signed(3, "relay@acme.test", header_from="elsewhere.test"))
+    server.deliver("INBOX", signed(4, "someone@gmail.com"))
+    engine.sync_all()
+    shown = {m.from_addr: brand.shows_logo(m) for m in Message.objects.filter(message_id__regex=r"^b\d@x\.test$")}
+    assert shown == {"receipts@acme.test": True, "spoof@acme.test": False, "relay@acme.test": False,
+                     "someone@gmail.com": False}
+    assert row("receipts@acme.test").brand and not row("spoof@acme.test").brand
+
+
+def test_logos_are_looked_up_per_domain(loaded, server, engine, api, monkeypatch):
+    server.deliver("INBOX", signed(1, "receipts@acme.test"))
+    server.deliver("INBOX", signed(2, "news@acme.test"))
+    server.deliver("INBOX", signed(3, "spoof@evil.test", result="fail"))
+    engine.sync_all()
+    asked = []
+    monkeypatch.setattr(brand, "look_up", lambda d: asked.append(d) or PNG)
+    monkeypatch.setattr(contact_photos, "PAUSE", 0)
+    contact_photos.refresh_brands(limit=50)
+    assert asked.count("acme.test") == 1 and "evil.test" not in asked       # once for the domain
+    assert api.get("/api/avatars").json()["@acme.test"]
+    assert api.get("/api/avatar", a="@acme.test").content == PNG
+    m = Message.objects.get(message_id="b1@x.test")
+    got = api.get(f"/api/threads/{m.thread_id}").json()["messages"]
+    assert [x["from"]["brand"] for x in got if x["id"] == m.id] == [True]
+    assert contact_photos.refresh_brands() == 0                               # not again for a month
+    api.patch("/api/preferences", {"photos_brand_logos": False})
+    assert not ContactPhoto.objects.filter(source="bimi").exists()
+
+
+def test_unsafe_logos_are_refused():
+    assert brand.safe_svg(SVG)
+    for bad in (b'<svg><image href="file:///etc/passwd"/></svg>',
+                b'<svg><use xlink:href="https://evil.test/a.svg#x"/></svg>',
+                b'<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg>&x;</svg>',
+                b'<svg><script>alert(1)</script></svg>',
+                b'<svg><rect style="fill:url(https://evil.test/p)"/></svg>',
+                b'<svg>' + b' ' * brand.MAX_SVG + b'</svg>'):
+        assert brand.safe_svg(bad) is None, bad[:40]
+    assert brand.safe_svg(b'<svg><use href="#a"/><rect fill="url(#g)"/></svg>')
+    png = brand.render(brand.safe_svg(SVG))
+    assert png.startswith(b"\x89PNG")
+
+
+def test_bimi_needs_an_enforced_dmarc_policy(monkeypatch):
+    records = {"_dmarc.acme.test": ["v=DMARC1; p=reject"], "default._bimi.acme.test": ["v=BIMI1; l=https://acme.test/l.svg"],
+               "_dmarc.lax.test": ["v=DMARC1; p=none"], "default._bimi.lax.test": ["v=BIMI1; l=https://lax.test/l.svg"],
+               "_dmarc.http.test": ["v=DMARC1; p=quarantine"], "default._bimi.http.test": ["v=BIMI1; l=http://http.test/l.svg"]}
+    monkeypatch.setattr(brand, "_txt", lambda name: records.get(name, []))
+    monkeypatch.setattr(brand, "fetch_logo", lambda url: PNG)
+    assert brand.look_up("acme.test") == PNG
+    assert brand.look_up("mail.acme.test") == PNG             # the organization's record covers it
+    assert brand.look_up("lax.test") is None                  # anyone could send as them
+    assert brand.look_up("http.test") is None                 # not over https
+
+
+def test_opening_a_message_puts_its_sender_first(mailbox, api, monkeypatch):
+    asked = fake_web(monkeypatch, {})
+    preferences.update({"photos_gravatar": True})
+    contact_photos.refresh(limit=3)
+    before = timezone.now()
+    api.post("/api/avatar/want", {"addr": "Stranger@Other.test"})
+    p = ContactPhoto.objects.get(address="stranger@other.test")
+    assert p.wanted_at and p.checked_at                       # looked up minutes ago and found none: not again
+    assert not ContactPhoto.objects.filter(address="@other.test").exists()   # its mail can't show a logo
+    assert contact_photos.has_wanted(before)                  # still wakes the worker, once
+    ContactPhoto.objects.all().update(checked_at=timezone.now() - timedelta(days=1), wanted_at=None)
+    contact_photos.want("stranger@other.test")
+    asked.clear()
+    pass_started = timezone.now()
+    contact_photos.refresh(limit=1)
+    assert asked == [contact_photos.gravatar_url("stranger@other.test")]   # first in line
+    assert not contact_photos.has_wanted(pass_started)        # nothing new: the worker can sleep
+
+
+def test_wanting_with_default_settings_doesnt_keep_the_worker_awake(mailbox, monkeypatch):
+    monkeypatch.setattr(imgproxy, "fetch", lambda *a, **k: pytest.fail("went outside"))
+    before = timezone.now()
+    contact_photos.want("stranger@other.test")                # gravatar and site icons are off
+    assert not ContactPhoto.objects.filter(address="stranger@other.test").exists()
+    started = timezone.now()
+    assert contact_photos.refresh() == 0 and contact_photos.refresh_brands() == 0
+    assert not contact_photos.has_wanted(started) and not contact_photos.has_wanted(before)
+
+
+def test_a_dns_failure_is_retried_not_remembered_as_no_logo(monkeypatch):
+    import dns.resolver
+
+    class Broken:
+        def resolve(self, *a, **k):
+            raise dns.resolver.NoNameservers()
+
+    monkeypatch.setattr(brand, "_resolvers", lambda: [Broken(), Broken()])
+    with pytest.raises(brand.Unreachable):
+        brand.look_up("acme.test")

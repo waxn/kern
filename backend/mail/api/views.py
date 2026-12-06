@@ -16,7 +16,7 @@ from django.utils.http import content_disposition_header
 
 from .. import mute as mute_mod
 from .. import preferences as prefs_mod
-from .. import contact_photos, contacts as contact_book
+from .. import brand, contact_photos, contacts as contact_book
 from .. import actions, categorize, followups, imgproxy, labels as labels_mod, parsing, private_ai, risk, sanitize, search, sending, snooze, spam, store
 from ..identity import my_addresses
 from ..models import (
@@ -82,7 +82,7 @@ def message_json(m: Message, drafts_by_key: dict[str, int], teach: bool | None =
         "threadId": m.thread_id,
         "folder": {"id": m.folder_id, "name": m.folder.display_name, "role": m.folder.role},
         "messageId": m.message_id,
-        "from": {"name": m.from_name, "addr": m.from_addr},
+        "from": {"name": m.from_name, "addr": m.from_addr, "brand": brand.shows_logo(m)},
         "to": m.to_addrs,
         "cc": m.cc_addrs,
         "bcc": m.bcc_addrs,
@@ -1405,9 +1405,11 @@ def contact_list(request):
     offset = max(0, int_or_none(request.GET.get("offset")) or 0)
     total = qs.count()
     rows = list(qs[offset:offset + contact_book.PAGE])
-    photos = contact_book.photo_versions(c.address for c in rows)
+    suggested = contact_book.suggestions() if view == "contacts" and not offset and not request.GET.get("q", "").strip() else []
+    photos = contact_book.photo_versions([c.address for c in rows] + [c.address for c in suggested])
     return {"contacts": [contact_book.as_json(c, photos) for c in rows], "total": total,
-            "counts": contact_book.counts()}
+            "counts": contact_book.counts(),
+            "suggestions": [contact_book.as_json(c, photos) for c in suggested]}
 
 
 def _contact_detail(c: Correspondent) -> dict:
@@ -1455,6 +1457,15 @@ def contact_photo(request, pk: int):
 def avatar_index(request):
     """address -> picture version, for every address that has a picture."""
     return contact_book.photo_versions()
+
+
+@api(("POST",))
+def avatar_want(request):
+    """A message from this address was opened and it has no picture: look for one now."""
+    addr = str(body(request).get("addr") or "").strip().lower()[:512]
+    if "@" in addr and addr not in my_addresses():
+        contact_photos.want(addr)
+    return {"ok": True}
 
 
 @api()

@@ -69,11 +69,13 @@ allowed because Kern is usually self-hosted on a home network; use HTTPS when it
   drafts open again from Drafts.
   A "New mail" notification (never the sender or subject), a Mail card on Home, and tasks made
   from an email open it. Connecting the account and two-factor setup are in the web app.
-- **Contacts** (the Contacts chip in Mail): Contacts, Frequent, Other contacts, Starred and
-  Removed, with search; add, star, name, note, remove and restore; upload a picture; their recent
-  conversations; Write. Pictures show on messages, tapping one opens the contact, and To, Cc and
-  Bcc suggest people as you type. Needs a server with contacts. Where pictures are looked up
-  (Gravatar, company icons) is set in the web app.
+- **Contacts** (the Contacts chip in Mail), like Google Contacts: the people you chose, with
+  everyone else under Other contacts and the people you write to most offered as suggestions (Add
+  or Not now). Frequent, Starred and Removed, with search; add, star, name, phone, company, job
+  title, note, remove and restore; upload a picture; call; their recent conversations; Write.
+  Pictures (and company logos, beside mail that really came from the company) show on opened
+  messages, tapping one opens the contact, and To, Cc and Bcc suggest people as you type. Needs a
+  server with contacts. Where pictures are looked up (Gravatar, company icons) is set in the web app.
 - **Home**: greeting, today's tasks, flashcards due, favorites, recently edited.
 - **Pages**: the page tree (expand, long-press for sub-page, favorite, rename, duplicate,
   archive, trash), favorites, databases; new page, group, database, kanban, calendar or

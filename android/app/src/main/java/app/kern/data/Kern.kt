@@ -201,9 +201,9 @@ class Kern(val api: Api) {
         api.get("/mail/contacts/list" + qs("view" to view, "q" to q, "offset" to offset))
     suspend fun mailSuggest(q: String): List<MailSuggestion> = api.get("/mail/contacts" + qs("q" to q))
     suspend fun mailContact(id: Long): MailContact = api.get("/mail/contacts/$id")
-    suspend fun mailAddContact(address: String, name: String): MailContact =
-        api.post("/mail/contacts", jsonOf("address" to address, "name" to name))
-    /** Changes any of name, notes, starred, saved and hidden. */
+    suspend fun mailAddContact(address: String, name: String, phone: String = "", company: String = ""): MailContact =
+        api.post("/mail/contacts", jsonOf("address" to address, "name" to name, "phone" to phone, "company" to company))
+    /** Changes any of name, notes, phone, company, jobTitle, starred, saved, hidden and dismissed. */
     suspend fun mailChangeContact(id: Long, vararg changes: Pair<String, Any?>): MailContact =
         api.patch("/mail/contacts/$id", jsonOf(*changes))
     suspend fun mailRemoveContact(id: Long) = api.delete("/mail/contacts/$id")
@@ -212,6 +212,8 @@ class Kern(val api: Api) {
     suspend fun mailRemoveContactPhoto(id: Long): MailContact = api.decode(api.raw("DELETE", "/mail/contacts/$id/photo"))
     /** Address -> picture version, for every address that has a picture. */
     suspend fun mailAvatars(): Map<String, Int> = api.get("/mail/avatars")
+    /** A message from [addr] was opened and it has no picture: the server looks for one now. */
+    suspend fun mailWantPhoto(addr: String) { api.post<JsonObject>("/mail/avatar/want", jsonOf("addr" to addr)) }
     suspend fun mailSender(addr: String): MailSender = api.get("/mail/senders" + qs("addr" to addr))
     suspend fun mailAction(ids: List<Long>, action: String, vararg extra: Pair<String, Any?>): JsonObject =
         api.post("/mail/threads/actions", jsonOf("ids" to ids, "action" to action, *extra))

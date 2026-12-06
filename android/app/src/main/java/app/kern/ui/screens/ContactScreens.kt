@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.StarBorder
@@ -99,6 +100,21 @@ internal object ContactPictures {
     val versions = mutableStateMapOf<String, Int>()
     private var owner = ""
     private var loadedAt = 0L
+    private val wanted = mutableSetOf<String>()
+
+    /** An opened message from [addr] has no picture: ask the server to look now (once per address), then check back. */
+    suspend fun want(ctx: Context, addr: String) {
+        val key = addr.trim().lowercase()
+        if (!key.contains('@') || versions.containsKey(key) || !wanted.add(key)) return
+        try { ctx.app.kern.mailWantPhoto(key) } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { return }
+        for (wait in listOf(5_000L, 10_000L)) {
+            kotlinx.coroutines.delay(wait)
+            if (versions.containsKey(key)) return
+            load(ctx, force = true)
+        }
+    }
 
     private fun ownerOf(ctx: Context) = ctx.app.api.base + "|" + (ctx.app.settings.user?.username ?: "")
 
@@ -120,9 +136,16 @@ internal object ContactPictures {
         versions.putAll(fresh)
     }
 
-    fun url(ctx: Context, addr: String): String? {
-        val key = addr.trim().lowercase()
-        val version = versions[key]?.takeIf { owner == ownerOf(ctx) } ?: return null
+    /** With [brand] (the message passed DMARC for its domain) the company's logo, kept under "@domain", may stand in. */
+    fun url(ctx: Context, addr: String, brand: Boolean = false): String? {
+        if (owner != ownerOf(ctx)) return null
+        var key = addr.trim().lowercase()
+        var version = versions[key]
+        if (version == null && brand) {
+            key = "@" + key.substringAfterLast('@')
+            version = versions[key]
+        }
+        if (version == null) return null
         // "u" keeps two accounts' pictures apart in the image cache.
         return "${ctx.app.api.base}/api/mail/avatar?a=${Uri.encode(key)}&v=$version&u=${Uri.encode(ctx.app.settings.user?.username ?: "")}"
     }
@@ -130,10 +153,13 @@ internal object ContactPictures {
 
 /** The address of [addr]'s picture, or null when there is none. */
 @Composable
-internal fun contactPictureUrl(addr: String): String? {
+internal fun contactPictureUrl(addr: String, brand: Boolean = false, want: Boolean = false): String? {
     val ctx = LocalContext.current
-    LaunchedEffect(addr) { ContactPictures.load(ctx) }
-    return ContactPictures.url(ctx, addr)
+    LaunchedEffect(addr, want) {
+        ContactPictures.load(ctx)
+        if (want) ContactPictures.want(ctx, addr)
+    }
+    return ContactPictures.url(ctx, addr, brand)
 }
 
 /** Splits a recipient line into what is already entered and the address being typed. */
@@ -208,10 +234,11 @@ internal fun RecipientField(ws: Workspace, value: String, onChange: (String) -> 
 }
 
 private val VIEWS = listOf("contacts" to "Contacts", "frequent" to "Frequent", "other" to "Other contacts", "starred" to "Starred", "hidden" to "Removed")
+// Like Google Contacts (backend/mail/contacts.py): Contacts are the people you chose.
 private val EMPTY = mapOf(
-    "contacts" to "People you write to show up here. You can also add someone yourself.",
+    "contacts" to "Add the people you want at hand, or pick from the suggestions.",
     "frequent" to "The people you write to most show up here.",
-    "other" to "People who have written to you, but you haven't written to.",
+    "other" to "Everyone you write to or hear from shows up here.",
     "starred" to "Star a contact to keep them at hand.",
     "hidden" to "Contacts you remove are listed here.",
 )
@@ -229,6 +256,7 @@ fun MailContactsScreen(ws: Workspace, nav: Nav) {
     var rows by remember { mutableStateOf<List<MailContact>?>(null) }
     var total by remember { mutableStateOf(0) }
     var counts by remember { mutableStateOf(MailContactCounts()) }
+    var suggestions by remember { mutableStateOf<List<MailContact>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableStateOf(0) }
     var more by remember { mutableStateOf(false) }
@@ -240,7 +268,7 @@ fun MailContactsScreen(ws: Workspace, nav: Nav) {
         if (query.isNotEmpty()) kotlinx.coroutines.delay(250)
         try {
             val r = ws.kern.mailContacts(view, query.trim())
-            rows = r.contacts; total = r.total; counts = r.counts
+            rows = r.contacts; total = r.total; counts = r.counts; suggestions = r.suggestions
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) { error = contactError(e) }
@@ -269,14 +297,41 @@ fun MailContactsScreen(ws: Workspace, nav: Nav) {
         }
         val list = rows
         val failed = error
+        val offer = if (view == "contacts" && query.isBlank()) suggestions else emptyList()
+        fun quick(c: MailContact, done: String?, vararg change: Pair<String, Any?>) = scope.launch {
+            try {
+                ws.kern.mailChangeContact(c.id, *change)
+                if (done != null) snack.show(done)
+                attempt++
+            } catch (e: Exception) { snack.error(e) }
+        }
         when {
             failed != null -> ErrorState(failed) { attempt++ }
             list == null -> Loading()
-            list.isEmpty() -> if (query.isBlank()) EmptyState(Icons.Outlined.People, "No contacts here", EMPTY[view])
+            list.isEmpty() && offer.isEmpty() -> if (query.isBlank()) EmptyState(Icons.Outlined.People, "No contacts here", EMPTY[view])
                 else EmptyState(Icons.Outlined.People, "No one matches")
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp)) {
+                if (offer.isNotEmpty()) {
+                    item(key = "suggest") { SectionLabel("Suggestions: people you write to often") }
+                    items(offer, key = { "s" + it.id }) { c ->
+                        ListRow(c.asAddr.display, subtitle = c.addr, leading = { MailAvatar(c.asAddr) },
+                            trailing = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = { quick(c, "Added ${c.asAddr.display}", "saved" to true) }) { Text("Add", color = kern.accent) }
+                                    IconButton(onClick = { quick(c, null, "dismissed" to true) }) { Icon(Icons.Outlined.Close, "Not now", tint = kern.text3) }
+                                }
+                            }) { nav.go("mail/contact/${c.id}") }
+                    }
+                    if (list.isNotEmpty()) item(key = "all") { SectionLabel("Contacts") }
+                }
                 items(list, key = { it.id }) { c ->
-                    ListRow(c.asAddr.display, subtitle = c.addr, leading = { MailAvatar(c.asAddr) },
+                    val sub = when {
+                        view == "frequent" || view == "other" -> listOfNotNull(c.sent.takeIf { it > 0 }?.let { "$it sent" },
+                            c.received.takeIf { it > 0 }?.let { "$it received" }).joinToString(" · ").ifBlank { c.addr }
+                        c.role.isNotBlank() -> c.role
+                        else -> c.addr
+                    }
+                    ListRow(c.asAddr.display, subtitle = sub, leading = { MailAvatar(c.asAddr) },
                         trailing = if (c.starred) {
                             { Icon(Icons.Filled.Star, "Starred", tint = kern.yellow) }
                         } else null) { nav.go("mail/contact/${c.id}") }
@@ -291,6 +346,8 @@ fun MailContactsScreen(ws: Workspace, nav: Nav) {
     if (adding) {
         var address by remember { mutableStateOf("") }
         var name by remember { mutableStateOf("") }
+        var phone by remember { mutableStateOf("") }
+        var company by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { adding = false },
@@ -298,8 +355,10 @@ fun MailContactsScreen(ws: Workspace, nav: Nav) {
             title = { Text("Add contact") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KField(address, { address = it }, "Email address", keyboard = KeyboardOptions(keyboardType = KeyboardType.Email))
                     KField(name, { name = it }, "Name")
+                    KField(address, { address = it }, "Email address", keyboard = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    KField(phone, { phone = it.take(64) }, "Phone", keyboard = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                    KField(company, { company = it.take(200) }, "Company")
                 }
             },
             confirmButton = {
@@ -307,7 +366,7 @@ fun MailContactsScreen(ws: Workspace, nav: Nav) {
                     scope.launch {
                         busy = true
                         try {
-                            val made = ws.kern.mailAddContact(address.trim(), name.trim())
+                            val made = ws.kern.mailAddContact(address.trim(), name.trim(), phone.trim(), company.trim())
                             adding = false
                             nav.go("mail/contact/${made.id}")
                         } catch (e: Exception) { snack.show(contactError(e)) } finally { busy = false }
@@ -346,6 +405,7 @@ private fun history(c: MailContact, h24: Boolean): String = listOfNotNull(
     c.lastSeen?.let { "latest mail ${mailDate(it, h24)}" },
     when (c.photoSource) {
         "upload" -> "picture: your upload"; "email" -> "picture: from their email"; "gravatar" -> "picture: from Gravatar"
+        "bimi" -> "picture: their company's logo"
         "site" -> "picture: their website's icon"; else -> null
     },
 ).joinToString(" · ")
@@ -363,6 +423,9 @@ fun MailContactScreen(ws: Workspace, nav: Nav, id: Long) {
     // What is being typed survives the picture chooser and turning the phone; null until first loaded.
     var name by rememberSaveable { mutableStateOf<String?>(null) }
     var notes by rememberSaveable { mutableStateOf<String?>(null) }
+    var phone by rememberSaveable { mutableStateOf<String?>(null) }
+    var company by rememberSaveable { mutableStateOf<String?>(null) }
+    var jobTitle by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
@@ -372,6 +435,9 @@ fun MailContactScreen(ws: Workspace, nav: Nav, id: Long) {
         val old = person
         if (name == null || name == old?.customName) name = c.customName
         if (notes == null || notes == old?.notes) notes = c.notes
+        if (phone == null || phone == old?.phone) phone = c.phone
+        if (company == null || company == old?.company) company = c.company
+        if (jobTitle == null || jobTitle == old?.jobTitle) jobTitle = c.jobTitle
         person = c
     }
 
@@ -404,11 +470,12 @@ fun MailContactScreen(ws: Workspace, nav: Nav, id: Long) {
     }
 
     val c = person
-    val dirty = c != null && (name != c.customName || notes != c.notes)
+    val dirty = c != null && (name != c.customName || notes != c.notes || phone != c.phone || company != c.company || jobTitle != c.jobTitle)
     fun save() = run("Saved") {
-        // The server tidies the name; take its version.
-        val saved = ws.kern.mailChangeContact(id, "name" to name.orEmpty(), "notes" to notes.orEmpty())
-        name = saved.customName; notes = saved.notes
+        // The server tidies what you typed; take its version.
+        val saved = ws.kern.mailChangeContact(id, "name" to name.orEmpty(), "notes" to notes.orEmpty(),
+            "phone" to phone.orEmpty(), "company" to company.orEmpty(), "jobTitle" to jobTitle.orEmpty())
+        name = saved.customName; notes = saved.notes; phone = saved.phone; company = saved.company; jobTitle = saved.jobTitle
         saved
     }
     BackHandler(enabled = dirty) { leaving = true }
@@ -428,6 +495,7 @@ fun MailContactScreen(ws: Workspace, nav: Nav, id: Long) {
                     MailAvatar(c.asAddr, 88.dp)
                     Spacer(Modifier.height(10.dp))
                     Text(c.asAddr.display, style = MaterialTheme.typography.titleLarge, color = kern.text)
+                    if (c.role.isNotBlank()) Text(c.role, style = MaterialTheme.typography.bodyMedium, color = kern.text2)
                     Text(c.addr, style = MaterialTheme.typography.bodyMedium, color = kern.text2)
                     if (c.customName.isNotBlank() && c.mailName.isNotBlank() && c.mailName != c.customName)
                         Text("Signs as ${c.mailName}", style = MaterialTheme.typography.bodySmall, color = kern.text3)
@@ -437,6 +505,9 @@ fun MailContactScreen(ws: Workspace, nav: Nav, id: Long) {
                 FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     KButton("Write", primary = true) { nav.go("mail/compose?to=" + Uri.encode(addrsText(listOf(c.asAddr)))) }
+                    if (c.phone.isNotBlank()) KButton("Call") {
+                        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL, Uri.parse("tel:" + c.phone.filter { it.isDigit() || it == '+' })))
+                    }
                     KButton(if (c.photoSource == "upload") "Change picture" else "Upload picture", enabled = !busy) {
                         pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }
@@ -445,12 +516,15 @@ fun MailContactScreen(ws: Workspace, nav: Nav, id: Long) {
                     }
                     if (c.hidden) KButton("Restore", enabled = !busy) { run("Restored") { ws.kern.mailChangeContact(id, "hidden" to false) } }
                     else {
-                        if (!c.saved && c.sent == 0) KButton("Add to contacts", enabled = !busy) { run("Added to contacts") { ws.kern.mailChangeContact(id, "saved" to true) } }
+                        if (!c.saved && !c.starred) KButton("Add to contacts", enabled = !busy) { run("Added to contacts") { ws.kern.mailChangeContact(id, "saved" to true) } }
                         KButton("Remove", enabled = !busy) { removing = true }
                     }
                 }
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     KField(name.orEmpty(), { name = it.take(200) }, "Name", placeholder = c.mailName.ifBlank { null })
+                    KField(phone.orEmpty(), { phone = it.take(64) }, "Phone", keyboard = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                    KField(company.orEmpty(), { company = it.take(200) }, "Company")
+                    KField(jobTitle.orEmpty(), { jobTitle = it.take(200) }, "Job title")
                     KField(notes.orEmpty(), { notes = it.take(10_000) }, "Notes", singleLine = false, minLines = 4)
                     KButton("Save", primary = true, enabled = dirty && !busy) { save() }
                 }

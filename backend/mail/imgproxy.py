@@ -130,10 +130,14 @@ class Fetched:
     body: bytes
 
 
-def fetch(url: str, *, resolver=resolve_public) -> Fetched:
+def fetch(url: str, *, resolver=resolve_public, types=None, limit: int | None = None,
+          https_only: bool = False, accept: str = "") -> Fetched:
+    """`types`, `limit`, `https_only`, `accept`: for callers that are not the browser's proxy
+    (mail/brand.py fetches SVG logos to render them itself; the proxy never serves SVG)."""
+    allowed = ALLOWED_TYPES if types is None else types
     for _ in range(MAX_REDIRECTS + 1):
         parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
+        if parts.scheme not in (("https",) if https_only else ("http", "https")) or not parts.hostname:
             raise ProxyError("bad url")
         if parts.username or parts.password:
             raise ProxyError("credentials in url")
@@ -147,7 +151,7 @@ def fetch(url: str, *, resolver=resolve_public) -> Fetched:
         try:
             conn.request("GET", path, headers={
                 "User-Agent": "Mozilla/5.0 (compatible; image-proxy)",
-                "Accept": "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8",
+                "Accept": accept or "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8",
                 "Accept-Encoding": "identity",
             })
             resp = conn.getresponse()
@@ -160,16 +164,16 @@ def fetch(url: str, *, resolver=resolve_public) -> Fetched:
             if resp.status != 200:
                 raise ProxyError(f"upstream status {resp.status}", resp.status)
             ctype = (resp.getheader("Content-Type") or "").split(";")[0].strip().lower()
-            if ctype not in ALLOWED_TYPES and ctype not in GENERIC_TYPES:
+            if ctype not in allowed and ctype not in GENERIC_TYPES:
                 raise ProxyError(f"type {ctype!r} not allowed")
-            limit = settings.IMAGE_PROXY_MAX_BYTES
+            limit = limit or settings.IMAGE_PROXY_MAX_BYTES
             declared = resp.getheader("Content-Length")
             if declared and declared.isdigit() and int(declared) > limit:
                 raise ProxyError("too large")
             body = resp.read(limit + 1)
             if len(body) > limit:
                 raise ProxyError("too large")
-            if ctype in GENERIC_TYPES:
+            if ctype in GENERIC_TYPES and types is None:
                 ctype = sniff(body) or ""
                 if not ctype:
                     raise ProxyError("not a picture")

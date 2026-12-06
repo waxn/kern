@@ -99,7 +99,7 @@ class ContactsStage(Stage):
     """Keeps the Correspondent table (who you talk to) up to date."""
 
     name = "contacts"
-    version = 1
+    version = 1  # (not bumped for `brand`: migration 0011 fills it in for mail already counted)
 
     def applies(self, ctx: Context) -> bool:
         # A draft isn't contact yet. (Not applying also leaves the sent copy, which has the same
@@ -119,16 +119,19 @@ class ContactsStage(Stage):
                 if a.get("addr") and a["addr"] not in ctx.me:
                     _bump(a["addr"], a.get("name", ""), when, sent=True)
         elif m.from_addr:
+            from .. import brand
+
             _bump(m.from_addr, m.from_name, when, sent=False,
-                  automated=contacts.is_automated(m.from_addr, ctx.parsed.headers or {}))
+                  automated=contacts.is_automated(m.from_addr, ctx.parsed.headers or {}),
+                  shows_logo=brand.shows_logo(m))
 
 
-def _bump(addr: str, name: str, when, *, sent: bool, automated: bool = False) -> None:
+def _bump(addr: str, name: str, when, *, sent: bool, automated: bool = False, shows_logo: bool = False) -> None:
     corr, created = Correspondent.objects.get_or_create(
         address=addr[:512],
         defaults={"name": name[:512], "first_seen": when, "last_seen": when,
                   "sent_count": 1 if sent else 0, "received_count": 0 if sent else 1,
-                  "last_sent": when if sent else None, "automated": automated},
+                  "last_sent": when if sent else None, "automated": automated, "brand": shows_logo},
     )
     if created:
         return
@@ -139,6 +142,7 @@ def _bump(addr: str, name: str, when, *, sent: bool, automated: bool = False) ->
             updates["last_sent"] = when
     elif corr.received_count == 0 or corr.last_seen is None or when >= corr.last_seen:
         updates["automated"] = automated  # their newest mail decides
+        updates["brand"] = shows_logo
     if corr.first_seen is None or when < corr.first_seen:
         updates["first_seen"] = when
     if corr.last_seen is None or when > corr.last_seen:

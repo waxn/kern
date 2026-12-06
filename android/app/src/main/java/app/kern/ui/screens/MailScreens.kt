@@ -1262,7 +1262,7 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
             // Tapping the picture opens their contact.
             val scope = rememberCoroutineScope()
             val snack = LocalSnack.current
-            MailAvatar(m.from, modifier = Modifier.clip(CircleShape).clickable(onClickLabel = "Open contact") {
+            MailAvatar(m.from, want = expanded && !m.fromMe, modifier = Modifier.clip(CircleShape).clickable(onClickLabel = "Open contact") {
                 scope.launch {
                     try {
                         val id = ws.kern.mailSender(m.from.addr).contactId

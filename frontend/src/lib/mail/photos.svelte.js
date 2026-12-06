@@ -3,7 +3,7 @@
 // every avatar, so lists never request pictures that don't exist.
 import { api } from './api.svelte.js';
 
-export const photos = $state({ map: {} });
+export const photos = $state({ map: {}, ready: false });
 export const contactsUi = $state({ open: null }); // a contact id the Contacts page should show
 
 let loadedAt = 0;
@@ -12,15 +12,37 @@ export async function loadPhotos(force = false) {
   loadedAt = Date.now();
   try {
     photos.map = await api.get('/avatars');
+    photos.ready = true;
   } catch {
     loadedAt = 0;
   }
 }
 
-export function photoUrl(addr, version) {
+/**
+ * The picture for `addr`: its own, or with `brand` (the message passed DMARC for its domain, see
+ * mail/brand.py) the company's logo, kept under "@domain". Never the logo without `brand`.
+ */
+export function photoUrl(addr, version, brand = false) {
   const a = (addr || '').toLowerCase();
-  const v = version ?? photos.map[a];
-  return v ? `/api/mail/avatar?a=${encodeURIComponent(a)}&v=${v}` : '';
+  let key = a;
+  let v = version || photos.map[a];
+  if (!v && brand) {
+    key = '@' + a.split('@').pop();
+    v = photos.map[key];
+  }
+  return v ? `/api/mail/avatar?a=${encodeURIComponent(key)}&v=${v}` : '';
+}
+
+// Opening mail from someone without a picture asks the server to look now (once a session per
+// address), then checks back while the lookup runs in the mail worker.
+const wanted = new Set();
+export function wantPhoto(addr) {
+  const a = (addr || '').toLowerCase();
+  if (!a.includes('@') || wanted.has(a)) return;
+  wanted.add(a);
+  api.post('/avatar/want', { addr: a }).then(() => {
+    for (const ms of [5_000, 15_000]) setTimeout(() => { if (!photos.map[a]) loadPhotos(true); }, ms);
+  }).catch(() => {});
 }
 
 /** A chosen file as a square picture of at most 256px, so any photo fits the server's limit. */

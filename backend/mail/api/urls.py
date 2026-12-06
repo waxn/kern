@@ -59,6 +59,7 @@ urlpatterns = [
     path("contacts/<int:pk>/photo", views.contact_photo),
     path("avatars", views.avatar_index),
     path("avatar", views.avatar),
+    path("avatar/want", views.avatar_want),
     path("risk/rules", views.risk_rules),
     path("compose/prefill", views.compose_prefill),
     path("drafts", views.drafts),
