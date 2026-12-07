@@ -604,6 +604,7 @@ class FakeDocker:
         self.networks = {}
         self.execs = {}
         self.calls = []
+        self.health = "healthy"  # what a service with a health check reports
         self.lock = threading.Lock()
         fake = self
 
@@ -684,7 +685,7 @@ class FakeDocker:
                     return False
                 if "id" in flt and cid not in flt["id"]:
                     return False
-                if "health" in flt and ("healthy" if c["cfg"].get("Healthcheck") else "none") not in flt["health"]:
+                if "health" in flt and (self.health if c["cfg"].get("Healthcheck") else "none") not in flt["health"]:
                     return False
                 return "status" not in flt or "running" in flt["status"]
 
@@ -890,3 +891,261 @@ jobs:
     def test_release_flag_must_be_boolean(self):
         with self.assertRaises(pl.PipelineError):
             pl.parse("jobs: {a: {steps: [x], release: yes please}}")
+
+
+# ------------------------------------------------------------ v1 hardening
+
+
+class PipelineLimitTests(SimpleTestCase):
+    """Pushed files are untrusted: aliases, nesting and patterns must not cost the server much."""
+
+    def test_aliases_are_refused_in_kern_files(self):
+        for text in ["e: &x [1]\njobs: {a: {steps: [*x]}}",
+                     "x: &a {image: alpine}\njobs:\n  j:\n    <<: *a\n    steps: [x]"]:
+            with self.assertRaisesRegex(pl.PipelineError, "aliases"):
+                pl.parse(text)
+
+    def test_deep_nesting_is_a_pipeline_error(self):
+        with self.assertRaisesRegex(pl.PipelineError, "nested too deeply"):
+            pl.parse(b"jobs: " + b"[" * 5000)
+
+    def test_env_repeated_into_every_job_is_bounded(self):
+        env = "".join(f"  V{i}: '{'x' * 1000}'\n" for i in range(100))  # 100 KB, under the 128 KB per mapping
+        jobs = "".join(f"  j{i}: {{steps: [x]}}\n" for i in range(50))
+        with self.assertRaisesRegex(pl.PipelineError, "too large once expanded"):
+            pl.parse("env:\n" + env + "jobs:\n" + jobs)
+        with self.assertRaisesRegex(pl.PipelineError, "too large"):
+            pl.parse("env:\n" + "".join(f"  V{i}: '{'x' * 1000}'\n" for i in range(140)) + "jobs: {a: {steps: [x]}}")
+
+    def test_globs_are_linear(self):
+        t0 = time.monotonic()
+        self.assertFalse(pl.ref_match(["*a" * 20 + "*b"], "a" * 200))
+        self.assertFalse(pl.glob_regex("*a" * 20 + "*b").match("a" * 200))
+        self.assertFalse(pl.github_glob("*a" * 20 + "*b").match("a" * 200))
+        self.assertFalse(pl.matches_path(pl.glob_regex("**/" * 20 + "x"), "a/" * 100 + "y"))
+        self.assertLess(time.monotonic() - t0, 0.5)
+        # .kern semantics unchanged: * crosses folders in refs, not in paths.
+        self.assertTrue(pl.ref_match(["release/*"], "release/a/b"))
+        self.assertTrue(pl.ref_match(["v?"], "v1"))
+        self.assertFalse(pl.ref_match(["v?"], "v12"))
+        self.assertTrue(pl.matches_path(pl.glob_regex("**/*.apk"), "app.apk"))
+        self.assertFalse(pl.matches_path(pl.glob_regex("dist"), "distx/a"))
+
+
+class LimitRunTests(CIBase):
+    def test_deeply_nested_pipeline_pushed_becomes_an_error_run(self):
+        self.setup_repo("deep", "jobs: " + "[" * 5000)
+        (r,) = self.runs("deep")
+        self.assertEqual(r.status, "error")
+        self.assertIn("nested too deeply", r.error)
+
+    def test_unexpected_failure_reading_the_pipeline_still_records_a_run(self):
+        with mock.patch.object(ci, "load_pipeline", side_effect=KeyError("boom")):
+            self.setup_repo("oops")
+        (r,) = self.runs("oops")
+        self.assertEqual(r.status, "error")
+        self.assertIn("internal error", r.error)
+
+    def test_sparse_artifact_over_the_limit_fails_fast_and_leaves_nothing(self):
+        yml = "jobs:\n  a:\n    artifacts: [big, small.txt]\n    steps: ['echo s > small.txt; truncate -s 2G big']\n"
+        self.setup_repo("sparse", yml)
+        t0 = time.monotonic()
+        with mock.patch.dict(os.environ, {"KERN_CI_MAX_ARTIFACT_MB": "1"}):
+            self.run_all()
+        self.assertLess(time.monotonic() - t0, 20)
+        run = self.runs("sparse")[0]
+        j = self.job(run, "a")
+        self.assertEqual(j.status, "error")
+        self.assertIn("Artifacts are larger than 1 MB", j.note)
+        used = sum(os.lstat(os.path.join(d, f)).st_blocks * 512
+                   for d, _, fs in os.walk(ci.artifacts_dir(run.id)) for f in fs)
+        self.assertLess(used, 2 * 1024 * 1024)
+        self.assertFalse(any(f == "big" for _, _, fs in os.walk(ci.artifacts_dir(run.id)) for f in fs))
+
+    def test_artifact_stream_is_cut_at_the_limit_and_the_partial_file_removed(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        sink = rn.ArtifactSink(d, ["*"], max_bytes=3 * 1024 * 1024)
+        sink.add("ok.bin", io.BytesIO(b"x" * 1024))
+
+        class Endless(io.RawIOBase):
+            served = 0
+
+            def readable(self):
+                return True
+
+            def readinto(self, b):
+                Endless.served += len(b)
+                b[:] = b"\0" * len(b)
+                return len(b)
+
+        with self.assertRaisesRegex(rn.RunnerError, "larger than 3 MB"):
+            sink.add("huge.bin", Endless())
+        self.assertLess(Endless.served, 5 * 1024 * 1024)  # stopped right after the limit, not at the end
+        self.assertEqual(sorted(p.name for p in d.iterdir()), ["ok.bin"])
+        with self.assertRaisesRegex(rn.RunnerError, "larger than"):
+            sink.add("declared.bin", io.BytesIO(b""), size=10 * 1024 * 1024)  # refused from the size alone
+
+    def test_note_never_contains_a_secret(self):
+        yml = "jobs:\n  a:\n    secrets: [TOKEN]\n    steps: [x]\n"
+        self.setup_repo("mask", yml)
+        self.c.put("/api/git/repos/mask/ci/secrets/TOKEN", {"value": "s3cr3t-value-xyz"}, format="json")
+
+        class Leaky(rn.ShellRunner):
+            def setup(self, job, checkout, log):
+                raise rn.RunnerError("could not pull registry/" + job.env["TOKEN"] + "/img")
+
+        ci.drain(Leaky)
+        j = self.job(self.runs("mask")[0], "a")
+        self.assertEqual(j.status, "error")
+        self.assertNotIn("s3cr3t", j.note)
+        self.assertIn("registry/***/img", j.note)
+        lg = rn.LogWriter(Path(tempfile.mkdtemp()) / "x.log", ["abcdefghij"])
+        self.assertEqual(lg.mask_text("cut off: abcdefg"), "cut off: ***")  # a truncated secret too
+        lg.close()
+
+    def test_deleting_a_repository_with_queued_or_running_runs_is_refused(self):
+        self.setup_repo("busy")
+        r = self.c.delete("/api/git/repos/busy")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("queued or in progress", r.content.decode())
+        run = self.runs("busy")[0]
+        Run.objects.filter(pk=run.pk).update(status="running")
+        self.assertEqual(self.c.delete("/api/git/repos/busy").status_code, 409)
+        Run.objects.filter(pk=run.pk).update(status="success")
+        self.assertEqual(self.c.delete("/api/git/repos/busy").status_code, 204)
+
+    def test_a_deleted_run_counts_as_cancelled(self):
+        self.setup_repo("vanish")
+        run = self.runs("vanish")[0]
+        poll = ci._CancelPoll(run.id)
+        self.assertFalse(poll())
+        Run.objects.filter(pk=run.pk).delete()
+        poll.last = 0
+        self.assertTrue(poll())
+
+    def test_worker_shutdown_stops_the_running_job(self):
+        self.setup_repo("stop", "jobs:\n  a:\n    steps: ['sleep 60']\n  b:\n    needs: [a]\n    steps: [x]\n")
+        run = ci.claim_next()
+        stopping = threading.Event()
+        t = threading.Thread(target=lambda: (ci.execute(run, rn.ShellRunner, stopping), connections.close_all()))
+        t0 = time.monotonic()
+        t.start()
+        deadline = time.monotonic() + 10
+        while self.job(run, "a").status != "running" and time.monotonic() < deadline:
+            time.sleep(0.1)
+        stopping.set()
+        t.join(20)
+        self.assertFalse(t.is_alive())
+        self.assertLess(time.monotonic() - t0, 15)
+        run.refresh_from_db()
+        self.assertEqual((run.status, run.error), ("error", ci.SHUTDOWN_ERROR))
+        self.assertEqual(self.job(run, "a").status, "cancelled")
+        self.assertEqual(self.job(run, "b").note, "the CI worker stopped")
+
+    def test_worker_stop_reaches_running_runs(self):
+        w = ci.Worker(runner_factory=rn.ShellRunner, poll=0)
+        seen = []
+        with mock.patch.object(ci, "execute", lambda run, factory, stopping: seen.append(stopping)):
+            w._go(1, Run(id=1))
+        w.stop()
+        self.assertIs(seen[0], w.stopping)
+        self.assertTrue(seen[0].is_set())
+
+    def test_kaniko_arguments_are_quoted_as_written(self):
+        b = {"context": "sub dir", "file": "sub dir/Dockerfile", "platform": "linux/amd64",
+             "destinations": ["r.example/app:1"], "build_args": ["REV=$RELEASE", "Q=it's"],
+             "labels": ["a=$R"], "target": "", "push": False}
+        script = 'R=/root-of-build; printf "%s\\n" ' + rn.kaniko_args(b)
+        out = subprocess.run(["sh", "-c", script], capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(out, ["--context=dir:///root-of-build/kaniko/ctx/sub dir",
+                               "--dockerfile=/root-of-build/kaniko/ctx/sub dir/Dockerfile",
+                               "--custom-platform=linux/amd64", "--cache=false", "--destination=r.example/app:1",
+                               "--build-arg=REV=$RELEASE", "--build-arg=Q=it's", "--label=a=$R", "--no-push"])
+
+    def test_release_files_with_the_same_name_are_kept_apart(self):
+        from notes import git_releases, gitwebhooks
+        yml = """
+on: {push: {branches: [main], tags: ['v*']}}
+jobs:
+  a:
+    release: true
+    artifacts: [dist/**/*.zip]
+    steps: ['mkdir -p dist/x dist/y && echo 1 > dist/x/app.zip && echo 2 > dist/y/app.zip && echo 3 > dist/solo.zip']
+  b:
+    release: true
+    artifacts: [dist/x/app.zip]
+    steps: ['mkdir -p dist/x && echo 4 > dist/x/app.zip']
+"""
+        work = self.setup_repo("dup", yml)
+        self.run_git("tag", "v1", cwd=work)
+        self.run_git("push", "-q", self.url("dup"), "v1", cwd=work)
+        from django.contrib.auth.models import User
+        from kern import tenancy
+        with mock.patch.object(gitwebhooks, "emit"), tenancy.use(User.objects.get(username="tester").id):
+            self.run_all()
+        rel = git_releases.Release.objects.get(repo="dup", tag="v1")
+        self.assertEqual(sorted(a.filename for a in rel.assets.all()),
+                         ["a-dist-x-app.zip", "b-dist-x-app.zip", "dist-y-app.zip", "solo.zip"])
+        tag_run = self.runs("dup")[-1]
+        self.assertIn("is attached as", self.log(tag_run, "a"))
+
+
+class DockerLimitTests(CIBase):
+    """Against the fake Docker API (like DockerRunnerTests, without running those tests again)."""
+    ENV = {"KERN_CI_RUNNER": "docker"}
+
+    def setUp(self):
+        super().setUp()
+        self.fd = FakeDocker()
+        self.addCleanup(self.fd.close)
+        p = mock.patch.dict(os.environ, {"KERN_DOCKER_SOCKET": self.fd.sock})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_workspace_copy_has_a_size_cap(self):
+        yml = "jobs:\n  a:\n    image: alpine:3\n    artifacts: [out.bin]\n    steps: ['head -c 200000 /dev/zero > out.bin']\n"
+        self.setup_repo("cap", yml)
+        with mock.patch.dict(os.environ, {"KERN_CI_MAX_WORKSPACE_MB": "0.05"}):
+            self.run_all()
+        j = self.job(self.runs("cap")[0], "a")
+        self.assertEqual(j.status, "error")
+        self.assertIn("KERN_CI_MAX_WORKSPACE_MB", j.note)
+        self.assertTrue(all(c["removed"] for c in self.fd.containers.values()))
+
+    def _service_job(self, timeout):
+        return rn.JobSpec(name="a", image="alpine:3", env={}, steps=[rn.StepSpec("s", "echo hi")], timeout=timeout,
+                          labels={"kern.ci.run": 1},
+                          services=[{"name": "db", "image": "alpine:3", "env": {},
+                                     "health": {"cmd": "false", "interval": 30, "timeout": 30, "retries": 30}}])
+
+    def _run(self, job, cancelled):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        tar = d / "co.tar"
+        with tarfile.open(tar, "w") as tf:
+            info = tarfile.TarInfo("workspace")
+            info.type = tarfile.DIRTYPE
+            tf.addfile(info)
+        lg = rn.LogWriter(d / "log")
+        try:
+            t0 = time.monotonic()
+            out = rn.DockerRunner().run(job, tar, lg, cancelled, d / "art")
+            return out, time.monotonic() - t0
+        finally:
+            lg.close()
+
+    def test_service_health_wait_respects_the_job_timeout(self):
+        self.fd.health = "starting"  # never becomes healthy
+        out, took = self._run(self._service_job(timeout=2), lambda: False)
+        self.assertEqual(out.status, "failed")
+        self.assertIn("timed out", out.note)
+        self.assertLess(took, 10)
+        self.assertTrue(all(c["removed"] for c in self.fd.containers.values()))
+
+    def test_service_health_wait_respects_cancel(self):
+        self.fd.health = "starting"
+        t0 = time.monotonic()
+        out, took = self._run(self._service_job(timeout=600), lambda: time.monotonic() - t0 > 1)
+        self.assertEqual(out.status, "cancelled")
+        self.assertLess(took, 10)

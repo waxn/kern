@@ -13,18 +13,17 @@ a message, never silently ignored. See docs/git-ci.md for the supported subset.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shlex
-
-import yaml
 
 from . import ci_image as img
 from . import ci_pipeline as pl
 from .ci_pipeline import PipelineError
 
 WORKFLOW_DIR = ".github/workflows"
-MAX_WORKFLOWS = 20
+MAX_WORKFLOWS = 50  # files read per commit; the rest are listed in a notice job (ci._workflows)
 
 TOP_KEYS = {"name", "run-name", "on", "env", "defaults", "jobs", "permissions", "concurrency"}
 JOB_KEYS = {"name", "runs-on", "needs", "if", "env", "defaults", "steps", "timeout-minutes", "container", "services",
@@ -81,7 +80,9 @@ _TOKEN_RE = re.compile(r"""\s*(?:
   | (?P<ident>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_*][A-Za-z0-9_-]*)*)
 )""", re.X)
 
-FUNCS = {"startswith": 2, "endswith": 2, "contains": 2, "success": 0, "always": 0}
+FUNCS = {"startswith": 2, "endswith": 2, "contains": 2, "success": 0, "always": 0, "failure": 0, "cancelled": 0}
+STATUS_FUNCS = {"success", "always", "failure", "cancelled"}
+JOB_ONLY_FUNCS = {"failure", "cancelled"}  # a step only runs while every step before it succeeded
 
 
 def _tokens(src: str) -> list[tuple[str, str]]:
@@ -169,7 +170,7 @@ class _Parser:
             if self.peek()[1] == "(":
                 if low not in FUNCS:
                     raise PipelineError(f"the function {val}() is not supported (supported: startsWith, endsWith, "
-                                        f"contains, success, always).")
+                                        f"contains, success, always, and in a job's if also failure, cancelled).")
                 self.take("(")
                 args = []
                 if self.peek()[1] != ")":
@@ -189,6 +190,21 @@ def _strip_wrapper(expr: str) -> str:
     s = expr.strip()
     m = re.fullmatch(r"\$\{\{(.*)\}\}", s, re.S)
     return m.group(1) if m else s
+
+
+def _status_calls(node) -> set[str]:
+    """The status functions (success(), always(), failure(), cancelled()) an expression calls."""
+    found, stack = set(), [node]
+    while stack:
+        n = stack.pop()
+        if n[0] == "call" and n[1] in STATUS_FUNCS:
+            found.add(n[1])
+        for child in n[1:]:
+            if isinstance(child, tuple):
+                stack.append(child)
+            elif isinstance(child, list):
+                stack.extend(child)
+    return found
 
 
 def _check_ctx(node, allowed: set[str], where: str):
@@ -217,11 +233,18 @@ def _check_if(v, where: str, *, step: bool) -> str | None:
     if not isinstance(v, str) or not v.strip():
         raise PipelineError(f"{where} must be an expression.")
     expr = _strip_wrapper(v)
+    if len(expr) > 4096:
+        raise PipelineError(f"{where} is too long.")
     try:
         node = _Parser(expr).parse()
     except PipelineError as e:
         raise PipelineError(f"{where}: {e}")
+    except RecursionError:
+        raise PipelineError(f"{where} is nested too deeply.")
     _check_ctx(node, {"secrets"} if step else set(), where)
+    if step and (_status_calls(node) & JOB_ONLY_FUNCS):
+        raise PipelineError(f"{where}: failure() and cancelled() are only supported in a job's if (Kern stops a job "
+                            f"at its first failing step).")
     return expr
 
 
@@ -281,18 +304,44 @@ def _eval(node, ctx: dict):
             return False
     if kind == "call":
         f, args = node[1], [_eval(a, ctx) for a in node[2]]
-        if f in ("success", "always"):
-            return True  # a step is only reached when everything before it succeeded
+        if f in STATUS_FUNCS:
+            # Jobs: the results of the jobs they need (see job_condition); steps are only reached while
+            # every step before them succeeded, so success() and always() are true there.
+            status = ctx.get("status") or {}
+            return bool(status.get(f, f in ("success", "always")))
         a, b = _str(args[0]).lower(), _str(args[1]).lower()
         return {"startswith": a.startswith(b), "endswith": a.endswith(b), "contains": b in a}[f]
     raise PipelineError("invalid expression")
 
 
 def evaluate(expr: str | None, ctx: dict) -> bool:
-    """Truth of a (validated) ``if:`` expression. ``ctx`` is {"github": {...}, "secrets": {...}}."""
+    """Truth of a (validated) ``if:`` expression. ``ctx`` is {"github": {...}, "secrets": {...}} and,
+    for a job's condition, "status": {success, failure, cancelled, always}."""
     if expr is None:
         return True
     return _truthy(_eval(_Parser(expr).parse(), ctx))
+
+
+def job_condition(expr: str | None, ctx: dict, needs: dict[str, str]) -> bool:
+    """Should a job start, given its ``if:`` and the results of the jobs it needs (directly or not):
+    {job name: "success" | "failed" | "error" | "skipped" | "cancelled"}. As on GitHub, a condition
+    without a status function means ``success() && (...)``: every needed job must have succeeded.
+    ``always()`` runs it whatever happened, ``failure()`` when a needed job failed. The run itself is
+    never cancelled here: once a run is cancelled, no further job starts."""
+    failed = any(r in ("failed", "error") for r in needs.values())
+    ok = all(r == "success" for r in needs.values())
+    status = {"success": ok, "failure": failed, "cancelled": False, "always": True}
+    node = _Parser(expr).parse() if expr is not None else None
+    if node is None or not _status_calls(node):
+        if not ok:
+            return False
+        return node is None or _truthy(_eval(node, ctx))
+    return _truthy(_eval(node, ctx | {"status": status}))
+
+
+def uses_status(expr: str | None) -> bool:
+    """True when a job condition decides for itself what failed needs mean (always(), failure(), ...)."""
+    return expr is not None and bool(_status_calls(_Parser(expr).parse()))
 
 
 # ------------------------------------------------------- shell rendering
@@ -339,6 +388,7 @@ def _sq(s: str) -> str:
 
 
 def _env_exports(env: dict, secrets: set[str], where: str) -> list[str]:
+    """``export NAME="value"`` lines. Sizes are checked before anything is built (see _env_map)."""
     lines = []
     for k, v in env.items():
         if v is None:
@@ -382,13 +432,14 @@ unset __kd __kn __kv __kf __kl
 # --------------------------------------------------------------- triggers
 
 
-def _filter(patterns: list[str], name: str, *, path: bool = False) -> bool:
-    """GitHub filter patterns (``*`` stays inside one folder, ``**`` crosses folders), in order: a
-    leading ``!`` excludes again what an earlier pattern matched."""
+def _filter(patterns: list[str], name: str) -> bool:
+    """GitHub filter patterns (see ci_pipeline._compile_github: ``*``, ``**``, ``?``, ``+``, ``[...]``),
+    in order: a leading ``!`` excludes again what an earlier pattern matched, and a later pattern can
+    include it once more."""
     hit = False
     for p in patterns:
         neg = p.startswith("!")
-        if pl.glob_regex(p[1:] if neg else p).match(name):
+        if pl.github_glob(p[1:] if neg else p).match(name):
             hit = not neg
     return hit
 
@@ -452,9 +503,9 @@ def push_matches(on: dict, branch: str | None, tag: str | None, changed: list[st
         return False
     if changed is None:  # new branch, or the diff could not be read: run
         return True
-    if "paths" in p and not any(_filter(p["paths"], f, path=True) for f in changed):
+    if "paths" in p and not any(_filter(p["paths"], f) for f in changed):
         return False
-    if "paths_ignore" in p and changed and all(_filter(p["paths_ignore"], f, path=True) for f in changed):
+    if "paths_ignore" in p and changed and all(_filter(p["paths_ignore"], f) for f in changed):
         return False
     return True
 
@@ -469,12 +520,11 @@ def load(text: str | bytes, fname: str) -> dict:
             text = text.decode("utf-8")
         except UnicodeDecodeError:
             raise PipelineError("not valid UTF-8.")
-    try:
-        raw = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        mark = getattr(e, "problem_mark", None)
-        where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
-        raise PipelineError(f"Invalid YAML{where}: {getattr(e, 'problem', None) or 'invalid YAML'}.")
+    if len(text) > pl.MAX_FILE_BYTES:
+        raise PipelineError("larger than 256 KB.")
+    # GitHub accepts anchors and aliases, so they are kept; the expanded size is bounded instead.
+    raw = pl.load_yaml(text, aliases=True)
+    pl.check_size(raw, pl.Budget(pl.MAX_DOC_BYTES, "The workflow"))
     if not isinstance(raw, dict):
         raise PipelineError("a workflow must be a mapping with on and jobs.")
     if True in raw and "on" not in raw:  # YAML 1.1 reads a bare `on:` key as true
@@ -528,9 +578,15 @@ def _env_map(v, where) -> dict:
         return {}
     if not isinstance(v, dict):
         raise PipelineError(f"{where} must be a mapping of NAME: value.")
-    for k in v:
+    size = 0
+    for k, val in v.items():
         if not pl.ENV_RE.match(str(k)):
             raise PipelineError(f"{where}: {str(k)!r} is not a valid variable name.")
+        n = len(val) if isinstance(val, str) else 0 if isinstance(val, (dict, list)) else len(str(val))
+        size += len(str(k)) + n
+        if n > pl.MAX_VALUE_BYTES or size > pl.MAX_ENV_BYTES:
+            raise PipelineError(f"{where} is too large (at most {pl.MAX_VALUE_BYTES // 1024} KB per value and "
+                                f"{pl.MAX_ENV_BYTES // 1024} KB in all).")
     return {str(k): val for k, val in v.items()}
 
 
@@ -542,7 +598,7 @@ def _timeout(v, where):
     return pl._timeout(v, where)
 
 
-def _job(wf: dict, jid: str, j, names: dict) -> dict:
+def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
     raw = wf["raw"]
     where = f"jobs.{jid}"
     if not isinstance(j, dict):
@@ -585,6 +641,7 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
     env_lines = (_env_exports(_env_map(raw.get("env"), "env"), secrets, "env")
                  + _env_exports(cont_env, secrets, f"{where}.container.env")
                  + _env_exports(_env_map(j.get("env"), f"{where}.env"), secrets, f"{where}.env"))
+    env_size = sum(len(x) + 1 for x in env_lines)
 
     steps_raw = j.get("steps")
     if not isinstance(steps_raw, list) or not steps_raw:
@@ -647,6 +704,9 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
                                     f"actions/checkout, actions/upload-artifact, softprops/action-gh-release, "
                                     f"docker/login-, metadata- and build-push-action and setup actions); write it "
                                     f"as a run step.")
+            budget.add(len(script) + 256)
+            if build is not None:
+                pl.check_size(build, budget)
             step = {"name": str(name or uses.strip())[:120], "run": script, "env": {}, "timeout": None, "if": cond}
             if build is not None:
                 step["build"] = build
@@ -660,6 +720,8 @@ def _job(wf: dict, jid: str, j, names: dict) -> dict:
             raise PipelineError(f"{sw}.run must be a non-empty script.")
         shell = _shell(s.get("shell", dflt.get("shell")), f"{sw}.shell")
         wd = s.get("working-directory", dflt.get("working-directory"))
+        # Charged before the script is put together: every step repeats the job's env section.
+        budget.add(len(PRELUDE) + env_size + len(run))
         lines = [PRELUDE.rstrip("\n")]
         if shell == "bash":
             lines.append("set -o pipefail 2>/dev/null || true")
@@ -826,12 +888,24 @@ def _callee(wf: dict, jid: str, j: dict, workflows: list[dict]) -> dict:
     return callee
 
 
-def translate(wf: dict, workflows: list[dict] | None = None) -> list[dict]:
-    """Jobs of one loaded workflow in Kern's normalized form, named ``<file stem>.<job id>``. A job that
-    calls a workflow of the repository (``uses: ./.github/workflows/x.yml``) becomes that workflow's jobs,
-    named ``<file stem>.<job id>.<called job id>``. A job Kern cannot run becomes an error job with the
-    reason (``unsupported``) instead of failing the whole run."""
+def job_id(*parts: str) -> str:
+    """Kern's name of a workflow job, ``<file stem>.<job id>[.<called job id>]``. Kern job names are at
+    most 64 characters (they name log files and artifact folders); a longer one keeps its start and
+    ends in a hash of the whole name, so it stays unique and the same on every run. The job's title
+    (shown in the UI) keeps the full names."""
+    full = ".".join(parts)
+    if len(full) <= 64:
+        return full
+    return full[:55].rstrip(".-_") + "-" + hashlib.sha1(full.encode()).hexdigest()[:8]
+
+
+def translate(wf: dict, workflows: list[dict] | None = None, budget: pl.Budget | None = None) -> list[dict]:
+    """Jobs of one loaded workflow in Kern's normalized form, named ``<file stem>.<job id>`` (see
+    :func:`job_id`). A job that calls a workflow of the repository (``uses: ./.github/workflows/x.yml``)
+    becomes that workflow's jobs, named ``<file stem>.<job id>.<called job id>``. A job Kern cannot run
+    becomes an error job with the reason (``unsupported``) instead of failing the whole run."""
     workflows = workflows if workflows is not None else [wf]
+    budget = budget or pl.Budget()
     jobs_raw = wf["raw"].get("jobs")
     if not isinstance(jobs_raw, dict) or not jobs_raw:
         raise PipelineError("jobs must be a mapping with at least one job.")
@@ -840,16 +914,17 @@ def translate(wf: dict, workflows: list[dict] | None = None) -> list[dict]:
         jid = str(jid)
         if not GH_JOB_RE.match(jid):
             raise PipelineError(f"jobs.{jid}: job ids use letters, digits, dashes and underscores.")
-        full = [f"{wf['stem']}.{jid}"]
+        full = [job_id(wf["stem"], jid)]
         if isinstance(j, dict) and "uses" in j:
             try:
                 callees[jid] = _callee(wf, jid, j, workflows)
-                full = [f"{wf['stem']}.{jid}.{c}" for c in callees[jid]["raw"]["jobs"]]
+                full = [job_id(wf["stem"], jid, str(c)) for c in callees[jid]["raw"]["jobs"]]
             except PipelineError as e:
                 errors[jid] = str(e)
         for f in full:
-            if not pl.JOB_RE.match(f):
-                raise PipelineError(f"jobs.{jid}: {f!r} is longer than 64 characters; use a shorter file name or job id.")
+            if not pl.JOB_RE.match(f):  # a called job id that is not a valid id: its stub says so below
+                full = [x if pl.JOB_RE.match(x) else job_id(wf["stem"], jid, "invalid", str(i))
+                        for i, x in enumerate(full)]
         names[jid] = full
 
     out = []
@@ -861,7 +936,9 @@ def translate(wf: dict, workflows: list[dict] | None = None) -> list[dict]:
             continue
         if jid not in callees:
             try:
-                out.append(_job(wf, jid, j, names))
+                out.append(_job(wf, jid, j, names, budget))
+            except pl.BudgetExceeded:
+                raise
             except PipelineError as e:
                 out += _stub(names, jid, j, title, f"{wf['file']}: {e}")
             continue
@@ -880,7 +957,9 @@ def translate(wf: dict, workflows: list[dict] | None = None) -> list[dict]:
                 out += _stub(cnames, cid, None, ctitle, f"{callee['file']}: jobs.{cid}: invalid job id.")
                 continue
             try:
-                job = _job(callee, cid, cj, cnames)
+                job = _job(callee, cid, cj, cnames, budget)
+            except pl.BudgetExceeded:
+                raise
             except PipelineError as e:
                 job = _stub(cnames, cid, cj, ctitle, f"{callee['file']}: {e}")[0]
             job["title"] = ctitle[:120]
@@ -891,10 +970,15 @@ def translate(wf: dict, workflows: list[dict] | None = None) -> list[dict]:
     return out
 
 
+NOTICE_JOB = "kern-workflows-not-read"  # never a workflow job's name: those always contain a dot
+
+
 def select(workflows: list[dict], *, event: str, branch: str | None = None, tag: str | None = None,
-           changed: list[str] | None = None) -> dict | None:
+           changed: list[str] | None = None, unread: list[str] | None = None) -> dict | None:
     """Pipeline of the workflows that ``event`` ("push" or "manual") starts, or None if none does.
-    For "manual" with no workflow_dispatch anywhere, a pipeline with ``on.manual`` false (and no jobs)."""
+    For "manual" with no workflow_dispatch anywhere, a pipeline with ``on.manual`` false (and no jobs).
+    ``unread``: workflow files left out because there were too many (see ci._workflows); a run that
+    happens gets an extra error job that names them, so they are never dropped without a word."""
     if event == "manual":
         chosen = [w for w in workflows if w["on"]["manual"]]
     else:
@@ -904,12 +988,20 @@ def select(workflows: list[dict], *, event: str, branch: str | None = None, tag:
             return {"format": "github", "event": "workflow_dispatch", "on": {"push": None, "manual": False},
                     "workflows": [], "jobs": []}
         return None
-    jobs = []
+    jobs, budget = [], pl.Budget()
     for w in chosen:
         try:
-            jobs += translate(w, workflows)
+            jobs += translate(w, workflows, budget)
         except PipelineError as e:
             raise PipelineError(f"{w['file']}: {e}")
+    if unread:
+        shown = ", ".join(unread[:10]) + (f" and {len(unread) - 10} more" if len(unread) > 10 else "")
+        jobs.append({"name": NOTICE_JOB, "title": "Workflow files Kern did not read", "image": None, "env": {},
+                     "needs": [], "if": None, "gh_if": None, "services": [], "secrets": [], "optional_secrets": True,
+                     "steps": [], "artifacts": [], "timeout": None, "release": False, "release_files": [],
+                     "release_if": None,
+                     "unsupported": (f"Kern reads at most {MAX_WORKFLOWS} workflow files per commit; these were not "
+                                     f"read and did not run: {shown}")[:280]})
     if len(jobs) > pl.MAX_JOBS:
         raise PipelineError(f"At most {pl.MAX_JOBS} jobs are allowed (all workflows together).")
     seen = set()
@@ -918,9 +1010,11 @@ def select(workflows: list[dict], *, event: str, branch: str | None = None, tag:
             raise PipelineError(f"Two workflow files make a job named {j['name']!r}; rename one of the files.")
         seen.add(j["name"])
     pl._check_cycles(jobs)
-    return {"format": "github", "event": "workflow_dispatch" if event == "manual" else "push",
+    out = {"format": "github", "event": "workflow_dispatch" if event == "manual" else "push",
             "on": {"push": {"branches": ["*"], "tags": ["*"]}, "manual": any(w["on"]["manual"] for w in chosen)},
             "workflows": [w["file"] for w in chosen], "jobs": jobs}
+    pl.check_size(out, pl.Budget())  # backstop: everything above was charged as it was built
+    return out
 
 
 def context(run, pipeline: dict, secrets: dict | None = None) -> dict:

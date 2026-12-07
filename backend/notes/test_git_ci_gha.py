@@ -516,3 +516,151 @@ class GhaImageBuildTests(DockerRunnerTests):
         (run,) = self.runs("imgsh")
         self.assertEqual(self.job(run, "publish.build").status, "error")
         self.assertIn("image builds need the Docker runner", self.log(run, "publish.build"))
+
+
+# ------------------------------------------------------------ v1 hardening
+
+
+class GhaHardeningTests(SimpleTestCase):
+    def test_github_filter_syntax(self):
+        on = wf("on: {push: {tags: ['v[0-9]+.[0-9]+.[0-9]+'], branches: ['releases/v?', 'feat/**', '!feat/old*']}}\njobs: {}")["on"]
+        self.assertTrue(gha.push_matches(on, None, "v1.2.3", None))
+        self.assertTrue(gha.push_matches(on, None, "v10.20.30", None))
+        self.assertFalse(gha.push_matches(on, None, "v1.2", None))
+        self.assertFalse(gha.push_matches(on, None, "vx.2.3", None))
+        self.assertTrue(gha.push_matches(on, "releases/v", None, None))
+        self.assertTrue(gha.push_matches(on, "releases/", None, None))  # ? = zero or one of the character before
+        self.assertFalse(gha.push_matches(on, "releases/v1", None, None))
+        self.assertTrue(gha.push_matches(on, "feat/a/b", None, None))
+        self.assertFalse(gha.push_matches(on, "feat/old-1", None, None))
+        on = wf("on: {push: {paths: ['**/migrate-*.sql', 'docs/[ab]*.md']}}\njobs: {}")["on"]
+        self.assertTrue(gha.push_matches(on, "main", None, ["db/x/migrate-1.sql"]))
+        self.assertTrue(gha.push_matches(on, "main", None, ["migrate-1.sql"]))
+        self.assertTrue(gha.push_matches(on, "main", None, ["docs/a1.md"]))
+        self.assertFalse(gha.push_matches(on, "main", None, ["docs/c1.md", "src/migrate.sql"]))
+
+    def test_alias_amplification_is_refused_but_small_aliases_work(self):
+        big = "env:\n  A: &v '" + "x" * 20000 + "'\n" + "".join(f"  B{i}: *v\n" for i in range(499))
+        with self.assertRaisesRegex(pl.PipelineError, "too large"):
+            wf(big + "on: push\njobs: {}")
+        laughs = "a: &a ['xxxxxxxxxx','xxxxxxxxxx','xxxxxxxxxx','xxxxxxxxxx','xxxxxxxxxx','xxxxxxxxxx']\n"
+        for i, prev in zip("bcdefghij", "abcdefghi"):
+            laughs += f"{i}: &{i} [*{prev},*{prev},*{prev},*{prev},*{prev},*{prev}]\n"
+        with self.assertRaisesRegex(pl.PipelineError, "too large once expanded"):
+            wf(laughs.replace("a: &a", "name: x\nx: &a") + "on: push\njobs: {}")
+        p = gha.select([wf("on: push\nenv: {A: &a hi}\njobs:\n  t:\n    runs-on: ubuntu-latest\n    env: {B: *a}\n"
+                           "    steps: [{run: echo $B}]")], event="push", branch="main")
+        self.assertIn('export B="hi"', p["jobs"][0]["steps"][0]["run"])
+
+    def test_env_repeated_into_every_step_is_charged_while_translating(self):
+        env = "env:\n" + "".join(f"  V{i}: '{'x' * 1000}'\n" for i in range(60))
+        steps = "".join("      - run: x\n" for _ in range(200))
+        jobs = "".join(f"  j{i}:\n    runs-on: ubuntu-latest\n    steps:\n{steps}" for i in range(3))
+        with self.assertRaisesRegex(pl.PipelineError, "too large once expanded"):
+            gha.select([wf("on: push\n" + env + "jobs:\n" + jobs)], event="push", branch="main")
+
+    def test_deep_nesting_is_an_error(self):
+        with self.assertRaisesRegex(pl.PipelineError, "nested too deeply"):
+            wf(b"on: " + b"[" * 5000)
+        deep = "(" * 3000 + "true" + ")" * 3000
+        p = gha.select([wf(f"on: push\njobs: {{a: {{runs-on: ubuntu-latest, if: \"{deep}\", steps: [{{run: x}}]}}}}")],
+                       event="push", branch="main")
+        self.assertIn("too long", p["jobs"][0]["unsupported"])
+
+    def test_long_job_names_are_shortened_not_refused(self):
+        stem = "a-very-long-workflow-file-name-for-releases"
+        text = "on: push\njobs:\n  " + "j" * 60 + ": {runs-on: ubuntu-latest, steps: [{run: x}]}\n" + \
+               "  " + "j" * 59 + "k: {runs-on: ubuntu-latest, steps: [{run: x}]}\n"
+        p = gha.select([wf(text, f".github/workflows/{stem}.yml")], event="push", branch="main")
+        names = [j["name"] for j in p["jobs"]]
+        self.assertEqual(len(set(names)), 2)
+        for n in names:
+            self.assertTrue(pl.JOB_RE.match(n), n)
+            self.assertLessEqual(len(n), 64)
+        self.assertEqual(p["jobs"][0]["title"], "%s.yml / %s" % (stem, "j" * 60))
+        again = gha.select([wf(text, f".github/workflows/{stem}.yml")], event="push", branch="main")
+        self.assertEqual([j["name"] for j in again["jobs"]], names)  # the same on every run
+
+    def test_status_functions_in_job_conditions(self):
+        ctx = {"github": {}}
+        self.assertFalse(gha.job_condition(None, ctx, {"a": "failed"}))
+        self.assertTrue(gha.job_condition("always()", ctx, {"a": "failed"}))
+        self.assertTrue(gha.job_condition("failure()", ctx, {"a": "success", "b": "error"}))
+        self.assertFalse(gha.job_condition("failure()", ctx, {"a": "success"}))
+        self.assertFalse(gha.job_condition("cancelled()", ctx, {"a": "failed"}))
+        self.assertTrue(gha.job_condition("success() && github.ref == ''", {"github": {"ref": ""}}, {"a": "success"}))
+        self.assertFalse(gha.job_condition("github.ref == ''", {"github": {"ref": ""}}, {"a": "skipped"}))
+        p = gha.select([wf("on: push\njobs: {a: {runs-on: ubuntu-latest, steps: [{run: x, if: failure()}]}}")],
+                       event="push", branch="main")
+        self.assertIn("only supported in a job's if", p["jobs"][0]["unsupported"])
+
+
+F4 = """
+on: push
+jobs:
+  a: {runs-on: ubuntu-latest, steps: [{run: 'exit 3'}]}
+  b: {runs-on: ubuntu-latest, needs: a, steps: [{run: echo b}]}
+  cleanup: {runs-on: ubuntu-latest, needs: a, if: always(), steps: [{run: echo cleanup-ran}]}
+  onfail: {runs-on: ubuntu-latest, needs: b, if: failure(), steps: [{run: echo onfail-ran}]}
+  happy: {runs-on: ubuntu-latest, needs: a, if: success(), steps: [{run: echo nope}]}
+"""
+
+RELEASE_IF = """
+on: {push: {tags: ['v*']}}
+jobs:
+  r:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo a > app.txt
+      - uses: softprops/action-gh-release@v2
+        if: secrets.TOKEN != ''
+        with: {files: app.txt}
+"""
+
+
+class GhaHardeningRunTests(CIBase):
+    setup_gha = GhaRunTests.setup_gha
+
+    def test_job_level_always_and_failure(self):
+        self.setup_gha("f4", F4)
+        self.run_all()
+        (run,) = self.runs("f4")
+        st = {j.name: j.status for j in run.jobs.all()}
+        self.assertEqual(st, {"ci.a": "failed", "ci.b": "skipped", "ci.cleanup": "success", "ci.onfail": "success",
+                              "ci.happy": "skipped"})
+        self.assertEqual(run.status, "failed")
+        self.assertIn("cleanup-ran", self.log(run, "ci.cleanup"))
+
+    def test_release_condition_sees_the_secrets(self):
+        from django.contrib.auth.models import User
+
+        from kern import tenancy
+        from notes import git_releases, gitwebhooks
+        work = self.setup_gha("relif", RELEASE_IF)
+        for tag, secret in (("v1", None), ("v2", "tok")):
+            if secret:
+                self.c.put("/api/git/repos/relif/ci/secrets/TOKEN", {"value": secret}, format="json")
+            self.run_git("tag", tag, cwd=work)
+            self.run_git("push", "-q", self.url("relif"), tag, cwd=work)
+            with mock.patch.object(gitwebhooks, "emit"), tenancy.use(User.objects.get(username="tester").id):
+                self.run_all()
+        r1, r2 = self.runs("relif")
+        self.assertEqual((r1.status, r2.status), ("success", "success"))
+        self.assertFalse(git_releases.Release.objects.filter(repo="relif", tag="v1").exists())
+        self.assertIn("condition is false", self.log(r1, "ci.r"))
+        rel = git_releases.Release.objects.get(repo="relif", tag="v2")
+        self.assertEqual([a.filename for a in rel.assets.all()], ["app.txt"])
+
+    def test_more_workflow_files_than_kern_reads(self):
+        extra = {f".github/workflows/w{i:02d}.yml": "on: workflow_dispatch\njobs: {t: {runs-on: ubuntu-latest, steps: [{run: x}]}}"
+                 for i in range(51)}
+        self.setup_gha("many", "on: push\njobs: {t: {runs-on: ubuntu-latest, steps: [{run: echo ran}]}}", extra)
+        (run,) = self.runs("many")
+        self.assertEqual(run.status, "queued")
+        self.assertEqual([j.name for j in run.jobs.order_by("position")], ["ci.t", gha.NOTICE_JOB])
+        self.run_all()
+        run.refresh_from_db()
+        self.assertEqual(self.job(run, "ci.t").status, "success")
+        notice = self.job(run, gha.NOTICE_JOB)
+        self.assertEqual(notice.status, "error")
+        self.assertIn("w49.yml, w50.yml", notice.note)

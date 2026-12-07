@@ -137,13 +137,15 @@ lookup = _in_thread(_lookup)
 
 
 @_in_thread
-def _ip_locked(ip: str) -> bool:
-    return bool(throttle.locked(f"ssh:ip:{ip}"))
+def _ip_hit(ip: str) -> bool:
+    """Count a sign-in attempt from this address before any key is looked at (atomically); True when
+    the address is locked out. A successful sign-in gives the attempt back (_ip_refund)."""
+    return bool(throttle.hit((f"ssh:ip:{ip}", FAIL_LIMIT)))
 
 
 @_in_thread
-def _ip_failed(ip: str) -> None:
-    throttle.fail(f"ssh:ip:{ip}", FAIL_LIMIT)
+def _ip_refund(ip: str) -> None:
+    throttle.refund(f"ssh:ip:{ip}")
 
 
 class Refuse(Exception):
@@ -231,20 +233,16 @@ class Server(asyncssh.SSHServer):
         self.candidate: Ident | None = None
         self.authed = False
 
-    def connection_lost(self, exc):
-        if self.attempted and not self.authed:
-            asyncio.ensure_future(self._count_failure())
-
-    async def _count_failure(self):
+    async def _refund(self):
         try:
-            await _ip_failed(self.ip)
+            await _ip_refund(self.ip)
         except Exception as e:
-            log.warning("could not record a failed ssh sign-in: %s", e)
+            log.warning("could not update the ssh sign-in throttle: %s", e)
 
     async def begin_auth(self, username):
         self.attempted = True
         try:
-            self.locked = await _ip_locked(self.ip)
+            self.locked = await _ip_hit(self.ip)
         except Exception as e:
             log.warning("could not check the ssh sign-in throttle: %s", e)
         return True  # authentication is always required
@@ -273,6 +271,7 @@ class Server(asyncssh.SSHServer):
 
     def auth_completed(self):
         self.authed = True
+        asyncio.ensure_future(self._refund())
         self.conn.set_extra_info(kern_ident=self.candidate)
         log.info("ssh: %s signed in with key %r from %s", self.candidate.username, self.candidate.title, self.ip)
 
@@ -313,13 +312,19 @@ async def handle(process):
         return
     if _slots is None:
         _slots = asyncio.Semaphore(MAX_GIT_PROCESSES)
-    async with _slots:
-        rc = await run_git(process, job)
-    if job.service == "git-receive-pack" and rc == 0:
-        try:
-            await finish_push(job)
-        except Exception:
-            log.exception("post-push work failed for %s", job.name)
+    rc = 1
+    try:
+        async with _slots:
+            rc = await run_git(process, job)
+    finally:
+        # Whatever git's exit code, and even when the session is torn down: receive-pack updates the
+        # refs before it reports back, so a client that went away can leave pushed refs behind.
+        # after_push does nothing when no ref moved.
+        if job.service == "git-receive-pack":
+            try:
+                await asyncio.shield(finish_push(job))
+            except Exception:
+                log.exception("post-push work failed for %s", job.name)
     process.exit(rc)
 
 

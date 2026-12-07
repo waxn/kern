@@ -4,9 +4,13 @@ Push a `.kern/ci.yml` (or `.kern/ci.yaml`) to a repository and Kern runs it like
 in containers, logs you can watch live, secrets, artifacts. Open a repository's **Runs** tab to see
 runs, start one with **Run**, cancel or re-run. Commits and branches show the status of their latest run.
 
-> CI runs the code in your repositories on the machine that hosts Kern, and the `ci` service needs
-> the host's Docker socket for that. That is fine for your own projects; do not run code you don't trust.
-> Don't want CI? Remove the `ci` service from `docker-compose.yml` (pipelines are then just queued).
+> CI runs the code in your repositories on the machine that hosts Kern, in containers started through the
+> `docker-guard` service (the only one with the host's Docker socket). That is fine for your own projects;
+> do not run code you don't trust. Job containers get no memory or CPU limit unless you set one
+> (`KERN_CI_DOCKER_MEMORY_MB`), can fill the host's Docker disk, and sit on Docker's default bridge network,
+> where they can reach ports the host publishes. Anyone who can push to a repository can run code with its
+> CI secrets. Don't want CI? Remove the `ci` and `docker-guard` services from `docker-compose.yml`
+> (pipelines are then just queued).
 
 ## Pipeline file
 
@@ -47,7 +51,10 @@ jobs:
   jobs still run. A run is *failed* if any job failed. Jobs do not share files; use artifacts to keep results.
 - `on` can also be `on: push` or `on: [push, manual]` (then only the listed triggers exist).
 - Globs: `*` stays within a folder, `**` crosses folders, a folder name collects everything below it.
-  Branch/tag patterns use `*` for anything.
+  Branch/tag patterns use `*` for anything (slashes included) and `?` for one character.
+- The file may not use YAML anchors and aliases (`&x` / `*x`): a few bytes of them can stand for megabytes.
+  Limits: 256 KB per file, 64 KB per value, 128 KB per `env` section, 4 MB for the whole pipeline once
+  every job's `env` is filled in, 50 jobs, 200 steps per job.
 - Job and step `env` values are plain text. Names starting with `KERN_` are reserved.
 - A mistake in the file (bad YAML, unknown key, unknown `needs`, circle) makes a run with state *error* and
   the message as its reason, instead of running anything.
@@ -62,28 +69,41 @@ secrets, artifacts and releases work the same way.
 
 | Supported | How |
 |---|---|
-| `on: push` with `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` (`!` patterns too) | as on GitHub: only branch filters means no tags and vice versa; path filters use the push's diff (a new branch always runs; tags ignore paths) |
+| `on: push` with `branches`, `branches-ignore`, `tags`, `tags-ignore`, `paths`, `paths-ignore` | as on GitHub: only branch filters means no tags and vice versa; path filters use the push's diff (a new branch always runs; tags ignore paths). Patterns use GitHub's [filter syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#filter-pattern-cheat-sheet): `*` (not `/`), `**` (anything; `**/` any number of folders), `?` (the character before it is optional), `+` (it repeats), `[0-9a-z]` (one character from the list or ranges), `\` escapes; a `!` pattern excludes what earlier patterns matched and a later pattern can include it again. So `v[0-9]+.[0-9]+.[0-9]+` matches `v1.2.3` |
 | `on: workflow_dispatch` | the **Run** button (inputs are not supported). `pull_request`, `schedule` etc. never fire |
 | `runs-on: ubuntu-*` | the image `KERN_CI_GHA_IMAGE` (default `catthehacker/ubuntu:act-latest`); `container:` (`image`, `env`) picks one per job. Other runners are an error |
 | `env`, `defaults.run`, `working-directory`, `shell: bash\|sh`, `timeout-minutes`, `needs`, `name` | step prelude; bash steps use `pipefail` |
 | `${{ github.* }}`, `${{ secrets.X }}`, `${{ env.X }}`, `${{ runner.temp\|os\|arch }}` in `run`, `env`, `working-directory` | become shell variables (`${GITHUB_SHA}`), so they do not expand inside single quotes. Only plain references, no functions |
-| `if:` on jobs and steps | `==` `!=` `&&` `\|\|` `!`, `startsWith`, `endsWith`, `contains`, `success()`, `always()` over `github.ref`, `ref_name`, `ref_type`, `sha`, `event_name`, … (steps also `secrets.X`). A step is only reached when the ones before it succeeded, so `always()` does not run after a failure; `failure()` is an error |
+| `if:` on jobs and steps | `==` `!=` `&&` `\|\|` `!`, `startsWith`, `endsWith`, `contains`, `success()`, `always()` over `github.ref`, `ref_name`, `ref_type`, `sha`, `event_name`, … (steps also `secrets.X`). **Jobs** also `failure()` and `cancelled()`, judged by the jobs they need (directly or not): without one of these functions a job runs only when all of them succeeded (as `success() && …`); `always()` runs it anyway (cleanup, notifications), `failure()` when one of them failed or ended in an error. `cancelled()` is never true: once a run is cancelled, no further job starts, not even `always()` ones. **Steps**: a step is only reached when the ones before it succeeded, so `always()` does not run after a failure, and `failure()`/`cancelled()` make the job an error |
 | `$GITHUB_ENV` (incl. `NAME<<EOF` blocks), `$GITHUB_PATH`, `$GITHUB_OUTPUT`, `$RUNNER_TEMP` | carried from step to step (outputs are written but cannot be read with `steps.x.outputs`) |
 | `GITHUB_ACTIONS`, `GITHUB_REF`, `GITHUB_REF_NAME`, `GITHUB_REF_TYPE`, `GITHUB_SHA`, `GITHUB_REPOSITORY`, `GITHUB_EVENT_NAME`, `GITHUB_RUN_ID`, `GITHUB_ACTOR`, `GITHUB_JOB`, `GITHUB_WORKFLOW`, `GITHUB_WORKSPACE`, `RUNNER_OS` | set for every job, next to the `KERN_*` variables |
 | Secrets | set them under **Settings → CI secrets** with the same names. As on GitHub, a secret that is not set is empty (the log says so); `GITHUB_TOKEN` is always empty |
 | `actions/checkout` | nothing to do: the commit is already there, **without `.git`** (so no `git describe`) |
 | `actions/setup-*`, `gradle/actions/setup-gradle`, `actions/cache` | skipped with a note: the job's image must already have the tool (use `container:`) |
 | `actions/upload-artifact` (`path`) | the job's artifacts (`!` exclusions are ignored, so extra files may be kept) |
-| `softprops/action-gh-release` (`files`, with its `if:`) | on a successful tag run, those files are attached to the tag's release |
+| `softprops/action-gh-release` (`files`, with its `if:`) | on a successful tag run, those files are attached to the tag's release. The `if:` is evaluated when the run has finished, with the job's secrets (so `secrets.TOKEN != ''` works); when it is false the job's log says so |
 | `docker/login-action`, `docker/metadata-action`, `docker/build-push-action` (`setup-qemu`/`setup-buildx` are skipped) | images are built and pushed with [kaniko](#image-builds), without Docker in the job |
 | `uses: ./.github/workflows/x.yml` (a job calling a workflow of the same repository, which has `on: workflow_call`) | that workflow's jobs run in its place, named `<file>.<job>.<called job>`, with the caller's `needs` and `if`; jobs that `needs` the caller wait for all of them. `secrets: inherit` is fine; `with`/`inputs`, other repositories and nested calls are not |
 | `services` (`image`, literal `env`, `options` with `--health-*` only) | Docker runner only: the job and its services share a network of their own and services are reached by their name (`db:5432`); `ports` are not published, so not on `localhost`. Kern waits until services with a health check are healthy. Not available while `KERN_CI_DOCKER_NETWORK` is set |
 
 A job Kern cannot run ends as an *error* job whose note and log name the reason; the other jobs still run
-and jobs that `needs` it are skipped. That covers other actions,
-`strategy`/matrix, job `outputs`, `continue-on-error`, `needs.*`/`matrix.*`/`inputs.*`/`vars.*` expressions
-and non-Linux runners. Only problems of a whole workflow (bad YAML or `on`, jobs that need each other in a
-circle) make the run itself an error. A workflow whose `on` does not match the push is not read beyond `on`.
+and jobs that `needs` it are skipped. That covers other actions (e.g. `actions/download-artifact`),
+`strategy`/matrix, job `outputs`, `continue-on-error`, `needs.*`/`matrix.*`/`inputs.*`/`vars.*` expressions,
+expressions inside `env`/`run` values other than plain references, and non-Linux runners. Only problems of a
+whole workflow (bad YAML or `on`, jobs that need each other in a circle, a file too large) make the run
+itself an error. A workflow whose `on` does not match the push is not read beyond `on`.
+
+Kern's own handling of large repositories (workflow files are never edited for Kern):
+
+- **Workflow files**: Kern reads the first 50 (by file name) of a commit. If there are more, every run of
+  that commit gets an extra *error* job, `kern-workflows-not-read`, naming the files that were not read
+  (and did not run); the others run as usual.
+- **Job names**: `<file name>.<job id>` (and `.<called job>`) longer than 64 characters is shortened to its
+  first 55 characters plus a hash of the whole name, the same on every run; the run's job list shows the
+  full names as titles.
+- **Size**: YAML anchors and aliases work as on GitHub, but a workflow may expand to at most 2 MB, an `env`
+  section to 128 KB (64 KB per value), and all the jobs of a run to 4 MB: every step repeats the `env`
+  sections that apply to it. Beyond that the run is an error that says so.
 
 ### Image builds
 
@@ -126,8 +146,20 @@ split over several lines of output). A job listing a secret that is not set fail
 - A push queues a run for every updated branch/tag whose commit has a pipeline file that matches `on`.
   Deleting a ref queues nothing. A newer push to a branch cancels that branch's queued (not running) runs.
 - Cancel a queued or running run, or **Re-run** a finished one (same commit, same pipeline).
-- Timeouts: 30 minutes per job by default; no timeout can exceed 6 hours.
+- Timeouts: 30 minutes per job by default; no timeout can exceed 6 hours. Waiting for services to become
+  healthy counts against the job's timeout and stops at once when the run is cancelled.
 - Logs and artifacts are kept for the newest 50 runs of a repository, and deleted with the repository.
+- A repository cannot be deleted (409) while one of its runs is queued or running: cancel them or wait until
+  they have finished. Renaming is refused while a run is running (queued runs follow the new name).
+  Without a running `ci` service queued runs never start, so cancel them before deleting the repository.
+- Artifacts: at most `KERN_CI_MAX_ARTIFACT_MB` (500) per job, enforced while the files are copied (a file
+  that does not fit is refused from its size, or cut off and removed); the job then ends as an *error*.
+  Copying the job's workspace out of its container (for artifacts and image builds) stops at
+  `KERN_CI_MAX_WORKSPACE_MB` (4096) and when the job's time is up (at least 2 more minutes for copying
+  artifacts), so a job cannot keep the worker busy with a huge (e.g. sparse) file.
+- Stopping the worker (`docker compose stop ci`, an update) stops the running job, removes its containers
+  and ends the run as an *error* ("The CI worker was stopped …"); run it again afterwards. The `ci` service
+  has a `stop_grace_period` of 60 s for that.
 
 ## Running it
 
@@ -150,6 +182,7 @@ The image used must have `sh`.
 | `KERN_CI_KEEP_RUNS` | `50` | runs kept per repository |
 | `KERN_CI_DEFAULT_IMAGE` | `debian:stable-slim` | image of jobs that name none |
 | `KERN_CI_MAX_LOG_MB` / `KERN_CI_MAX_ARTIFACT_MB` | `20` / `500` | per job log, per job artifacts |
+| `KERN_CI_MAX_WORKSPACE_MB` | `4096` | a job's workspace when it is copied out of the container |
 | `KERN_DOCKER_SOCKET` | `/run/kern-docker/docker.sock` | the guard's socket (the `ci` service); the guard itself forwards to `KERN_DOCKER_UPSTREAM` (`/var/run/docker.sock`) |
 | `KERN_CI_DOCKER_MEMORY_MB`, `KERN_CI_DOCKER_NETWORK` | unset | optional container limits |
 
@@ -180,7 +213,10 @@ Other features can call `notes.ci.run_artifacts(run)` for the files of a finishe
 
 - A job with `release: true` publishes its artifacts when a **tag** run succeeds: each file is attached
   (by its file name) to the release of that tag, which is created if there isn't one yet
-  (see [git-releases.md](git-releases.md)). Branch runs never publish.
+  (see [git-releases.md](git-releases.md)). Branch runs never publish. When two files have the same name
+  (`dist/a/app.zip` and `dist/b/app.zip`, or the same name from two jobs), each is attached under its path
+  with `-` for `/` (`dist-a-app.zip`), with the job's name in front if that is still not unique, and the
+  job's log says so. A file of the same name from an earlier run of the tag is replaced.
 - Every finished run is sent to the repository's webhooks that subscribe to **CI run finished**
   (event `ci_run`, payload `{run: {id, status, ref, sha, trigger, pusher, error, started, finished, jobs}}`;
   see [git-mirrors-webhooks.md](git-mirrors-webhooks.md)).

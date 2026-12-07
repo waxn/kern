@@ -132,6 +132,18 @@ class GitTokenTests(_Live):
         # Locked now, even for the right secret.
         self.assertEqual(APIClient().get(url, HTTP_AUTHORIZATION=basic("x", t["token"])).status_code, 401)
 
+    def test_strangers_cannot_lock_a_token_or_an_account(self):
+        t = self.token("site", "read")
+        url = "/git/tester/site.git/info/refs?service=git-upload-pack"
+        bad = basic("x", f"kern_{t['id']}_" + "z" * 43)
+        for _ in range(12):
+            APIClient().get(url, HTTP_AUTHORIZATION=bad, REMOTE_ADDR="203.0.113.9")
+            APIClient().get(url, HTTP_AUTHORIZATION=basic("tester", "wrong-password"), REMOTE_ADDR="203.0.113.9")
+        for addr in ("203.0.113.9", "198.51.100.3"):
+            want = 401 if addr == "203.0.113.9" else 200
+            self.assertEqual(APIClient().get(url, HTTP_AUTHORIZATION=basic("x", t["token"]), REMOTE_ADDR=addr).status_code, want)
+            self.assertEqual(APIClient().get(url, HTTP_AUTHORIZATION=basic(), REMOTE_ADDR=addr).status_code, want)
+
     def test_validation(self):
         post = lambda d: self.c.post("/api/git/repos/site/tokens", d, format="json").status_code
         self.assertEqual(post({"label": "", "scope": "read"}), 400)
@@ -261,8 +273,17 @@ class GitPullPasswordTests(_Live):
         c = APIClient()
         url = "/git/tester/site.git/info/refs?service=git-upload-pack"
         for i in range(30):
-            c.get(url, HTTP_AUTHORIZATION=basic(f"guess{i}", f"wrong-{i}"), REMOTE_ADDR=f"10.0.0.{i + 1}")
-        self.assertEqual(c.get(url, HTTP_AUTHORIZATION=basic("x", "friends-only-1"), REMOTE_ADDR="10.0.1.1").status_code, 401)
+            c.get(url, HTTP_AUTHORIZATION=basic(f"guess{i}", f"wrong-{i}"), REMOTE_ADDR="203.0.113.7")
+        # That address is locked out, even with the right password...
+        self.assertEqual(c.get(url, HTTP_AUTHORIZATION=basic("x", "friends-only-1"), REMOTE_ADDR="203.0.113.7").status_code, 401)
+        # ...but a stranger's guesses never lock out everyone else.
+        self.assertEqual(c.get(url, HTTP_AUTHORIZATION=basic("x", "friends-only-1"), REMOTE_ADDR="198.51.100.2").status_code, 200)
+
+    def test_account_password_after_a_pull_password_miss_does_not_count(self):
+        self.c.patch("/api/git/repos/site", {"pull_password": "friends-only-1"}, format="json")
+        url = "/git/tester/site.git/info/refs?service=git-upload-pack"
+        for _ in range(40):  # the owner cloning with the account password: tried as pull password first
+            self.assertEqual(APIClient().get(url, HTTP_AUTHORIZATION=basic()).status_code, 200)
 
 
 @override_settings(STATIC_URL="/static/")

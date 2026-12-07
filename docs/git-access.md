@@ -6,7 +6,8 @@
 clones at the new one (`git remote set-url origin <new URL>`); the old URL stops working and the
 old name is free for a new repository. Everything keyed by the name moves along: access tokens,
 the repository password, deploy keys, protected branches, releases and their files, webhooks,
-push mirrors, CI runs and secrets. A rename is refused while a CI job is running.
+push mirrors, CI runs and secrets. A rename is refused while a CI job is running. Deleting a
+repository is refused (409) while one of its CI runs is queued or running: cancel them first.
 
 ## Owner URLs
 
@@ -38,10 +39,22 @@ git clone http://<server>/git/alice/my-project.git
 - Minimum 8 characters. Changing it locks out anyone using the old one; **Remove** turns it off.
 - It is stored as a salted hash (Django's password hasher) in the repository's `kern.json`, and
   the API only reports `has_pull_password`.
-- Wrong guesses are rate limited per repository (30) and per address, like token attempts.
+- Wrong guesses are rate limited per address (30 per 15 minutes for this repository, then that address
+  is locked out for 15 minutes) and, much higher, for the repository as a whole (300), so a stranger
+  cannot lock out everyone else cheaply.
 
 This is separate from the account-wide git password on the Git page, which signs in as you
 (read and write, every repository).
+
+## Sign-in limits and push size
+
+- Git sign-ins with a password are counted before the password is checked and locked for 15 minutes after
+  10 failures for the same user name *from the same address*, or 80 failures from one address. Failures
+  from elsewhere never lock you out.
+- A push larger than `KERN_GIT_MAX_PUSH_MB` (default 2048; `0` for no limit) is refused by git
+  (`receive.maxInputSize`, "pack exceeds maximum allowed size"), over HTTP and SSH alike, and changes nothing.
+- File names that are not UTF-8 show each such byte as `\xNN` (e.g. `caf\xe9.txt`) and can be opened
+  like any other.
 
 ## Access tokens
 
@@ -57,7 +70,8 @@ git clone http://x:kern_12_abc...@<server>/git/alice/my-project.git
 - A read token trying to push gets `403` with a message saying it is read-only.
 - Expired or revoked tokens stop working at once; deleting a repository (or an account) revokes
   its tokens. Last-used time is shown in the list.
-- Failed attempts are rate limited per token and per address, like password sign-ins.
+- Failed attempts are rate limited per token *and address* (10), and per address (80), like password
+  sign-ins: token ids are visible in tokens, so someone guessing elsewhere never locks your CI bots out.
 - Pushes made with a token are attributed to `token:<label>`.
 - Tokens are stored as `kern_<id>_<secret>` rows in the shared database (owner id, repository,
   scope, SHA-256 of the secret), so a token finds its owner without scanning every user. They are

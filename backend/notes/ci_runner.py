@@ -14,9 +14,11 @@ cancellation and returns a :class:`JobOutcome`.
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import os
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -41,6 +43,27 @@ LABEL = "kern.ci"
 
 class RunnerError(Exception):
     """The runner itself failed (not the job's steps)."""
+
+
+class JobCancelled(RunnerError):
+    """The run was cancelled (or the worker is stopping) while the runner was busy outside a step."""
+
+
+class JobTimedOut(RunnerError):
+    """The job's time limit passed while the runner was busy outside a step (e.g. waiting for services)."""
+
+
+def max_workspace_bytes() -> int:
+    """Upper limit for the job's /workspace when it is copied out of the container (artifacts, image
+    builds): ``KERN_CI_MAX_WORKSPACE_MB``, 4096 by default."""
+    try:
+        mb = float(os.environ.get("KERN_CI_MAX_WORKSPACE_MB", 4096))
+    except ValueError:
+        mb = 4096.0
+    return int((mb if mb > 0 else 4096) * 1024 * 1024)
+
+
+COPY_GRACE = 120  # seconds a copy out of the container may take even when the job's time is nearly up
 
 
 @dataclass
@@ -125,6 +148,21 @@ class LogWriter:
             b = b.replace(v, b"***")
         return b
 
+    def mask_text(self, text: str) -> str:
+        """``text`` with the secret values replaced by ``***`` (job notes, error messages); a secret cut
+        off at the end of the text (a truncated message) is masked as well."""
+        with self.lock:
+            values = list(self.values)
+        b = text.encode()
+        for v in values:
+            b = b.replace(v, b"***")
+        for v in values:
+            for k in range(len(v) - 1, 2, -1):
+                if b.endswith(v[:k]):
+                    b = b[:-k] + b"***"
+                    break
+        return b.decode(errors="replace")
+
     def _emit(self, b: bytes):
         if self.truncated or not b:
             return
@@ -183,26 +221,39 @@ class ArtifactSink:
                 found = True
         return found
 
-    def add(self, rel: str, src):
-        """``src`` is a path or a binary file object."""
+    def _too_large(self) -> RunnerError:
+        return RunnerError(f"Artifacts are larger than {self.max // (1024 * 1024)} MB (KERN_CI_MAX_ARTIFACT_MB).")
+
+    def add(self, rel: str, src, size: int | None = None):
+        """Copy one file in. ``src`` is a path or a binary file object; ``size`` (when known, e.g. from a
+        tar header) lets a file that cannot fit be refused before any byte is copied. The limit is
+        enforced while copying: the copy stops at the first byte over it, and a file that was not
+        copied completely is removed."""
         parts = [x for x in rel.split("/") if x]
         if not parts or any(x in (".", "..") for x in parts):
             return
         rel = "/".join(parts)
+        left = self.max - self.total
+        if left < 0 or (size is not None and size > left):
+            raise self._too_large()
         target = self.dest.joinpath(*parts)
-        if self.total >= self.max:
-            raise RunnerError(f"Artifacts are larger than {self.max // (1024 * 1024)} MB.")
         target.parent.mkdir(parents=True, exist_ok=True)
-        with open(target, "wb") as out:
-            if isinstance(src, (str, Path)):
-                with open(src, "rb") as f:
-                    shutil.copyfileobj(f, out)
-            else:
-                shutil.copyfileobj(src, out)
-        self.total += target.stat().st_size
-        if self.total > self.max:
-            target.unlink(missing_ok=True)
-            raise RunnerError(f"Artifacts are larger than {self.max // (1024 * 1024)} MB.")
+        f = open(src, "rb") if isinstance(src, (str, Path)) else src
+        done = False
+        try:
+            with open(target, "wb") as out:
+                while chunk := f.read(min(1 << 20, left + 1)):
+                    left -= len(chunk)
+                    if left < 0:
+                        raise self._too_large()
+                    out.write(chunk)
+            done = True
+        finally:
+            if f is not src:
+                f.close()
+            if not done:
+                target.unlink(missing_ok=True)
+        self.total = self.max - left
         self.files.append(rel)
 
     def report(self, log: LogWriter):
@@ -218,6 +269,16 @@ class ArtifactSink:
 
 class Runner:
     name = "base"
+    # Set by run() for the parts of a job outside its steps (service waits, copying files out).
+    deadline: float | None = None
+    is_cancelled: Callable[[], bool] = staticmethod(lambda: False)
+
+    def check_stop(self, what: str):
+        """Raise JobCancelled / JobTimedOut when the job must not go on with ``what``."""
+        if self.is_cancelled():
+            raise JobCancelled("cancelled")
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise JobTimedOut(f"the job ran out of time {what}")
 
     # -- to implement
     def setup(self, job: JobSpec, checkout: Path, log: LogWriter): ...
@@ -235,6 +296,7 @@ class Runner:
             artifacts_dir: Path) -> JobOutcome:
         started = time.monotonic()
         deadline = started + job.timeout
+        self.deadline, self.is_cancelled = deadline, cancelled
         total = len(job.steps)
         try:
             self.setup(job, checkout, log)
@@ -265,11 +327,18 @@ class Runner:
                     return JobOutcome("failed", exit_code=res.code, note=f"step {i} failed (exit {res.code})")
             files: list[str] = []
             if job.artifacts:
+                self.deadline = max(deadline, time.monotonic() + COPY_GRACE)
                 sink = ArtifactSink(artifacts_dir, job.artifacts)
                 self.collect(job, sink)
                 sink.report(log)
                 files = sink.files
             return JobOutcome("success", exit_code=0, artifacts=files)
+        except JobCancelled:
+            log.line("[kern-ci] cancelled")
+            return JobOutcome("cancelled", note="cancelled")
+        except JobTimedOut as e:
+            log.line(f"[kern-ci] job timed out after {fmt_duration(job.timeout)} ({e})")
+            return JobOutcome("failed", note=f"timed out after {fmt_duration(job.timeout)}")
         except RunnerError as e:
             log.line(f"[kern-ci] error: {e}")
             return JobOutcome("error", note=str(e)[:290])
@@ -387,7 +456,7 @@ class ShellRunner(Runner):
                     continue
                 rel = os.path.relpath(full, base).replace(os.sep, "/")
                 if sink.wants(rel):
-                    sink.add(rel, full)
+                    sink.add(rel, full, size=st.st_size)
 
     def teardown(self):
         if self.tmp:
@@ -552,6 +621,27 @@ class DockerAPI:
             s.close()
 
 
+class _CappedStream(io.RawIOBase):
+    """The body of ``GET /containers/{id}/archive`` with a byte limit and a stop check: a job can make
+    its workspace look huge for nothing (``truncate -s 2T x``), and the tar stream would otherwise be
+    read to the end even for files nobody wants."""
+
+    def __init__(self, resp, cap: int, check: Callable[[], None]):
+        super().__init__()
+        self.resp, self.cap, self.check, self.total = resp, cap, check, 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        self.check()
+        n = self.resp.readinto(b)
+        self.total += n or 0
+        if self.total > self.cap:
+            raise DockerError(f"The workspace is larger than {self.cap // (1024 * 1024)} MB (KERN_CI_MAX_WORKSPACE_MB).")
+        return n
+
+
 def _msg(data: bytes) -> str:
     try:
         j = json.loads(data)
@@ -652,40 +742,46 @@ class DockerRunner(Runner):
         tmp = tempfile.NamedTemporaryFile(prefix="kern-ci-ctx-", suffix=".tar", delete=False)
         try:
             self._copy_workspace(bid, tmp)
-            ctx = "kaniko/ctx" + ("" if b["context"] == "." else "/" + b["context"])
-            args = [f"--context=dir://$R/{ctx}", f"--dockerfile=$R/kaniko/ctx/{b['file']}",
-                    f"--custom-platform={b['platform']}", "--cache=false"]
-            args += [f"--destination={d}" for d in b["destinations"]]
-            args += [f"--build-arg={a}" for a in b["build_args"]] + [f"--label={x}" for x in b["labels"]]
-            if b.get("target"):
-                args.append(f"--target={b['target']}")
-            if not b["push"]:
-                args.append("--no-push")
             log.line(f"[kern-ci] building {b['file']} for {b['platform']}" +
                      (f", pushing {', '.join(b['destinations'])}" if b["push"] else " (not pushed)"))
             script = ('R="${PWD%/}"; mkdir -p "$R/kaniko/.docker"; '
                       'printf %s "$KERN_DOCKER_CONFIG" | base64 -d > "$R/kaniko/.docker/config.json"; '
                       'export DOCKER_CONFIG="$R/kaniko/.docker"; unset KERN_DOCKER_CONFIG; '
-                      f'exec {KANIKO_EXECUTOR} ' + " ".join(_sh_quote_keep_r(a) for a in args))
+                      f'exec {KANIKO_EXECUTOR} ' + kaniko_args(b))
             return self._run_in(bid, [KANIKO_SHELL, "-c", script], {"KERN_DOCKER_CONFIG": b["docker_config"]},
                                 "/", timeout, log, cancelled)
         finally:
             tmp.close()
             os.unlink(tmp.name)
 
-    def _copy_workspace(self, bid, tmp):
-        """The job's /workspace as a tar, renamed to kaniko/ctx/..., uploaded into the build container."""
-        conn = _UnixConnection(self.api.sock, 600)
+    def _archive(self, what: str):
+        """(connection, capped stream) of the job container's /workspace as a tar."""
+        cap = max_workspace_bytes()
+        conn = _UnixConnection(self.api.sock, 120)
         try:
             conn.request("GET", f"/containers/{self.cid}/archive?path=/{WORKDIR}")
             r = conn.getresponse()
             if r.status != 200:
-                raise DockerError(f"Could not copy the workspace for the build: {_msg(r.read())}")
-            with tarfile.open(fileobj=r, mode="r|") as src, tarfile.open(fileobj=tmp, mode="w") as dst:
+                raise DockerError(f"{what}: {_msg(r.read(65536))}")
+        except BaseException:
+            conn.close()
+            raise
+        return conn, _CappedStream(r, cap, lambda: self.check_stop("while copying files out of the container"))
+
+    def _copy_workspace(self, bid, tmp):
+        """The job's /workspace as a tar, renamed to kaniko/ctx/..., uploaded into the build container."""
+        what = "Could not copy the workspace for the build"
+        conn = None
+        try:
+            conn, stream = self._archive(what)
+            with tarfile.open(fileobj=stream, mode="r|") as src, tarfile.open(fileobj=tmp, mode="w") as dst:
                 top = tarfile.TarInfo("kaniko")
                 top.type, top.mode = tarfile.DIRTYPE, 0o755
                 dst.addfile(top)
                 for m in src:
+                    if m.size > stream.cap:
+                        raise DockerError(f"{m.name} is larger than {stream.cap // (1024 * 1024)} MB "
+                                          f"(KERN_CI_MAX_WORKSPACE_MB).")
                     if m.name != WORKDIR and not m.name.startswith(WORKDIR + "/"):
                         continue
                     if not (m.isreg() or m.isdir() or m.issym()):
@@ -693,9 +789,10 @@ class DockerRunner(Runner):
                     m.name = "kaniko/ctx" + m.name[len(WORKDIR):]
                     dst.addfile(m, src.extractfile(m) if m.isreg() else None)
         except (OSError, http.client.HTTPException, tarfile.TarError) as e:
-            raise DockerError(f"Could not copy the workspace for the build: {e}")
+            raise DockerError(f"{what}: {e}")
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
         tmp.flush()
         size = os.path.getsize(tmp.name)
         with open(tmp.name, "rb") as f:
@@ -703,23 +800,25 @@ class DockerRunner(Runner):
                           headers={"Content-Type": "application/x-tar", "Content-Length": str(size)}, timeout=600)
 
     def collect(self, job, sink):
-        conn = _UnixConnection(self.api.sock, 600)
+        what = "Could not copy artifacts out"
+        conn = None
         try:
-            conn.request("GET", f"/containers/{self.cid}/archive?path=/{WORKDIR}")
-            r = conn.getresponse()
-            if r.status != 200:
-                raise DockerError(f"Could not copy artifacts out: {_msg(r.read())}")
-            with tarfile.open(fileobj=r, mode="r|") as tf:
+            conn, stream = self._archive(what)
+            with tarfile.open(fileobj=stream, mode="r|") as tf:
                 for m in tf:
                     if not m.isreg():
                         continue
+                    if m.size > stream.cap:
+                        raise DockerError(f"{m.name} is larger than {stream.cap // (1024 * 1024)} MB "
+                                          f"(KERN_CI_MAX_WORKSPACE_MB).")
                     rel = m.name.split("/", 1)[1] if "/" in m.name else ""
                     if rel and m.name.startswith(WORKDIR + "/") and sink.wants(rel):
-                        sink.add(rel, tf.extractfile(m))
+                        sink.add(rel, tf.extractfile(m), size=m.size)
         except (OSError, http.client.HTTPException, tarfile.TarError) as e:
-            raise DockerError(f"Could not copy artifacts out: {e}")
+            raise DockerError(f"{what}: {e}")
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     def _start_services(self, job, name, log):
         """A network of the job's own, each service on it under its name, then wait until they are healthy."""
@@ -752,6 +851,7 @@ class DockerRunner(Runner):
                 waits.append((svc["name"], cid, time.monotonic() + min(limit, 900)))
         for sname, cid, deadline in waits:
             while True:
+                self.check_stop(f"while waiting for the service {sname}")
                 if self._listed(cid, health="healthy"):
                     log.line(f"[kern-ci] service {sname} is healthy")
                     break
@@ -759,7 +859,7 @@ class DockerRunner(Runner):
                     raise RunnerError(f"The service {sname} did not become healthy.")
                 if time.monotonic() > deadline:
                     raise RunnerError(f"The service {sname} was not healthy in time.")
-                time.sleep(1)
+                time.sleep(0.5)
 
     def _listed(self, cid, **flt) -> bool:
         q = quote(json.dumps({"id": [cid], **{k: [v] for k, v in flt.items()}}))
@@ -811,10 +911,20 @@ def kaniko_image() -> str:
     return k()
 
 
-def _sh_quote_keep_r(arg: str) -> str:
-    """Single-quote an argument for sh, but leave ``$R`` (the build container's root) to the shell."""
-    parts = arg.split("$R")
-    return '"$R"'.join("'" + p.replace("'", "'\"'\"'") + "'" for p in parts)
+def kaniko_args(b: dict) -> str:
+    """The kaniko executor's arguments as shell words. Only the two paths start with the build
+    container's root, which the script keeps in ``$R``; every other argument (build args, labels, tags,
+    target) is quoted as it is, so a ``$R`` or a quote in it reaches kaniko unchanged."""
+    ctx = "kaniko/ctx" + ("" if b["context"] == "." else "/" + b["context"])
+    words = ['"--context=dir://$R/"' + shlex.quote(ctx), '"--dockerfile=$R/"' + shlex.quote(f"kaniko/ctx/{b['file']}")]
+    args = [f"--custom-platform={b['platform']}", "--cache=false"]
+    args += [f"--destination={d}" for d in b["destinations"]]
+    args += [f"--build-arg={a}" for a in b["build_args"]] + [f"--label={x}" for x in b["labels"]]
+    if b.get("target"):
+        args.append(f"--target={b['target']}")
+    if not b["push"]:
+        args.append("--no-push")
+    return " ".join(words + [shlex.quote(a) for a in args])
 
 
 def get_runner() -> Runner:

@@ -18,7 +18,7 @@ class Command(BaseCommand):
         w = Worker()
 
         def stop(*_):
-            w.stopping.set()
+            w.stop()
 
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)

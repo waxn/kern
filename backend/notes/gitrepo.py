@@ -116,7 +116,24 @@ def repo_path(name: str, must_exist=True) -> Path:
     return p
 
 
+def max_push_bytes() -> int | None:
+    """``receive.maxInputSize`` for pushes over HTTP and SSH: ``KERN_GIT_MAX_PUSH_MB`` (2048 by default,
+    0 for no limit). Read on every call, so a changed setting needs no restart of the code paths."""
+    raw = os.environ.get("KERN_GIT_MAX_PUSH_MB", "").strip()
+    try:
+        mb = float(raw) if raw else 2048.0
+    except ValueError:
+        mb = 2048.0
+    if mb <= 0:
+        return None
+    return max(1, int(mb * 1024 * 1024))
+
+
 def env(extra=None) -> dict:
+    config = dict(SAFE_CONFIG)
+    limit = max_push_bytes()
+    if limit:
+        config["receive.maxInputSize"] = str(limit)
     e = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(root()),
@@ -125,9 +142,9 @@ def env(extra=None) -> dict:
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ATTR_NOSYSTEM": "1",
-        "GIT_CONFIG_COUNT": str(len(SAFE_CONFIG)),
+        "GIT_CONFIG_COUNT": str(len(config)),
     }
-    for i, (k, v) in enumerate(SAFE_CONFIG.items()):
+    for i, (k, v) in enumerate(config.items()):
         e[f"GIT_CONFIG_KEY_{i}"] = k
         e[f"GIT_CONFIG_VALUE_{i}"] = v
     if extra:
@@ -291,19 +308,24 @@ def head_branch(path: Path) -> str | None:
 
 
 def branches(path: Path) -> list[dict]:
-    fmt = "%(refname:short)%1f%(objectname)%1f%(committerdate:iso-strict)%1f%(subject)%1f%(authorname)"
+    # NUL between fields: names and subjects may contain any other control character.
+    fmt = "%(refname:short)%00%(objectname)%00%(committerdate:iso-strict)%00%(subject)%00%(authorname)"
     out = []
-    for line in text(path, "for-each-ref", "--sort=-committerdate", f"--format={fmt}", "refs/heads").splitlines():
-        n, sha, date, subj, author = (line.split("\x1f") + [""] * 5)[:5]
+    for line in text(path, "for-each-ref", "--sort=-committerdate", f"--format={fmt}", "refs/heads").split("\n"):
+        if not line:
+            continue
+        n, sha, date, subj, author = (line.split("\x00") + [""] * 5)[:5]
         out.append({"name": n, "sha": sha, "date": date, "subject": subj, "author": author})
     return out
 
 
 def tags(path: Path) -> list[dict]:
-    fmt = "%(refname:short)%1f%(objectname)%1f%(*objectname)%1f%(creatordate:iso-strict)%1f%(contents:subject)"
+    fmt = "%(refname:short)%00%(objectname)%00%(*objectname)%00%(creatordate:iso-strict)%00%(contents:subject)"
     out = []
-    for line in text(path, "for-each-ref", "--sort=-creatordate", f"--format={fmt}", "refs/tags").splitlines():
-        n, sha, peeled, date, subj = (line.split("\x1f") + [""] * 5)[:5]
+    for line in text(path, "for-each-ref", "--sort=-creatordate", f"--format={fmt}", "refs/tags").split("\n"):
+        if not line:
+            continue
+        n, sha, peeled, date, subj = (line.split("\x00") + [""] * 5)[:5]
         out.append({"name": n, "sha": peeled or sha, "date": date, "subject": subj})
     return out
 
@@ -389,8 +411,40 @@ def list_repos() -> list[dict]:
     return out
 
 
+# File names are bytes in git. Names that are not UTF-8 are shown with each undecodable byte written as
+# \xNN (e.g. "caf\xe9.txt"), which survives JSON and URLs; a path coming back in that form is turned
+# into the real bytes again (real_path). Internally, paths are str with the bytes as surrogate escapes,
+# which subprocess passes to git unchanged.
+
+_ESCAPED_BYTE = re.compile(rb"\\x([89a-f][0-9a-f])")
+
+
+def shown_name(b: bytes) -> str:
+    """A git path (bytes) as text for the browser."""
+    return b.decode("utf-8", "backslashreplace")
+
+
+def _exists(path: Path, sha: str, sub: str) -> bool:
+    try:
+        return subprocess.run(["git", f"--git-dir={path}", "cat-file", "-e", f"{sha}:{sub}"], capture_output=True,
+                              env=env(), timeout=60).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def real_path(path: Path, sha: str, sub: str) -> str:
+    """The path in git's terms for a path as shown to the browser (see shown_name)."""
+    if not sub or "\\x" not in sub:
+        return sub
+    alt = _ESCAPED_BYTE.sub(lambda m: bytes([int(m.group(1), 16)]), sub.encode("utf-8")).decode("utf-8", "surrogateescape")
+    if alt == sub or _exists(path, sha, sub) or not _exists(path, sha, alt):
+        return sub  # a file whose name really is written with a backslash
+    return alt
+
+
 def tree(path: Path, sha: str, sub: str) -> list[dict]:
-    spec = f"{sha}:{sub}" if sub else f"{sha}^{{tree}}"
+    real = real_path(path, sha, sub)
+    spec = f"{sha}:{real}" if sub else f"{sha}^{{tree}}"
     kind = text(path, "cat-file", "-t", spec, check=False).strip()
     if kind != "tree":
         raise GitError("Not a folder.", 404)
@@ -401,7 +455,7 @@ def tree(path: Path, sha: str, sub: str) -> list[dict]:
             continue
         meta, _, fname = rec.partition(b"\t")
         mode, typ, obj, size = meta.decode().split(None, 3)
-        n = fname.decode("utf-8", errors="replace")
+        n = shown_name(fname)
         out.append({
             "name": n, "path": f"{sub}/{n}" if sub else n, "type": typ, "mode": mode,
             "size": int(size) if size.strip().isdigit() else None, "sha": obj,
@@ -411,53 +465,88 @@ def tree(path: Path, sha: str, sub: str) -> list[dict]:
     return out
 
 
-def blob(path: Path, sha: str, sub: str, limit=MAX_BLOB) -> dict:
+def _blob_spec(path: Path, sha: str, sub: str) -> tuple[str, int]:
+    """(``sha:path`` of a file, its size in bytes); GitError 404 when it is not a file."""
     if not sub:
         raise GitError("Not a file.", 404)
-    spec = f"{sha}:{sub}"
+    spec = f"{sha}:{real_path(path, sha, sub)}"
     if text(path, "cat-file", "-t", spec, check=False).strip() != "blob":
         raise GitError("File not found.", 404)
-    size = int(text(path, "cat-file", "-s", spec).strip())
-    data = git(path, "cat-file", "blob", spec)
+    return spec, int(text(path, "cat-file", "-s", spec).strip())
+
+
+def _blob_head(path: Path, spec: str, n: int) -> bytes:
+    """The first ``n`` bytes of a blob, without reading the rest of it into memory."""
+    p = subprocess.Popen(["git", f"--git-dir={path}", "cat-file", "blob", spec], stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, env=env())
+    try:
+        return p.stdout.read(n)
+    finally:
+        p.stdout.close()
+        p.kill()
+        p.wait()
+
+
+def blob(path: Path, sha: str, sub: str, limit=MAX_BLOB) -> dict:
+    """A file for the viewer: at most ``limit`` bytes of it are read. ``lines`` is None when the file
+    is cut off (counting would mean reading all of it)."""
+    spec, size = _blob_spec(path, sha, sub)
+    truncated = size > limit
+    data = _blob_head(path, spec, limit) if truncated else git(path, "cat-file", "blob", spec)
     binary = b"\0" in data[:8000]
     out = {"path": sub, "size": size, "binary": binary, "truncated": False, "text": None}
     if not binary:
-        out["truncated"] = len(data) > limit
+        out["truncated"] = truncated
         out["text"] = data[:limit].decode("utf-8", errors="replace")
-        out["lines"] = data.count(b"\n") + (0 if data.endswith(b"\n") or not data else 1)
+        out["lines"] = None if truncated else data.count(b"\n") + (0 if data.endswith(b"\n") or not data else 1)
     return out
 
 
-def raw(path: Path, sha: str, sub: str) -> bytes:
-    spec = f"{sha}:{clean_path(sub)}"
-    if text(path, "cat-file", "-t", spec, check=False).strip() != "blob":
-        raise GitError("File not found.", 404)
-    return git(path, "cat-file", "blob", spec, timeout=120)
+def raw_stream(path: Path, sha: str, sub: str, chunk=64 * 1024):
+    """(size, iterator of byte chunks) of a file, streamed from git; git only starts once the
+    iterator is read."""
+    spec, size = _blob_spec(path, sha, clean_path(sub))
+
+    def chunks():
+        p = subprocess.Popen(["git", f"--git-dir={path}", "cat-file", "blob", spec], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, env=env())
+        try:
+            while data := p.stdout.read(chunk):
+                yield data
+        finally:
+            p.stdout.close()
+            p.kill()
+            p.wait()
+
+    return size, chunks()
 
 
-LOG_FMT = "%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%cI%x1f%s%x1f%b%x1e"
+# NUL between fields and (with -z) after each commit: no name, subject or body can contain one.
+LOG_FMT = "%H%x00%P%x00%an%x00%ae%x00%aI%x00%cn%x00%cI%x00%s%x00%b"
+LOG_FIELDS = 9
 
 
 def parse_log(out: str) -> list[dict]:
+    """Commits of ``git log -z --format=LOG_FMT``. Stops at anything that does not start with a commit
+    id rather than shifting fields."""
     commits = []
-    for rec in out.split("\x1e"):
-        rec = rec.strip("\n")
-        if not rec:
-            continue
-        f = rec.split("\x1f")
-        if len(f) < 9:
-            continue
+    f = out.split("\x00")
+    for i in range(0, len(f) - LOG_FIELDS + 1, LOG_FIELDS):
+        rec = f[i:i + LOG_FIELDS]
+        rec[0] = rec[0].lstrip("\n")
+        if not SHA_RE.match(rec[0]):
+            break
         commits.append({
-            "sha": f[0], "parents": f[1].split() if f[1] else [], "author": f[2], "email": f[3],
-            "date": f[4], "committer": f[5], "committed": f[6], "subject": f[7], "body": f[8].strip(),
+            "sha": rec[0], "parents": rec[1].split() if rec[1] else [], "author": rec[2], "email": rec[3],
+            "date": rec[4], "committer": rec[5], "committed": rec[6], "subject": rec[7], "body": rec[8].strip(),
         })
     return commits
 
 
 def log(path: Path, sha: str, sub: str = "", skip=0, limit=50) -> list[dict]:
-    args = ["log", f"--format={LOG_FMT}", f"--skip={int(skip)}", f"-n{int(limit)}", "--end-of-options", sha]
+    args = ["log", "-z", f"--format={LOG_FMT}", f"--skip={int(skip)}", f"-n{int(limit)}", "--end-of-options", sha]
     if sub:
-        args += ["--", sub]
+        args += ["--", real_path(path, sha, sub)]
     return parse_log(text(path, *args))
 
 
@@ -467,7 +556,7 @@ def last_commit(path: Path, sha: str, sub: str) -> dict | None:
 
 
 def commit(path: Path, sha: str) -> dict:
-    c = parse_log(text(path, "show", "-s", f"--format={LOG_FMT}", "--end-of-options", sha))
+    c = parse_log(text(path, "show", "-s", "-z", f"--format={LOG_FMT}", "--end-of-options", sha))
     if not c:
         raise GitError("Commit not found.", 404)
     c = c[0]
@@ -486,10 +575,29 @@ def commit(path: Path, sha: str) -> dict:
 def _unquote(p: str) -> str:
     if p.startswith('"') and p.endswith('"'):
         try:
-            return p[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape").encode("latin-1").decode("utf-8", "replace")
+            return p[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape").encode("latin-1").decode("utf-8", "backslashreplace")
         except (UnicodeError, ValueError):
             return p[1:-1]
     return p
+
+
+def _diff_header_paths(rest: str) -> tuple[str | None, str | None]:
+    """(old, new) path of ``diff --git <a/old> <b/new>``; either may be C-quoted (names with bytes
+    outside printable ASCII), and unquoted names may contain spaces."""
+    if rest.startswith('"'):
+        i = 1
+        while i < len(rest) and rest[i] != '"':
+            i += 2 if rest[i] == "\\" else 1
+        a, b = rest[:i + 1], rest[i + 1:].lstrip(" ")
+    else:
+        cut = rest.find(' "b/')
+        if cut < 0:
+            cut = rest.find(" b/")
+        if cut < 0:
+            return None, None
+        a, b = rest[:cut], rest[cut + 1:]
+    a, b = _unquote(a), _unquote(b)
+    return (a[2:] if a.startswith("a/") else a), (b[2:] if b.startswith("b/") else b)
 
 
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)")
@@ -506,9 +614,7 @@ def parse_diff(raw_diff: str) -> tuple[list[dict], bool]:
         if line.startswith("diff --git "):
             cur = {"old_path": None, "new_path": None, "status": "modified", "binary": False,
                    "additions": 0, "deletions": 0, "hunks": [], "truncated": False}
-            m = re.match(r'^diff --git (?:"?a/(.+?)"?) (?:"?b/(.+?)"?)$', line)
-            if m:
-                cur["old_path"], cur["new_path"] = _unquote(m.group(1)), _unquote(m.group(2))
+            cur["old_path"], cur["new_path"] = _diff_header_paths(line[len("diff --git "):])
             files.append(cur)
             hunk = None
             continue
@@ -614,22 +720,23 @@ def stats(name: str, path: Path, sha: str | None) -> dict:
         pass
 
     # Commits with per-author line counts (numstat), newest first, capped for huge histories.
-    out = text(path, "log", "--format=\x1e%H\x1f%an\x1f%ae\x1f%aI", "--numstat", "--no-renames",
+    # Two NULs start each commit, one separates its fields: names may contain any other character.
+    out = text(path, "log", "--format=%x00%x00%H%x00%an%x00%ae%x00%aI", "--numstat", "--no-renames",
                "-n20000", "--end-of-options", sha, timeout=300)
     day_counts: dict[str, int] = {}
     month_counts: dict[str, int] = {}
     weekday_hour = [[0] * 24 for _ in range(7)]
     people: dict[str, dict] = {}
     total_commits = 0
-    for rec in out.split("\x1e"):
+    for rec in out.split("\x00\x00"):
         if not rec.strip():
             continue
-        head, _, body = rec.partition("\n")
-        f = head.split("\x1f")
-        if len(f) < 4:
+        f = rec.split("\x00", 3)
+        if len(f) != 4:
             continue
+        date, _, body = f[3].partition("\n")
         total_commits += 1
-        _h, an, ae, date = f
+        _h, an, ae = f[:3]
         try:
             dt = datetime.fromisoformat(date)
         except ValueError:

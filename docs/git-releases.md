@@ -41,4 +41,6 @@ asset = git_releases.attach_file("proj", "v1.2", "app.zip", "/tmp/app.zip", titl
 ```
 
 Creates a published release for the (existing) tag if needed, copies or moves the file in and
-replaces an asset with the same name. `git_releases.releases_for(repo)` lists releases.
+replaces an asset with the same name. `git_releases.releases_for(repo)` lists releases. CI
+(`release: true` jobs) gives files that share a name distinct names instead of letting one replace
+the other (see [git-ci.md](git-ci.md#publishing-releases-and-webhooks)).

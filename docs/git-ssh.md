@@ -16,7 +16,9 @@ Kern's git server can also be reached over SSH with public keys. It speaks only 
 
 3. **Deploy keys**: a repository's Settings tab can hold keys that reach that one repository only, read-only or with push. Deleting the repository deletes them.
 
-Pushes over SSH go through the same checks and events as HTTP pushes (protected branches, push listeners), with `via="ssh"` and the key's title as pusher.
+Pushes over SSH go through the same checks and events as HTTP pushes (protected branches, push listeners, the `KERN_GIT_MAX_PUSH_MB` size limit), with `via="ssh"` and the key's title as pusher. Push listeners (CI, mirrors, webhooks) run even when the connection drops after git has updated the refs.
+
+Public repositories can be cloned anonymously over HTTP only: SSH always needs a registered key.
 
 ## The service
 
@@ -44,4 +46,4 @@ SSH is not HTTP, so the web proxy in front of Kern cannot carry it. Either:
 - publish port 2222 (or any `KERN_SSH_PORT`) directly and open it in your firewall; set `KERN_BIND` to an internal address to keep it off the internet, or
 - forward it with a TCP proxy, for example nginx's `stream` module (`listen 22; proxy_pass 127.0.0.1:2222;`) or HAProxy in `mode tcp`.
 
-If the connection reaches Kern through a proxy, failed sign-ins are rate limited per proxy address, not per client. Only expose the port to networks you trust if that matters.
+Every SSH sign-in attempt is counted per address before any key is checked (30 in 15 minutes, then that address waits 15 minutes; a successful sign-in gives its attempt back). If the connection reaches Kern through a proxy, that is the proxy's address, not the client's. Only expose the port to networks you trust if that matters.

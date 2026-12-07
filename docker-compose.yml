@@ -8,6 +8,7 @@ name: kern
 # reach the containers: a line in .env alone is not enough.
 x-kern-env: &kern-env
   KERN_DATA_DIR: /data
+  KERN_GIT_MAX_PUSH_MB: ${KERN_GIT_MAX_PUSH_MB:-2048}  # largest git push accepted (HTTP and SSH); 0 = no limit
   KERN_LOG_LEVEL: ${KERN_LOG_LEVEL:-}
   KERN_DEBUG: ${KERN_DEBUG:-0}
   KERN_SECRET_KEY: ${KERN_SECRET_KEY:-}

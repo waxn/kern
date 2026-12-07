@@ -258,6 +258,33 @@ class SSHServerTests(GitLive):
         summary = self.c.get("/api/git/repos").json()[0]
         self.assertTrue(summary["last_push"])
 
+    def test_post_push_work_runs_when_git_exits_non_zero(self):
+        """Refs are updated before receive-pack reports back: a client that went away (git killed,
+        exit code not 0) must still get CI, mirrors and webhooks for what it pushed."""
+        from unittest import mock
+        real = gitssh.run_git
+
+        async def failing(process, job):
+            await real(process, job)
+            return 1
+
+        self.make_repo("rc")
+        work = self.workdir()
+        sha = self.run_git("rev-parse", "HEAD", cwd=work).stdout.strip()
+        with mock.patch.object(gitssh, "run_git", failing):
+            self.run_git("push", "-q", self.ssh_url("rc"), "main", cwd=work, ok=False)
+        self.assertEqual([(u.ref, u.new) for u in self.events[0].updates], [("refs/heads/main", sha)])
+
+    def test_push_size_limit_applies_over_ssh(self):
+        from unittest import mock
+        self.make_repo("big")
+        work = self.workdir({"rand.txt": os.urandom(300_000).hex()})
+        with mock.patch.dict(os.environ, {"KERN_GIT_MAX_PUSH_MB": "0.1"}):
+            r = self.run_git("push", "-q", self.ssh_url("big"), "main", cwd=work, ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("maximum allowed size", r.stderr)
+        self.assertEqual(self.events, [])
+
     def test_git_runs_with_the_owners_environment(self):
         """Outside tests g.env() needs the owner's tenant, which the event loop never has: the
         environment must be built while the tenant is active (regression: every SSH clone failed)."""

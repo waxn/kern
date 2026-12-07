@@ -42,8 +42,9 @@ shorter holds by itself.
 Releases must always be signed with the same key, or Android (and Obtainium) refuses to update
 an installed app. CI reads it from four repository secrets: `KERN_KEYSTORE_B64` (the keystore,
 base64), `KERN_KEYSTORE_PASSWORD`, `KERN_KEY_ALIAS` and `KERN_KEY_PASSWORD`. Local builds, and
-builds without those secrets (forks, and pull requests, which never get the key), fall back to
-the debug key, which installs fine but can't update an app signed with the real key. Keep a backup of the keystore: lose it and everyone has to
+builds without those secrets (forks, whose pull requests GitHub gives no secrets), fall back to
+the debug key, which installs fine but can't update an app signed with the real key. Keep a
+backup of the keystore: lose it and everyone has to
 uninstall and reinstall.
 
 GitHub Actions (`.github/workflows/android.yml`) runs the tests and builds both APKs on every

@@ -128,6 +128,11 @@ def is_running(repo: str) -> bool:
     return Run.objects.filter(repo=repo, status=Run.RUNNING).exists()
 
 
+def has_active_runs(repo: str) -> bool:
+    """A run of the repository is queued or running (deleting the repository waits for these)."""
+    return Run.objects.filter(repo=repo, status__in=(Run.QUEUED, Run.RUNNING)).exists()
+
+
 def rename_repo(old: str, new: str):
     """The repository was renamed: its runs (queued ones too) and secrets follow."""
     Run.objects.filter(repo=old).update(repo=new)
@@ -184,12 +189,13 @@ def _changed_files(path: Path, before: str | None, sha: str) -> list[str] | None
     return [x for x in out.decode(errors="replace").split("\0") if x]
 
 
-def _workflows(path: Path, sha: str) -> list[dict]:
-    """The GitHub workflow files of the commit, loaded (``on`` parsed). Raises PipelineError."""
+def _workflows(path: Path, sha: str) -> tuple[list[dict], list[str]]:
+    """(the GitHub workflow files of the commit, loaded with ``on`` parsed; the files not read). Only
+    the first ``gha.MAX_WORKFLOWS`` files (by name) are read; a run lists the others in a notice job
+    (``gha.select(unread=...)``). Raises PipelineError."""
     listing = g.text(path, "ls-tree", "--name-only", sha, "--", gha.WORKFLOW_DIR + "/", check=False)
     names = sorted(n for n in listing.splitlines() if n.endswith((".yml", ".yaml")))
-    if len(names) > gha.MAX_WORKFLOWS:
-        raise pl.PipelineError(f"At most {gha.MAX_WORKFLOWS} workflow files are supported.")
+    names, unread = names[:gha.MAX_WORKFLOWS], [n.rsplit("/", 1)[-1] for n in names[gha.MAX_WORKFLOWS:]]
     out = []
     for fname in names:
         data, error = _blob(path, sha, fname)
@@ -201,7 +207,7 @@ def _workflows(path: Path, sha: str) -> list[dict]:
             out.append(gha.load(data, fname))
         except pl.PipelineError as e:
             raise pl.PipelineError(f"{fname}: {e}")
-    return out
+    return out, unread
 
 
 def load_pipeline(path: Path, sha: str, *, event: str = "manual", branch: str | None = None,
@@ -223,14 +229,18 @@ def load_pipeline(path: Path, sha: str, *, event: str = "manual", branch: str | 
             return pl.parse(data), None
         except pl.PipelineError as e:
             return None, f"{fname}: {e}"
+        except RecursionError:
+            return None, f"{fname}: the file is nested too deeply."
     try:
-        workflows = _workflows(path, sha)
+        workflows, unread = _workflows(path, sha)
         if not workflows:
             return None, None
         changed = _changed_files(path, before, sha) if event == "push" and branch is not None else None
-        return gha.select(workflows, event=event, branch=branch, tag=tag, changed=changed), None
+        return gha.select(workflows, event=event, branch=branch, tag=tag, changed=changed, unread=unread), None
     except pl.PipelineError as e:
         return None, str(e)
+    except RecursionError:
+        return None, "A workflow file is nested too deeply."
 
 
 def _subject(path: Path, sha: str) -> str:
@@ -269,8 +279,12 @@ def on_push(event: gitevents.PushEvent):
         if up.deleted or not (up.branch or up.tag):
             continue
         try:
-            pipeline, error = load_pipeline(event.path, up.new, event="push", branch=up.branch, tag=up.tag,
-                                            before=None if up.created else up.old)
+            try:
+                pipeline, error = load_pipeline(event.path, up.new, event="push", branch=up.branch, tag=up.tag,
+                                                before=None if up.created else up.old)
+            except Exception:  # noqa: BLE001  (the push still gets a run that says something went wrong)
+                log.exception("could not read the CI pipeline of %s %s", event.repo, up.ref)
+                pipeline, error = None, "Kern could not read the pipeline files of this commit (internal error)."
             if pipeline is None and not error:
                 continue
             if pipeline is not None and not pl.push_matches(pipeline, up.branch, up.tag):
@@ -373,15 +387,22 @@ def secret_values(repo: str, names: list[str]) -> dict:
 
 
 class _CancelPoll:
-    def __init__(self, run_id):
+    """True once the run should stop: cancelled in the UI, its row gone (the repository was deleted),
+    or the worker is shutting down (``stopping``)."""
+
+    def __init__(self, run_id, stopping: threading.Event | None = None):
         self.run_id, self.last, self.value = run_id, 0.0, False
+        self.stopping = stopping
 
     def __call__(self):
         if self.value:
             return True
-        if time.monotonic() - self.last >= 0.5:
+        if self.stopping is not None and self.stopping.is_set():
+            self.value = True
+        elif time.monotonic() - self.last >= 0.5:
             self.last = time.monotonic()
-            self.value = Run.objects.filter(pk=self.run_id, cancel_requested=True).exists()
+            row = Run.objects.filter(pk=self.run_id).values_list("cancel_requested", flat=True).first()
+            self.value = row is None or bool(row)
         return self.value
 
 
@@ -443,10 +464,41 @@ def _job_spec(run: Run, j: dict, secrets: dict) -> rn.JobSpec:
     )
 
 
-def execute(run: Run, runner_factory=None) -> Run:
-    """Run every job of a claimed (running) run and record the outcome."""
+SHUTDOWN_ERROR = "The CI worker was stopped while this run was in progress; run it again."
+
+
+def _ancestors(name: str, needs: dict[str, list[str]]) -> list[str]:
+    """Every job ``name`` waits for, directly or through others."""
+    seen, todo = [], list(needs.get(name, []))
+    while todo:
+        n = todo.pop()
+        if n not in seen:
+            seen.append(n)
+            todo.extend(needs.get(n, []))
+    return seen
+
+
+def _decide(run: Run, pipeline: dict, j: dict, result: dict[str, str], needs: dict[str, list[str]]):
+    """(job status to set without running, note, log line), or None when the job should run."""
+    blocker = next((n for n in j["needs"] if result.get(n) != Job.SUCCESS), None)
+    gh_if = j.get("gh_if")
+    # A GitHub job whose if calls always(), failure(), cancelled() or success() decides for itself what
+    # failed or skipped needs mean (cleanup and notification jobs); every other job needs them all to succeed.
+    if blocker and not gha.uses_status(gh_if):
+        return Job.SKIPPED, f"needs {blocker}, which did not succeed", f"[kern-ci] skipped: needs {blocker}, which did not succeed"
+    if j.get("unsupported"):
+        return Job.ERROR, j["unsupported"], f"[kern-ci] this job cannot run on Kern: {j['unsupported']}"
+    results = {n: result.get(n, Job.SKIPPED) for n in _ancestors(j["name"], needs)}
+    if not pl.job_enabled(j, run.branch, run.tag) or not gha.job_condition(gh_if, gha.context(run, pipeline), results):
+        return Job.SKIPPED, "condition not met", "[kern-ci] skipped: the if condition does not match this ref"
+    return None
+
+
+def execute(run: Run, runner_factory=None, stopping: threading.Event | None = None) -> Run:
+    """Run every job of a claimed (running) run and record the outcome. ``stopping`` is set when the
+    worker shuts down: the running job is stopped (its containers removed) and the run ends as an error."""
     runner_factory = runner_factory or rn.get_runner
-    cancelled = _CancelPoll(run.id)
+    cancelled = _CancelPoll(run.id, stopping)
     work = Path(tempfile.mkdtemp(prefix="kern-ci-co-"))
     jobs = {j.name: j for j in run.jobs.all()}
     result: dict[str, str] = {}
@@ -462,22 +514,17 @@ def execute(run: Run, runner_factory=None) -> Run:
         except (rn.RunnerError, g.GitError, OSError, subprocess.SubprocessError) as e:
             return _finish(run, Run.ERROR, f"Could not prepare the run: {e}", jobs)
 
+        needs = {j["name"]: j["needs"] for j in pipeline["jobs"]}
         for j in pl.order(pipeline["jobs"]):
             row = jobs[j["name"]]
             if cancelled():
                 break
             lg = rn.LogWriter(log_path(run.id, j["name"]))
             try:
-                blocker = next((n for n in j["needs"] if result.get(n) != Job.SUCCESS), None)
-                if blocker:
-                    _mark(row, Job.SKIPPED, f"needs {blocker}, which did not succeed")
-                    lg.line(f"[kern-ci] skipped: needs {blocker}, which did not succeed")
-                elif j.get("unsupported"):
-                    _mark(row, Job.ERROR, j["unsupported"])
-                    lg.line(f"[kern-ci] this job cannot run on Kern: {j['unsupported']}")
-                elif not pl.job_enabled(j, run.branch, run.tag) or not gha.evaluate(j.get("gh_if"), gha.context(run, pipeline)):
-                    _mark(row, Job.SKIPPED, "condition not met")
-                    lg.line("[kern-ci] skipped: the if condition does not match this ref")
+                decided = _decide(run, pipeline, j, result, needs)
+                if decided:
+                    _mark(row, decided[0], decided[1])
+                    lg.line(decided[2])
                 else:
                     _run_job(run, j, row, tar, lg, runner_factory, cancelled)
             finally:
@@ -485,13 +532,16 @@ def execute(run: Run, runner_factory=None) -> Run:
             row.refresh_from_db()
             result[j["name"]] = row.status
 
+        shutdown = stopping is not None and stopping.is_set()
         now = timezone.now()
         for row in jobs.values():
             row.refresh_from_db()
             if row.status == Job.PENDING:
                 row.status, row.finished = Job.CANCELLED, now
-                row.note = "cancelled"
+                row.note = "the CI worker stopped" if shutdown else "cancelled"
                 row.save(update_fields=["status", "finished", "note"])
+        if shutdown:
+            return _finish(run, Run.ERROR, SHUTDOWN_ERROR, None)
         statuses = {r.status for r in jobs.values()}
         if cancelled() or Job.CANCELLED in statuses:
             final = Run.CANCELLED
@@ -502,11 +552,17 @@ def execute(run: Run, runner_factory=None) -> Run:
         else:
             final = Run.SUCCESS
         return _finish(run, final, "", None)
-    except Exception as e:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
+        if not Run.objects.filter(pk=run.pk).exists():
+            # The repository (and with it this run) was deleted while the run was in progress.
+            log.info("CI run %s was deleted while it ran", run.id)
+            return run
         log.exception("CI run %s crashed", run.id)
-        return _finish(run, Run.ERROR, f"Internal error: {e}", jobs)
+        return _finish(run, Run.ERROR, "Internal error in the CI worker (details are in its log).", jobs)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+        if not Run.objects.filter(pk=run.pk).exists():
+            purge_run_files(run.id)  # artifacts copied out after the delete
         try:
             prune(run.repo)
         except Exception:  # noqa: BLE001
@@ -524,11 +580,16 @@ def _mark(row: Job, status: str, note: str = "", exit_code=None, start=None):
 def _run_job(run: Run, j: dict, row: Job, tar: Path, lg: rn.LogWriter, runner_factory, cancelled):
     row.status, row.started = Job.RUNNING, timezone.now()
     row.save(update_fields=["status", "started"])
+
+    def mark(status, note="", exit_code=None):
+        # Notes are returned by the API: the job's secret values never appear in them.
+        return _mark(row, status, lg.mask_text(note), exit_code, start=row.started)
+
     try:
         wanted = secret_values(run.repo, j["secrets"])
     except secretbox.SecretBoxError as e:
         lg.line(f"[kern-ci] {e}")
-        return _mark(row, Job.ERROR, str(e), start=row.started)
+        return mark(Job.ERROR, str(e))
     missing = [s for s in j["secrets"] if s not in wanted]
     lg.set_secrets(list(wanted.values()))
     if missing and j.get("optional_secrets"):
@@ -536,7 +597,7 @@ def _run_job(run: Run, j: dict, row: Job, tar: Path, lg: rn.LogWriter, runner_fa
         lg.line(f"[kern-ci] not set for this repository, so empty: {', '.join(missing)}")
     elif missing:
         lg.line(f"[kern-ci] the secret(s) {', '.join(missing)} are not set for this repository (Settings → CI secrets)")
-        return _mark(row, Job.FAILED, f"secret {missing[0]} is not set", start=row.started)
+        return mark(Job.FAILED, f"secret {missing[0]} is not set")
     if any(s.get("if") for s in j["steps"]):
         ctx = gha.context(run, run.pipeline or {}, wanted)
         kept = []
@@ -547,7 +608,7 @@ def _run_job(run: Run, j: dict, row: Job, tar: Path, lg: rn.LogWriter, runner_fa
                 lg.line(f"[kern-ci] step skipped, its condition is false: {s['name']}")
         if not kept:
             lg.line("[kern-ci] every step was skipped")
-            return _mark(row, Job.SUCCESS, "every step skipped", 0, start=row.started)
+            return mark(Job.SUCCESS, "every step skipped", 0)
         j = j | {"steps": kept}
     if any(s.get("build") for s in j["steps"]):
         ctx = gha.context(run, run.pipeline or {}, wanted)
@@ -558,7 +619,7 @@ def _run_job(run: Run, j: dict, row: Job, tar: Path, lg: rn.LogWriter, runner_fa
                      for s in j["steps"]]
         except (pl.PipelineError, g.GitError) as e:
             lg.line(f"[kern-ci] the image build cannot start: {e}")
-            return _mark(row, Job.ERROR, str(e), start=row.started)
+            return mark(Job.ERROR, str(e))
         j = j | {"steps": steps}
     spec = _job_spec(run, j, wanted)
     try:
@@ -566,9 +627,9 @@ def _run_job(run: Run, j: dict, row: Job, tar: Path, lg: rn.LogWriter, runner_fa
         out = runner.run(spec, tar, lg, cancelled, artifacts_dir(run.id, j["name"]))
     except rn.RunnerError as e:
         lg.line(f"[kern-ci] error: {e}")
-        out = rn.JobOutcome("error", note=str(e)[:290])
-    _mark(row, {"success": Job.SUCCESS, "failed": Job.FAILED, "cancelled": Job.CANCELLED}.get(out.status, Job.ERROR),
-          out.note, out.exit_code, start=row.started)
+        out = rn.JobOutcome("error", note=str(e))
+    mark({"success": Job.SUCCESS, "failed": Job.FAILED, "cancelled": Job.CANCELLED}.get(out.status, Job.ERROR),
+         out.note, out.exit_code)
 
 
 def _finish(run: Run, status: str, error: str, jobs: dict | None) -> Run:
@@ -593,23 +654,24 @@ def _publish(run: Run) -> None:
     """After a run: attach `release: true` jobs' artifacts to the tag's release (successful tag
     runs only), then tell the repository's webhooks (event "ci_run")."""
     if run.status == Run.SUCCESS and run.tag and run.pipeline:
-        ctx = gha.context(run, run.pipeline)
-        rel = {j["name"]: j for j in run.pipeline.get("jobs", [])
-               if j.get("release") and gha.evaluate(j.get("release_if"), ctx)}
-        wanted = set(rel)
         ok = {j.name for j in run.jobs.all() if j.status == Job.SUCCESS}
+        rel = {j["name"]: j for j in run.pipeline.get("jobs", []) if j.get("release") and j["name"] in ok
+               and _release_wanted(run, j)}
 
         def chosen(f):  # release_files (GitHub workflows): only those of the job's artifacts
             pats = rel[f.job].get("release_files")
             return not pats or any(pl.matches_path(pl.glob_regex(p), f.name) for p in pats)
 
-        files = [f for f in run_artifacts(run) if f.job in wanted & ok and chosen(f)]
+        files = [f for f in run_artifacts(run) if f.job in rel and chosen(f)]
         if files:
             from . import git_releases
+            names, clashes = _release_names(files)
             for f in files:
-                git_releases.attach_file(run.repo, run.tag, f.name.rsplit("/", 1)[-1], f.path, create=True)
-            for job in wanted & ok:
+                git_releases.attach_file(run.repo, run.tag, names[f], f.path, create=True)
+            for job in rel:
                 with open(log_path(run.id, job), "a") as lf:
+                    for line in clashes.get(job, []):
+                        lf.write(f"[kern-ci] {line}\n")
                     n = sum(1 for f in files if f.job == job)
                     lf.write(f"[kern-ci] attached {n} file(s) to the release of {run.tag}\n")
     uid = tenancy.current_uid()
@@ -622,6 +684,49 @@ def _publish(run: Run) -> None:
                     "finished": run.finished.isoformat() if run.finished else None,
                     "jobs": [{"name": j.name, "status": j.status} for j in run.jobs.all()]},
         })
+
+
+def _release_wanted(run: Run, j: dict) -> bool:
+    """The job's release condition (the ``if:`` of a GitHub release step), seen with the secrets it
+    names, as the step itself would have seen them. Only the job's own secrets are decrypted, and
+    only to evaluate the condition."""
+    cond = j.get("release_if")
+    if cond is None:
+        return True
+    names = [n for n in dict.fromkeys(re.findall(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)", cond)) if n in j.get("secrets", [])]
+    try:
+        values = secret_values(run.repo, names) if names else {}
+    except secretbox.SecretBoxError:
+        log.warning("CI run %s: the secrets of the release condition cannot be decrypted", run.id)
+        values = {}
+    if gha.evaluate(cond, gha.context(run, run.pipeline, values)):
+        return True
+    with open(log_path(run.id, j["name"]), "a") as lf:
+        lf.write("[kern-ci] no files attached to the release: the release step's condition is false\n")
+    return False
+
+
+def _release_names(files: list[ArtifactFile]) -> tuple[dict[ArtifactFile, str], dict[str, list[str]]]:
+    """The asset name of each release file: its file name, or, when two files share one, their whole
+    path with "-" for "/" (and the job's name in front if that is still not unique). Returns (names,
+    {job: log lines about renamed files})."""
+    from .git_releases import safe_filename
+
+    base = {f: safe_filename(f.name.rsplit("/", 1)[-1]) for f in files}
+    counts: dict[str, int] = {}
+    for n in base.values():
+        counts[n] = counts.get(n, 0) + 1
+    names, clashes = {}, {}
+    for f in files:
+        if counts[base[f]] == 1:
+            names[f] = base[f]
+            continue
+        flat = safe_filename(f.name.replace("/", "-"))
+        if sum(1 for x in files if safe_filename(x.name.replace("/", "-")) == flat) > 1:
+            flat = safe_filename(f"{f.job}-{flat}")
+        names[f] = flat
+        clashes.setdefault(f.job, []).append(f"two or more release files are named {base[f]}; {f.name} is attached as {flat}")
+    return names, clashes
 
 
 def _register_events():
@@ -696,10 +801,14 @@ class Worker:
                 return best[0], run
         return None
 
+    def stop(self):
+        """Stop taking runs and stop the running ones (their containers are removed); they end as errors."""
+        self.stopping.set()
+
     def _go(self, uid, run):
         try:
             with tenancy.use(uid):
-                execute(run, self.runner_factory)
+                execute(run, self.runner_factory, self.stopping)
         except Exception:  # noqa: BLE001
             log.exception("CI run %s failed", run.id)
         finally:
@@ -726,5 +835,8 @@ class Worker:
                 log.exception("CI worker loop failed")
                 tenancy.close_connections()
             self.stopping.wait(self.poll)
+        # Running jobs see `stopping` within a second and remove their containers; docker-compose gives
+        # the service 60 s (stop_grace_period) before it kills the process.
+        deadline = time.monotonic() + 45
         for t in list(self.active):
-            t.join(timeout=30)
+            t.join(timeout=max(0.0, deadline - time.monotonic()))

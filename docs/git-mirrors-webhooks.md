@@ -39,6 +39,11 @@ optional secret (stored encrypted) and the events to send are set per hook. Even
 (one delivery per push, with all ref updates), `release` (a release was published: `{action,
 release}`) and `ci_run` (a CI run finished: `{run}`). **Send test** sends a `ping`.
 
+Every ref update is delivered (and mirrored, and handed to CI) once, also when two pushes to the same
+repository overlap; in that case an update can be attributed to the other push's pusher. A push is
+handled even if the client disconnects after git has updated the refs. The `error` of a `ci_run`
+payload never carries internal exception text or secret values.
+
 Request headers:
 
 | Header | Value |

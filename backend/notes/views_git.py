@@ -2,6 +2,7 @@
 protocol for git clients (under /git/<name>.git, outside /api so the X-Kern guard
 does not apply — git clients cannot send that header)."""
 import base64
+import logging
 import os
 import re
 import subprocess
@@ -22,6 +23,8 @@ from . import gitrepo as g
 from . import gittokens
 from .models import Setting
 from .views import bad
+
+log = logging.getLogger(__name__)
 
 AUTH_KEY = "git_auth"  # {"mode": "off" | "push" | "all", "hash": "..."}; never sent to the browser
 
@@ -64,11 +67,14 @@ def repos(request):
 def repo_detail(request, name):
     path = _repo(name)
     if request.method == "DELETE":
+        from . import ci
+        if ci.has_active_runs(name):
+            return bad("CI runs of this repository are queued or in progress. Cancel them (or wait until they "
+                       "have finished), then delete the repository.", 409)
         g.delete(name)
         gittokens.revoke_repo(request.user.id, name)
         from .views_git_hooks import forget_repo
         forget_repo(name)
-        from . import ci
         ci.purge_repo(name)  # runs, logs, artifacts and secrets go with the repository
         sshkeys.delete_for_repo(request.user.id, name)
         from kernapps.events import repo_deleted
@@ -201,13 +207,14 @@ def _raw(request, name):
     if not sha:
         return HttpResponse(status=404)
     sub = g.clean_path(request.GET.get("path"))
-    data = g.raw(path, sha, sub)
+    size, chunks = g.raw_stream(path, sha, sub)
     from urllib.parse import quote
     # Raster images may be shown inline in the file viewer; everything else (SVG and
     # HTML included, which could run script) is always a download.
     ext = sub.rsplit(".", 1)[-1].lower() if "." in sub else ""
     mime = INLINE_IMAGES.get(ext) if request.GET.get("inline") else None
-    r = HttpResponse(data, content_type=mime or "application/octet-stream")
+    r = StreamingHttpResponse(chunks, content_type=mime or "application/octet-stream")
+    r["Content-Length"] = str(size)
     disp = "inline" if mime else "attachment"
     r["Content-Disposition"] = f"{disp}; filename*=UTF-8''{quote(sub.rsplit('/', 1)[-1])}"
     r["Content-Security-Policy"] = "default-src 'none'; sandbox"
@@ -347,8 +354,11 @@ def _basic_user(request):
     if creds is None:
         return None
     name, pw = creds
-    ukey, ikey = f"git:u:{name.lower()}", f"git:ip:{throttle.client_ip(request)}"
-    if throttle.locked(ukey) or throttle.locked(ikey):
+    # Counted before the password is checked (atomic, so parallel guesses cannot slip through) and given
+    # back when it was right. Keyed by name *and* address: strangers cannot lock someone out.
+    ip = throttle.client_ip(request)
+    ukey, ikey = f"git:u:{name.lower()}:{ip}", f"git:ip:{ip}"
+    if throttle.hit((ukey, 10), (ikey, 80)):
         return None
     user = User.objects.filter(username__iexact=name).first() if name else None
     ok = False
@@ -366,9 +376,8 @@ def _basic_user(request):
     else:
         check_password(pw, "pbkdf2_sha256$1200000$x$" + "A" * 43 + "=")  # keep timing alike
     if not ok:
-        throttle.fail(ukey, 10)
-        throttle.fail(ikey, 80)
         return None
+    throttle.refund(ikey)
     throttle.clear(ukey)
     return user
 
@@ -454,26 +463,35 @@ def git_http_owner(request, owner_name, name, rest):
             return serve(None, None)
         return _challenge()
 
+    ip = throttle.client_ip(request)
+    ikey = f"git:ip:{ip}"
     tok = gittokens.parse(creds[1])
     if tok is None:
         # The repository's pull password: read-only, any user name. Reads try it before the
-        # account password so cloning with it never counts as a failed account sign-in.
+        # account password so cloning with it never counts as a failed account sign-in. Guesses are
+        # limited per address (30) and, much higher, for the repository as a whole (300), so nobody
+        # can lock everyone else out cheaply.
         pull = _pull_password(owner.id, name) if owner else None
-        rkey, ikey = f"git:r:{owner.id}:{name.lower()}" if owner else "", f"git:ip:{throttle.client_ip(request)}"
+        rkeys = ((f"git:r:{owner.id}:{name.lower()}:{ip}", 30), (f"git:r:{owner.id}:{name.lower()}", 300)) if owner else ()
+        pull_tried = False
         if pull and not write:
-            if throttle.locked(rkey) or throttle.locked(ikey):
+            if throttle.hit(*rkeys, (ikey, 80)):
                 return _challenge()
+            pull_tried = True
             if check_password(creds[1], pull):
-                throttle.clear(rkey)
+                throttle.refund(ikey, *(k for k, _ in rkeys))
+                throttle.clear(rkeys[0][0])
                 return serve("password", None)
         user = _basic_user(request)
         if user is None:
-            if pull:
-                if write and not throttle.locked(rkey) and check_password(creds[1], pull):
+            if pull and write and not throttle.hit(*rkeys, (ikey, 80)):
+                if check_password(creds[1], pull):
+                    throttle.refund(ikey, *(k for k, _ in rkeys))
                     return _plain("This repository's password only allows cloning and fetching; it cannot push. "
                                   "Use your account or an access token with write access.", 403)
-                throttle.fail(rkey, 30)
             return _challenge()
+        if pull_tried:  # the account password was right: the pull password attempt does not count
+            throttle.refund(ikey, *(k for k, _ in rkeys))
         if owner and user.id == owner.id:
             return serve(user.username, user.username)
         # Someone else's account is no better than anonymous here.
@@ -482,14 +500,13 @@ def git_http_owner(request, owner_name, name, rest):
         return _plain("Repository not found.", 404)
 
     tid, secret = tok
-    tkey, ikey = f"git:t:{tid}", f"git:ip:{throttle.client_ip(request)}"
-    if throttle.locked(tkey) or throttle.locked(ikey):
+    tkey = f"git:t:{tid}:{ip}"  # token ids are public knowledge: the address is part of the key
+    if throttle.hit((tkey, 10), (ikey, 80)):
         return _challenge()
     row = gittokens.lookup(tid, secret, owner.id, name) if owner else None
     if row is None:
-        throttle.fail(tkey, 10)
-        throttle.fail(ikey, 80)
         return _challenge()
+    throttle.refund(ikey)
     throttle.clear(tkey)
     if write and row.scope != "write":
         return _plain("This access token is read-only; it cannot push. Create a token with write access.", 403)
@@ -584,6 +601,32 @@ def _git_http(request, name, rest, uid, remote_user, pusher):
         else:
             headers[k] = v
 
+    done = threading.Lock()
+    finished = []
+
+    def finish():
+        """Once per request, however it ends (the body read to the end, the client gone, the response
+        closed before its body was even started)."""
+        with done:
+            if finished:
+                return
+            finished.append(True)
+        writer.join(timeout=5)
+        try:
+            proc.stdout.close()
+        except OSError:
+            pass
+        proc.wait()
+        # Whatever git's exit code: receive-pack updates the refs before it reports back, so a client
+        # that went away (or a git killed by the closed pipe) can leave pushed refs behind. after_push
+        # compares the refs with the snapshot from before and does nothing when none moved.
+        if pushing:
+            try:
+                with tenancy.use(uid):
+                    gitevents.after_push(uid, name, path, before, pusher=pusher, via="http")
+            except Exception:  # noqa: BLE001  (never turns into an error of the git response)
+                log.exception("post-push work failed for %s", name)
+
     def body():
         try:
             while True:
@@ -592,20 +635,29 @@ def _git_http(request, name, rest, uid, remote_user, pusher):
                     break
                 yield chunk
         finally:
-            writer.join(timeout=5)
-            proc.stdout.close()
-            rc = proc.wait()
-            if pushing and rc == 0:
-                with tenancy.use(uid):
-                    gitevents.after_push(uid, name, path, before, pusher=pusher, via="http")
+            finish()
 
-    resp = StreamingHttpResponse(body(), status=status,
-                                 content_type=headers.pop("Content-Type", "application/octet-stream"))
+    resp = _GitResponse(body(), finish, status=status,
+                        content_type=headers.pop("Content-Type", "application/octet-stream"))
     for k, v in headers.items():
         if k.lower() not in ("content-length", "transfer-encoding", "connection"):
             resp[k] = v
     resp["X-Accel-Buffering"] = "no"
     return resp
+
+
+class _GitResponse(StreamingHttpResponse):
+    """A git CGI response whose clean-up also runs when the server closes it without reading the body."""
+
+    def __init__(self, body, on_close, **kw):
+        super().__init__(body, **kw)
+        self._on_close = on_close
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            self._on_close()
 
 
 def git_entry(request, subpath):

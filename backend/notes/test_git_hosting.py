@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+from pathlib import Path
 
 from django.test import LiveServerTestCase, TestCase, override_settings
 
@@ -155,3 +156,138 @@ class NoPushHooksFromRepos(GitRoot, TestCase):
         from notes import gitrepo as g
         self.assertEqual(g.SAFE_CONFIG["core.hooksPath"], str(g.HOOKS_DIR))
         self.assertTrue(os.access(g.HOOKS_DIR / "pre-receive", os.X_OK))
+
+
+# ------------------------------------------------------------ v1 hardening
+
+
+class PushHardeningTests(GitLive):
+    def setUp(self):
+        super().setUp()
+        self.events = []
+        gitevents._loaded = True  # listeners from other modules stay out of these tests
+        self._saved = list(gitevents._listeners)
+        gitevents._listeners[:] = [self.events.append]
+
+    def tearDown(self):
+        gitevents._listeners[:] = self._saved
+        super().tearDown()
+
+    def _pack_request(self, work, sha):
+        line = f"{gitevents.ZERO} {sha} refs/heads/main\0report-status\n"
+        pack = subprocess.run(["git", "pack-objects", "--stdout", "--revs", "-q"], input=f"{sha}\n".encode(), cwd=work,
+                              capture_output=True, check=True).stdout
+        return f"{len(line) + 4:04x}{line}".encode() + b"0000" + pack
+
+    def test_post_push_work_runs_when_the_response_is_closed_unread(self):
+        from django.test import Client
+        from notes.tests import basic
+        self.make_repo("cut")
+        work = self.workdir()
+        sha = self.run_git("rev-parse", "HEAD", cwd=work).stdout.strip()
+        resp = Client().post("/git/cut.git/git-receive-pack", data=self._pack_request(work, sha),
+                             content_type="application/x-git-receive-pack-request", HTTP_AUTHORIZATION=basic())
+        self.assertEqual(resp.status_code, 200)
+        resp.close()  # the client went away: nobody reads git's report, git may exit non-zero
+        self.assertEqual(len(self.events), 1)
+        self.assertEqual([(u.ref, u.new) for u in self.events[0].updates], [("refs/heads/main", sha)])
+
+    def test_overlapping_pushes_report_each_update_once(self):
+        from django.contrib.auth.models import User
+        from kern import tenancy
+        self.make_repo("lap")
+        work = self.workdir()
+        self.run_git("push", "-q", self.url("lap"), "main", cwd=work)
+        sha = self.run_git("rev-parse", "HEAD", cwd=work).stdout.strip()
+        path = os.path.join(self.git_root, "lap.git")
+        uid = User.objects.get(username="tester").id
+        before_a = gitevents.snapshot(path)  # push A starts
+        before_b = gitevents.snapshot(path)  # push B starts
+        self.run_git("--git-dir", path, "update-ref", "refs/heads/b", sha)  # B's update lands
+        self.run_git("--git-dir", path, "update-ref", "refs/heads/a", sha)  # A's update lands
+        with tenancy.use(uid):
+            ups_a = gitevents.after_push(uid, "lap", Path(path), before_a, "A", "http", background=False)
+            ups_b = gitevents.after_push(uid, "lap", Path(path), before_b, "B", "http", background=False)
+        reported = [u.ref for u in ups_a + ups_b]
+        self.assertEqual(sorted(reported), ["refs/heads/a", "refs/heads/b"])  # each once
+        # Deleted outside a push and pushed again at the same commit: a new update, reported again.
+        self.run_git("--git-dir", path, "update-ref", "-d", "refs/heads/b")
+        before = gitevents.snapshot(path)
+        self.run_git("--git-dir", path, "update-ref", "refs/heads/b", sha)
+        with tenancy.use(uid):
+            again = gitevents.after_push(uid, "lap", Path(path), before, "C", "http", background=False)
+        self.assertEqual([u.ref for u in again], ["refs/heads/b"])
+
+
+class BrowseHardeningTests(GitLive):
+    def push(self, name, work):
+        self.make_repo(name)
+        self.run_git("push", "-q", self.url(name), "main", cwd=work)
+
+    def test_control_characters_in_names_do_not_break_stats_or_history(self):
+        work = self.workdir()
+        env = {**self.git_env(), "GIT_AUTHOR_NAME": "a\x1fb\x1ec", "GIT_COMMITTER_NAME": "x\x1fy"}
+        with open(os.path.join(work, "n.txt"), "w") as f:
+            f.write("1\n")
+        subprocess.run(["git", "add", "-A"], cwd=work, env=env, check=True)
+        subprocess.run(["git", "commit", "-qm", "sub\x1fject", "-m", "bo\x1edy"], cwd=work, env=env, check=True)
+        self.push("ctl", work)
+        r = self.c.get("/api/git/repos/ctl/stats")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn("a\x1fb\x1ec", [p["name"] for p in r.json()["contributors"]])
+        c = self.c.get("/api/git/repos/ctl/commits").json()["commits"]
+        self.assertEqual([(x["author"], x["subject"]) for x in c][0], ("a\x1fb\x1ec", "sub\x1fject"))
+        self.assertEqual(c[0]["body"], "bo\x1edy")
+        self.assertEqual(c[1]["subject"], "First")
+        self.assertEqual(self.c.get("/api/git/repos/ctl").json()["branch_list"][0]["author"], "a\x1fb\x1ec")
+
+    def test_big_files_are_cut_in_the_viewer_and_streamed_raw(self):
+        work = self.workdir({"big.txt": "line\n" * 500_000, "README.md": "# Hi\n"})  # 2.5 MB
+        self.push("big", work)
+        b = self.c.get("/api/git/repos/big/blob?path=big.txt").json()
+        self.assertEqual((b["truncated"], b["lines"], b["size"]), (True, None, 2_500_000))
+        self.assertEqual(len(b["text"]), 1024 * 1024)
+        r = self.c.get("/api/git/repos/big/raw?path=big.txt")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.streaming)
+        self.assertEqual(r["Content-Length"], "2500000")
+        self.assertEqual(len(b"".join(r.streaming_content)), 2_500_000)
+        small = self.c.get("/api/git/repos/big/blob?path=README.md").json()
+        self.assertEqual((small["truncated"], small["lines"]), (False, 1))
+
+    def test_file_names_that_are_not_utf8(self):
+        work = self.workdir()
+        os.makedirs(os.path.join(work.encode(), b"d\xff"))
+        with open(os.path.join(work.encode(), b"d\xff", b"caf\xe9.txt"), "w") as f:
+            f.write("latin\n")
+        self.run_git("add", "-A", cwd=work)
+        self.run_git("commit", "-qm", "latin-1 names", cwd=work)
+        self.push("enc", work)
+        root = self.c.get("/api/git/repos/enc/tree").json()
+        self.assertIn("d\\xff", [e["name"] for e in root["entries"]])
+        sub = self.c.get("/api/git/repos/enc/tree", {"path": "d\\xff"}).json()
+        self.assertEqual([e["path"] for e in sub["entries"]], ["d\\xff/caf\\xe9.txt"])
+        blob = self.c.get("/api/git/repos/enc/blob", {"path": "d\\xff/caf\\xe9.txt"})
+        self.assertEqual(blob.status_code, 200, blob.content)
+        self.assertEqual(blob.json()["text"], "latin\n")
+        self.assertEqual(blob.json()["last_commit"]["subject"], "latin-1 names")
+        raw = self.c.get("/api/git/repos/enc/raw", {"path": "d\\xff/caf\\xe9.txt"})
+        self.assertEqual(b"".join(raw.streaming_content), b"latin\n")
+        commits = self.c.get("/api/git/repos/enc/commits", {"path": "d\\xff/caf\\xe9.txt"}).json()["commits"]
+        self.assertEqual(len(commits), 1)
+        files = self.c.get(f"/api/git/repos/enc/commits/{commits[0]['sha']}").json()["files"]
+        self.assertEqual(files[0]["new_path"], "d\\xff/caf\\xe9.txt")
+
+    def test_push_size_limit(self):
+        from unittest import mock
+        self.make_repo("lim")
+        work = self.workdir({"rand.bin": os.urandom(300_000).hex()})
+        with mock.patch.dict(os.environ, {"KERN_GIT_MAX_PUSH_MB": "0.1"}):
+            r = self.run_git("push", "-q", self.url("lim"), "main", cwd=work, ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("maximum allowed size", r.stderr)
+        self.assertEqual(self.c.get("/api/git/repos/lim").json()["branch_list"], [])
+        self.run_git("push", "-q", self.url("lim"), "main", cwd=work)  # the default (2048 MB) lets it through
+        with mock.patch.dict(os.environ, {"KERN_GIT_MAX_PUSH_MB": "0"}):
+            from notes import gitrepo
+            self.assertNotIn("receive.maxInputSize", gitrepo.env().values())
