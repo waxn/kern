@@ -44,7 +44,7 @@ sw.addEventListener('fetch', (event) => {
 			event.respondWith(
 				fetch(req)
 					.then((res) => {
-						if (res.ok && res.status === 200 && Number(res.headers.get('content-length') ?? 0) < 25 * 1024 * 1024) {
+						if (res.ok && res.status === 200 && res.headers.has('content-length') && Number(res.headers.get('content-length')) < 25 * 1024 * 1024) {
 							const copy = res.clone();
 							caches.open(MEDIA).then((c) => c.put(req, copy));
 						}

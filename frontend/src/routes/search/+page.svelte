@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Bookmark, CircleCheck, FileText, Hash, Layers, Search, Text, Trash2 } from '@lucide/svelte';
@@ -24,8 +25,11 @@
 	$effect(() => {
 		const uq = page.url.searchParams.get('q') ?? '';
 		const uk = (page.url.searchParams.get('kind') as Kind) ?? '';
-		if (uq !== q) q = uq;
-		if (uk !== kind) kind = uk;
+		// Only the URL is a dependency: reading q here would undo each keystroke.
+		untrack(() => {
+			if (uq !== q) q = uq;
+			if (uk !== kind) kind = uk;
+		});
 	});
 
 	$effect(() => {

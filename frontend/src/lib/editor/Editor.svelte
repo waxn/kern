@@ -265,6 +265,13 @@
 			}
 		} catch (e) {
 			ui.error(e);
+			// Could not create it (offline, refused): give back what was typed rather than lose it.
+			if (item.create) {
+				setCaret(el, start);
+				insertHtml(escapeHtml((m.kind === 'ref' ? '[[' : '#') + m.query));
+				doc.setHtml(m.id, readHtml(el));
+				return;
+			}
 		}
 		if (item.create) setCaret(el, start);
 		if (html) insertHtml(html + ' ');
@@ -506,7 +513,8 @@
 				return;
 			case 't':
 			case 'T':
-				if (e.altKey && !mod(e)) {
+			case '†': // Option+T on a Mac keyboard
+				if (e.altKey && !mod(e) && e.code === 'KeyT') {
 					pd();
 					makeTask(id);
 				}

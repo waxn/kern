@@ -156,10 +156,19 @@ export class EditorDoc {
 			kids[key].push(b.id);
 		}
 		for (const ids of Object.values(kids)) ids.sort((a, b) => blocks[a].position - blocks[b].position);
-		// Same blocks in the same places with the same text: nothing changed, so keep what is here, undo history included.
+		// Same blocks in the same places with the same text: keep what is here, undo history included. Props (table
+		// cells, TeX, links, icons…) and folding are still taken from the server, in place: keeping old ones would let
+		// the next save write them back over another device's edit without a conflict.
 		const sig = (bl: Record<string, Block>, ks: Record<string, string[]>) =>
 			JSON.stringify([Object.keys(bl).sort().map((k) => [k, bl[k].parent, bl[k].type, bl[k].html, bl[k].props?.checked ?? null]), Object.keys(ks).sort().map((k) => [k, ks[k]])]);
-		if (this.status === 'ready' && sig(blocks, kids) === sig(this.blocks, this.kids)) return;
+		if (this.status === 'ready' && sig(blocks, kids) === sig(this.blocks, this.kids)) {
+			for (const [k, b] of Object.entries(blocks)) {
+				const cur = this.blocks[k];
+				if (JSON.stringify(cur.props ?? null) !== JSON.stringify(b.props ?? null)) cur.props = b.props;
+				if (!!cur.collapsed !== !!b.collapsed) cur.collapsed = b.collapsed;
+			}
+			return;
+		}
 		this.blocks = blocks;
 		this.kids = kids;
 		this.undoStack = [];
@@ -994,12 +1003,15 @@ export async function releaseDoc(id: string, keep = false) {
 	if (!keep) cache.delete(id);
 }
 
-export function flushAll(keepalive = false) {
+/** Save every open document with edits waiting; resolves once every save has finished (true when all succeeded). */
+export async function flushAll(keepalive = false): Promise<boolean> {
+	const saves: Promise<boolean>[] = [];
 	for (const doc of cache.values())
 		if (doc.hasUnsaved) {
 			if (keepalive) doc.persistPending(); // in case the page closes before the request lands
-			doc.flush(keepalive);
+			saves.push(doc.flush(keepalive).catch(() => false));
 		}
+	return (await Promise.all(saves)).every(Boolean);
 }
 
 /** Load (and so save) every document that has edits waiting on this device. */

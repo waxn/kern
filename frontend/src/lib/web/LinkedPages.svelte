@@ -25,24 +25,25 @@
 		depth = crawl.depth || 2;
 	});
 
-	async function load() {
+	async function load(polling = false) {
 		try {
 			const r = await api.get<{ crawl: Crawl; pages: SavedPage[] }>(`/web/${id}/pages` + (q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''));
 			pages = r.pages;
 			if (r.crawl.status !== crawl.status || r.crawl.pages !== crawl.pages || r.crawl.progress.done !== crawl.progress.done) onupdate(r.crawl);
 		} catch (e) {
+			if (polling) clearInterval(poll); // offline: stop asking every 2 s instead of a toast each time
 			ui.error(e);
 		}
 	}
 	$effect(() => {
 		void id; void q;
-		const t = setTimeout(load, q ? 200 : 0);
+		const t = setTimeout(() => load(), q ? 200 : 0);
 		return () => clearTimeout(t);
 	});
 	// While a crawl runs, keep the list and the progress current.
 	$effect(() => {
 		clearInterval(poll);
-		if (crawl.status === 'running') poll = setInterval(load, 2000);
+		if (crawl.status === 'running') poll = setInterval(() => load(true), 2000);
 		return () => clearInterval(poll);
 	});
 

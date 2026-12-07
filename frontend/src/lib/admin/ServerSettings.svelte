@@ -5,7 +5,7 @@
 	import { session } from '#lib/state/session.svelte.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 
-	interface Cfg { site_name: string; landing_enabled: boolean; signup_mode: 'closed' | 'approval' | 'open'; allow_git: boolean; allow_mail: boolean; allow_local_mail: boolean; allow_local_git_remotes: boolean; apps_access: 'off' | 'admins' | 'everyone' }
+	interface Cfg { site_name: string; landing_enabled: boolean; signup_mode: 'closed' | 'approval' | 'open'; allow_git: boolean; allow_mail: boolean; allow_local_mail: boolean; allow_local_git_remotes: boolean; allow_local_ai: boolean; apps_access: 'off' | 'admins' | 'everyone' }
 	let cfg = $state<Cfg | null>(null);
 	let name = $state('');
 
@@ -52,7 +52,7 @@
 			<Toggle checked={cfg.allow_git} label="Git hosting" onchange={(v) => save({ allow_git: v })} />
 		</div>
 		<div class="item">
-			<div><b>Apps</b><span>Who may create apps: programs that run on this server, each at its own address (<code>/&lt;name&gt;/</code>). An app runs code on the server, so give this only to people you trust. Needs the <code>apps</code> service in docker-compose.yml.</span></div>
+			<div><b>Apps</b><span>Who may create apps: programs that run on this server, each at its own address (<code>/&lt;name&gt;/</code>). An app runs code on the server and in the browser of whoever opens it, on Kern's own address, so it can act as that person: give this only to people you trust. Needs the <code>apps</code> service in docker-compose.yml.</span></div>
 			<div class="seg">
 				{#each [['off', 'Off'], ['admins', 'Administrators'], ['everyone', 'Everyone']] as [v, label] (v)}
 					<button class:on={cfg.apps_access === v} onclick={() => save({ apps_access: v as Cfg['apps_access'] })}>{label}</button>
@@ -70,6 +70,10 @@
 		<div class="item">
 			<div><b>Git mirrors and webhooks on the local network</b><span>Off: push mirrors and webhooks may only reach public addresses, so nobody can point Kern at machines on your private network. Turn on to mirror to or notify a server you run at home.</span></div>
 			<Toggle checked={cfg.allow_local_git_remotes} label="Local git remotes and webhooks" onchange={(v) => save({ allow_local_git_remotes: v })} />
+		</div>
+		<div class="item">
+			<div><b>AI models on the local network</b><span>On: people can point Intelligence at a model server on your network (Ollama, LM Studio). Off: AI addresses must be public, so nobody can use Kern to probe machines on your private network.</span></div>
+			<Toggle checked={cfg.allow_local_ai ?? true} label="Local AI model servers" onchange={(v) => save({ allow_local_ai: v })} />
 		</div>
 	</div>
 {:else}

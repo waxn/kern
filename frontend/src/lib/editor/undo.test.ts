@@ -35,6 +35,8 @@ describe('undo', () => {
 			{ id: 'a', parent: null, position: 1, type: 'paragraph', html: 'one!', collapsed: false, props: {} },
 			{ id: 'b', parent: null, position: 5, type: 'paragraph', html: 'two', collapsed: false, props: { noise: 1 } }
 		]);
+		// Props from the server are taken (another device may have changed them), history is kept.
+		expect(d.blocks.b.props).toEqual({ noise: 1 });
 		d.undo();
 		expect(d.blocks.a.html).toBe('one');
 	});

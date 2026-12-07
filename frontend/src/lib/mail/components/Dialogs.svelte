@@ -461,7 +461,6 @@
   h2 { font-size: 22px; margin: 0; }
   h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); margin: 0 0 8px; }
   p { margin: 6px 0 12px; }
-  .small { font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
   fieldset { border: 0; padding: 0; margin: 8px 0 4px; display: grid; gap: 6px; }
   legend { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
   .opt { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }

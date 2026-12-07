@@ -8,6 +8,13 @@
 	const BULLETS = ['•', '◦', '∙'];
 	let kids = $derived(blocks.filter((b) => (b.parent ?? null) === parent).sort((a, b) => a.position - b.position));
 
+	// Code is stored as escaped plain text: show it as text, so markup in it can never run.
+	function codeText(html: string): string {
+		const t = document.createElement('textarea');
+		t.innerHTML = html ?? '';
+		return t.value;
+	}
+
 	function math(node: HTMLElement, _v: string) {
 		renderMath(node);
 		return { update() { renderMath(node); } };
@@ -23,12 +30,12 @@
 			{:else if b.type === 'todo'}<span class="mk">{b.props.checked ? '☑' : '☐'}</span>
 			{:else if b.type === 'callout'}<span class="mk">{b.props.icon ?? '💡'}</span>{/if}
 			{#if b.type === 'divider'}<hr />
-			{:else if b.type === 'code'}<pre>{@html b.html}</pre>
+			{:else if b.type === 'code'}<pre>{codeText(b.html)}</pre>
 			{:else if b.type === 'equation'}<code class="tex">{b.props.tex}</code>
 			{:else if b.type === 'image' && b.props.url}<img src={b.props.url} alt="" />
 			{:else if ['video', 'audio', 'file', 'bookmark'].includes(b.type)}<span class="faint">[{b.type}: {b.props.name || b.props.title || b.props.url || 'empty'}]</span>
 			{:else if b.type === 'table'}
-				<table>{#each b.props.rows ?? [] as r, ri (ri)}<tr>{#each r as c, ci (ci)}<td class="rt">{@html c}</td>{/each}</tr>{/each}</table>
+				<table><tbody>{#each b.props.rows ?? [] as r, ri (ri)}<tr>{#each r as c, ci (ci)}<td class="rt">{@html c}</td>{/each}</tr>{/each}</tbody></table>
 			{:else if b.type === 'embed' || b.type === 'database'}<span class="faint">[{b.type === 'embed' ? 'embedded content' : 'database view'}]</span>
 			{:else}<div class="rt txt" use:math={b.html}>{@html b.html || '&nbsp;'}</div>{/if}
 		</div>

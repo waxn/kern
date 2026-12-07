@@ -12,13 +12,28 @@ export function escapeHtml(s: string): string {
 	return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number) {
+export function debounce<A extends unknown[], R = void>(fn: (...args: A) => R, ms: number) {
 	let t: ReturnType<typeof setTimeout> | undefined;
+	let pending: A | null = null;
 	const wrapped = (...args: A) => {
 		clearTimeout(t);
-		t = setTimeout(() => fn(...args), ms);
+		pending = args;
+		t = setTimeout(() => {
+			pending = null;
+			fn(...args);
+		}, ms);
 	};
-	wrapped.cancel = () => clearTimeout(t);
+	wrapped.cancel = () => {
+		clearTimeout(t);
+		pending = null;
+	};
+	/** Run a call that is still waiting now (returns its result), or nothing when none is. */
+	wrapped.flush = (): R | undefined => {
+		if (!pending) return undefined;
+		const args = pending;
+		wrapped.cancel();
+		return fn(...args);
+	};
 	return wrapped;
 }
 

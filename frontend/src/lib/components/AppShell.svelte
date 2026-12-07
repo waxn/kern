@@ -114,6 +114,8 @@
 				: ui.searchOpen ? (ui.searchOpen = false) : ui.openSearch();
 		if (is('search') && !(combo === 'Mod+K' && hasTextSelection())) return run(toggleSearch);
 		if (combo === 'Mod+P') return run(toggleSearch);
+		// On a Mac, Option+letter types a character (Option+N is ñ, Option+] a quote): leave those to the text field.
+		if (inText && e.altKey && !e.metaKey && !e.ctrlKey && /Mac|iPhone|iPad/.test(navigator.platform)) return;
 		// Works while typing too: it is meant to be summoned from inside a page.
 		if (is('intelligence')) return run(() => (ai.popupOpen = !ai.popupOpen));
 		if (is('toggleSidebar')) return run(() => (prefs.sidebarOpen = !prefs.sidebarOpen));

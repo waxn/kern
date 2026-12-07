@@ -149,7 +149,7 @@
 		<p class="sub">This takes a minute. You will create the administrator account and decide who can use this server.</p>
 		<label>
 			<span><KeyRound size={13} /> Setup code</span>
-			<input class="input mono" bind:value={code} placeholder="XXXXXXXX" autocomplete="off" spellcheck="false" autocapitalize="characters" maxlength="40" autofocus onkeydown={(e) => e.key === 'Enter' && canNext && next()} />
+			<input class="input mono" bind:value={code} placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" autocapitalize="characters" maxlength="40" autofocus onkeydown={(e) => e.key === 'Enter' && canNext && next()} />
 			<small>Proves you control this server. Find it with <code>docker compose logs backend</code> — it is printed in a box near the start.</small>
 		</label>
 	{:else if step === 1}

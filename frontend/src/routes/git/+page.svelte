@@ -193,10 +193,6 @@
 	.ptext { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; font-size: 13px; }
 	.prow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 	.prow .input { width: 200px; }
-	.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
-	.seg button { padding: 3px 9px; border-radius: 4px; color: var(--text-2); font-size: 12.5px; }
-	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
-	.seg button:disabled { opacity: 0.45; }
 	.create { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr) auto; gap: 10px 12px; align-items: end; }
 	.create label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 550; color: var(--text-2); }
 	.create em { font-style: normal; font-weight: 400; }

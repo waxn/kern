@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Check, KeyRound, Plus, ShieldCheck, Trash2, UserX } from '@lucide/svelte';
+	import { Check, KeyRound, LogOut, Plus, ShieldCheck, Trash2, UserX } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import { session, type User } from '#lib/state/session.svelte.ts';
@@ -51,6 +51,16 @@
 		if (!pw) return;
 		await patch(u, { password: pw });
 		ui.toast(`Password changed for ${u.username}. They were signed out everywhere.`);
+	}
+
+	async function signOutEverywhere(u: Row) {
+		try {
+			const r = await api.post<{ signed_out: number }>(`/admin/users/${u.id}/sign-out`);
+			const n = r?.signed_out ?? 0;
+			ui.toast(n ? `${u.username} was signed out of ${n} ${n === 1 ? 'device' : 'devices'}.` : `${u.username} was not signed in anywhere.`);
+		} catch (err) {
+			ui.error(err);
+		}
 	}
 
 	async function remove(u: Row) {
@@ -110,11 +120,12 @@
 				<span>{u.email || 'no email'} · {fileSize(u.storage_bytes)} · {u.last_login ? 'last seen ' + fullDate(u.last_login) : 'never signed in'}</span>
 			</div>
 			<div class="acts">
-				<button class="icon-btn" title="Set a new password" onclick={() => resetPassword(u)}><KeyRound size={14} /></button>
+				<button class="icon-btn" title="Set a new password" aria-label="Set a new password" onclick={() => resetPassword(u)}><KeyRound size={14} /></button>
+				<button class="icon-btn" title={u.id === me.id ? 'Sign out my other devices' : 'Sign out everywhere'} aria-label="Sign out everywhere" onclick={() => signOutEverywhere(u)}><LogOut size={14} /></button>
 				{#if u.id !== me.id}
-					<button class="icon-btn" title={u.is_admin ? 'Remove administrator rights' : 'Make administrator'} class:on={u.is_admin} onclick={() => patch(u, { is_admin: !u.is_admin })}><ShieldCheck size={14} /></button>
-					<button class="icon-btn" title={u.is_active ? 'Disable account' : 'Enable account'} onclick={() => patch(u, { is_active: !u.is_active })}><UserX size={14} /></button>
-					<button class="icon-btn danger" title="Delete account and data" onclick={() => remove(u)}><Trash2 size={14} /></button>
+					<button class="icon-btn" title={u.is_admin ? 'Remove administrator rights' : 'Make administrator'} aria-label={u.is_admin ? 'Remove administrator rights' : 'Make administrator'} class:on={u.is_admin} onclick={() => patch(u, { is_admin: !u.is_admin })}><ShieldCheck size={14} /></button>
+					<button class="icon-btn" title={u.is_active ? 'Disable account' : 'Enable account'} aria-label={u.is_active ? 'Disable account' : 'Enable account'} onclick={() => patch(u, { is_active: !u.is_active })}><UserX size={14} /></button>
+					<button class="icon-btn danger" title="Delete account and data" aria-label="Delete account and data" onclick={() => remove(u)}><Trash2 size={14} /></button>
 				{/if}
 			</div>
 		</div>

@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import AppShell from '#lib/components/AppShell.svelte';
+	import { safeNext } from '#lib/state/session.svelte.ts';
 	import AuthForm from '#lib/auth/AuthForm.svelte';
 	import Setup from '#lib/auth/Setup.svelte';
 	import Landing from '#lib/landing/Landing.svelte';
@@ -66,8 +67,8 @@
 		if (view !== 'app' || (path !== '/login' && path !== '/signup')) return;
 		// Sent here by an app (/<slug>/…) that needs a Kern sign-in: go back to it with a full page load,
 		// since the app is not part of this page.
-		const next = page.url.searchParams.get('next');
-		if (next && /^\/[^/\\]/.test(next) && !/^\/(login|signup)\b/.test(next)) window.location.replace(next);
+		const next = safeNext(page.url.searchParams.get('next'));
+		if (next) window.location.replace(next);
 		else goto('/', { replaceState: true });
 	});
 </script>

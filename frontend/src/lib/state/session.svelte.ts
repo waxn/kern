@@ -104,6 +104,23 @@ export function finishRestore(site: Site) {
 	enter(site);
 }
 
+/**
+ * A `?next=` target that is safe to go to after signing in: a path on this site (never another
+ * host, however it is spelled), and not the sign-in pages themselves. Null otherwise.
+ */
+export function safeNext(next: string | null | undefined): string | null {
+	if (!next || !next.startsWith('/') || /[\\\x00-\x1f]/.test(next)) return null;
+	let url: URL;
+	try {
+		url = new URL(next, location.origin);
+	} catch {
+		return null;
+	}
+	if (url.origin !== location.origin || url.pathname.startsWith('//')) return null;
+	if (/^\/(login|signup)(\/|$)/.test(url.pathname)) return null;
+	return url.pathname + url.search + url.hash;
+}
+
 /** Start the app fresh as this user (a reload resets every in-memory store). */
 function enter(site: Site) {
 	session.site = site;
@@ -111,7 +128,8 @@ function enter(site: Site) {
 	const next = String(site.user!.id);
 	const go = () => {
 		safe(() => localStorage.setItem(UID_KEY, next));
-		const target = location.pathname === '/login' || location.pathname === '/signup' ? '/' : location.pathname + location.search;
+		const onSignIn = location.pathname === '/login' || location.pathname === '/signup';
+		const target = onSignIn ? safeNext(new URLSearchParams(location.search).get('next')) ?? '/' : location.pathname + location.search;
 		location.replace(target);
 	};
 	if (last && last !== next) wipeLocal().then(go);
@@ -122,16 +140,38 @@ let leaving = false;
 export async function logout() {
 	if (leaving) return;
 	leaving = true;
+	// Save what is still waiting first: signing out wipes this browser's offline copies.
+	let saved = true;
 	try {
-		const { flushAll } = await import('#lib/editor/doc.svelte.ts');
-		await flushAll(true);
+		const { flushAll, anyUnsaved } = await import('#lib/editor/doc.svelte.ts');
+		saved = (await flushAll()) && !anyUnsaved();
 	} catch {
 		/* nothing pending */
+	}
+	if (!saved) {
+		const { ui } = await import('#lib/state/ui.svelte.ts');
+		const go = await ui.confirm({
+			title: 'Sign out with unsaved changes?',
+			message: 'Some edits could not be saved to the server yet. Signing out deletes them from this browser.',
+			confirmLabel: 'Sign out anyway',
+			danger: true
+		});
+		if (!go) {
+			leaving = false;
+			return;
+		}
 	}
 	try {
 		await api.post('/auth/logout');
 	} catch (e) {
 		if (!(e instanceof ApiError)) throw e;
+		if (e.status === 0) {
+			// Offline: the server still has this session, and the edits kept on this device are the only copy.
+			leaving = false;
+			const { ui } = await import('#lib/state/ui.svelte.ts');
+			ui.toast('Cannot reach the server, so you are still signed in. Try again when you are back online.', { kind: 'error' });
+			return;
+		}
 	}
 	await wipeLocal();
 	location.replace('/');

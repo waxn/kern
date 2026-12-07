@@ -54,9 +54,10 @@
 		]);
 	}
 
-	const saveTitle = debounce((title: string) => {
-		api.patch(`/documents/${id}`, { title }).catch((e) => ui.error(e));
-	}, 400);
+	const saveTitle = debounce(
+		(title: string) => api.patch(`/documents/${id}`, { title }).catch((e) => ui.error(e)),
+		400
+	);
 
 	// Keep the heading in step with renames made elsewhere (sidebar, other tab).
 	$effect(() => {
@@ -123,9 +124,10 @@
 	});
 
 	onMount(() => () => {
-		saveTitle.cancel();
+		// A title typed just before leaving is saved first, so the page is not taken for an empty one.
+		const titleSaved = saveTitle.flush();
 		// Leaving a page nothing was typed into: don't keep it.
-		doc.flush().then(async () => {
+		Promise.all([titleSaved, doc.flush()]).then(async () => {
 			if (!ws.docs[id]?.empty) return;
 			try {
 				const r = await api.post<{ discarded: boolean }>(`/documents/${id}/discard`);

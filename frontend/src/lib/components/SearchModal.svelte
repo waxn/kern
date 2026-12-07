@@ -33,6 +33,8 @@
 	let list = $state<HTMLElement>();
 	let seq = 0;
 	let timer: ReturnType<typeof setTimeout>;
+	/** The query and kind the rows on screen belong to. */
+	let shownFor = '';
 
 	$effect(() => {
 		if (ui.searchOpen) {
@@ -109,6 +111,7 @@
 			if (k === 'all' || k === 'doc')
 				out.push({ key: 'create', type: 'create', group: 'Actions', title: `Create page “${escapeHtml(query)}”`, query });
 			rows = out;
+			shownFor = query + '\n' + k;
 			counts = res.counts;
 			sel = 0;
 		} catch (e) {
@@ -152,14 +155,26 @@
 	}
 
 	function key(e: KeyboardEvent) {
-		if (e.key === 'Escape') close();
-		else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+		if (e.key === 'Escape') {
+			e.preventDefault(); // handled: the app's own Escape (leave focus mode) must not fire too
+			close();
+		} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 			e.preventDefault();
 			if (!rows.length) return;
 			sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
 			queueMicrotask(() => list?.querySelector('.row.active')?.scrollIntoView({ block: 'nearest' }));
 		} else if (e.key === 'Enter') {
 			e.preventDefault();
+			const query = q.trim();
+			if (query && shownFor !== query + '\n' + kind) {
+				// Results for what was typed have not arrived yet: fetch them now and open the best match.
+				clearTimeout(timer);
+				const k = kind;
+				run(query, k).then(() => {
+					if (shownFor === query + '\n' + k && rows.length) choose(rows[0], e);
+				});
+				return;
+			}
 			choose(rows[sel], e);
 		} else if (e.key === 'Tab') {
 			e.preventDefault();

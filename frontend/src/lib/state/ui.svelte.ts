@@ -69,6 +69,8 @@ class UI {
 	}
 
 	confirm(options: ConfirmOptions): Promise<boolean> {
+		// A dialog already open is answered "no" rather than left waiting forever.
+		this.confirmState?.resolve(false);
 		return new Promise((resolve) => {
 			this.confirmState = { ...options, resolve };
 		});

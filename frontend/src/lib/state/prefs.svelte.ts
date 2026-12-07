@@ -128,8 +128,11 @@ export function persistPrefs() {
 
 export async function loadRemotePrefs() {
 	try {
-		const all = await api.get<{ prefs?: Partial<Prefs> }>('/settings');
+		const all = await api.get<{ prefs?: Partial<Prefs>; timezone?: string }>('/settings');
 		if (all.prefs) for (const k of SYNCED) if (k in all.prefs) (prefs as any)[k] = all.prefs[k];
+		// The server works out "today" (task ticks, today() in formulas, the agenda) in this time zone.
+		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		if (tz && all.timezone !== tz) api.patch('/settings', { timezone: tz }).catch(() => {});
 	} catch {
 		/* keep local */
 	}

@@ -134,8 +134,10 @@
 
 	async function refresh() {
 		if (!detail) return;
+		const id = detail.id;
 		try {
-			const d = await api.get<Detail>('/web/' + detail.id);
+			const d = await api.get<Detail>('/web/' + id);
+			if (detail?.id !== id) return; // another bookmark was opened meanwhile
 			const was = detail.video_status;
 			detail = { ...detail, video_status: d.video_status, video_progress: d.video_progress, video_url: d.video_url, error_message: d.error_message, duration: d.duration };
 			if (d.video_status !== 'downloading') {
