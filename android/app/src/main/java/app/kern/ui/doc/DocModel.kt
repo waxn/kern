@@ -14,11 +14,16 @@ import app.kern.data.Block
 import app.kern.data.DocPayload
 import app.kern.data.Html
 import app.kern.ui.Workspace
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -52,6 +57,8 @@ class DocModel(private val ws: Workspace, val docId: String) : ViewModel() {
     private var version: String? = null
     private var saveJob: Job? = null
     private var titleJob: Job? = null
+    /** A title typed but not yet confirmed saved; onCleared sends it if leaving cut the debounce short. */
+    private var pendingTitle: String? = null
     private val mutex = Mutex()
 
     init { load() }
@@ -411,10 +418,12 @@ class DocModel(private val ws: Workspace, val docId: String) : ViewModel() {
 
     fun editTitle(t: String) {
         title = t
+        pendingTitle = t
         titleJob?.cancel()
         titleJob = viewModelScope.launch {
             delay(600)
             runCatching { ws.patchLocal(ws.kern.updateDoc(docId, "title" to t)) }
+                .onSuccess { if (pendingTitle == t) pendingTitle = null }
                 .onFailure { status = "Title not saved" }
         }
     }
@@ -440,7 +449,15 @@ class DocModel(private val ws: Workspace, val docId: String) : ViewModel() {
         }
     }
 
-    suspend fun flush(): Unit = mutex.withLock {
+    /**
+     * Saves what changed. Once started, a save runs to the end even if its caller is cancelled (typing
+     * again restarts the debounce in [scheduleSave]): flushLocked takes ids out of [dirty] before the
+     * request, and the server may apply a request whose answer we stopped waiting for, so a cancelled
+     * save would drop edits or leave a stale [version] that turns the next save into a false conflict.
+     */
+    suspend fun flush(): Unit = withContext(NonCancellable) { flushLocked() }
+
+    private suspend fun flushLocked(): Unit = mutex.withLock {
         if (dirty.isEmpty() && deleted.isEmpty()) { status = ""; return@withLock }
         status = "Saving…"
         val ids = dirty.toList(); dirty.clear()
@@ -470,6 +487,11 @@ class DocModel(private val ws: Workspace, val docId: String) : ViewModel() {
                 status = if (e.status == 0) "Offline — will retry" else "Not saved: ${e.message}"
                 saveJob = viewModelScope.launch { delay(5000); flush() }
             }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            dirty += ids; deleted += dels
+            status = "Not saved: ${e.message}"
+            saveJob = viewModelScope.launch { delay(5000); flush() }
         }
     }
 
@@ -480,8 +502,17 @@ class DocModel(private val ws: Workspace, val docId: String) : ViewModel() {
             val ids = dirty.toList(); val dels = deleted.toList()
             for (id in ids) { val e = edits[id]; val b = blocks[id]; if (e != null && b != null) blocks[id] = b.copy(html = toHtml(b, e.text.removePrefix(SENTINEL))) }
             val ups = ids.mapNotNull { blocks[it] }
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            CoroutineScope(Dispatchers.IO).launch {
                 runCatching { ws.kern.syncBlocks(docId, ups, dels, null) }
+            }
+        }
+        // A title typed less than the debounce before leaving: viewModelScope is already cancelled here.
+        pendingTitle?.let { t ->
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching {
+                    val d = ws.kern.updateDoc(docId, "title" to t)
+                    withContext(Dispatchers.Main) { ws.patchLocal(d) }
+                }
             }
         }
         super.onCleared()

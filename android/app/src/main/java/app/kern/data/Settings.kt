@@ -32,6 +32,11 @@ class Settings(context: Context) {
         get() = p.getInt("notify_hour", 8)
         set(v) = p.edit().putInt("notify_hour", v.coerceIn(0, 23)).apply()
 
+    /** The Android 13+ notification permission was asked for once already (asked once per install, not on every start). */
+    var notifyAsked: Boolean
+        get() = p.getBoolean("notify_asked", false)
+        set(v) = p.edit().putBoolean("notify_asked", v).apply()
+
     /** Minutes between flashcard reminders while cards are due; 0 = once a day. */
     var cardsEveryMin: Int
         get() = p.getInt("cards_every", 90)

@@ -42,17 +42,21 @@ shorter holds by itself.
 Releases must always be signed with the same key, or Android (and Obtainium) refuses to update
 an installed app. CI reads it from four repository secrets: `KERN_KEYSTORE_B64` (the keystore,
 base64), `KERN_KEYSTORE_PASSWORD`, `KERN_KEY_ALIAS` and `KERN_KEY_PASSWORD`. Local builds, and
-builds without those secrets, fall back to the debug key, which installs fine but can't update
-an app signed with the real key. Keep a backup of the keystore: lose it and everyone has to
+builds without those secrets (forks, and pull requests, which never get the key), fall back to
+the debug key, which installs fine but can't update an app signed with the real key. Keep a backup of the keystore: lose it and everyone has to
 uninstall and reinstall.
 
 GitHub Actions (`.github/workflows/android.yml`) runs the tests and builds both APKs on every
 push to `main` that touches `android/`; download them from the run's **kern-android** artifact.
-Push a tag such as `android-v1.0` to also attach the APKs to a GitHub release.
+Push a tag such as `android-v1.21` (the `versionName` in `app/build.gradle.kts`; the APK names
+come from the tag) to also attach the APKs to a GitHub release.
 
-Install on a phone with `adb install app/build/outputs/apk/release/app-release.apk`, then
-enter the address you open Kern at (for example `http://192.168.1.20:8420`). Plain HTTP is
-allowed because Kern is usually self-hosted on a home network; use HTTPS when it is exposed.
+Install on a phone with `adb install app/build/outputs/apk/kern/release/app-kern-release.apk`
+(Kern Mail: `app/build/outputs/apk/mail/release/app-mail-release.apk`), then enter the address
+you open Kern at (for example `http://192.168.1.20:8420`). An address typed without `http://` or
+`https://` gets HTTPS, except a home-network one (an IP address, `localhost`, a name without dots,
+or one ending in `.local`, `.lan` or `.home.arpa`), which gets HTTP. Plain HTTP is allowed because
+Kern is usually self-hosted on a home network; use HTTPS when it is exposed.
 
 ## What's in it
 

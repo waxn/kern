@@ -151,7 +151,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             val today = LocalDate.now()
             val day = today.toString()
             val hour = LocalTime.now().hour
-            if (hour < s.notifyHour || hour >= s.quietHour) return
+            // The window may run past midnight (start 20, quiet after 2); equal hours mean no window.
+            val inWindow = if (s.notifyHour <= s.quietHour) hour >= s.notifyHour && hour < s.quietHour
+                else hour >= s.notifyHour || hour < s.quietHour
+            if (!inWindow) return
             if (today.dayOfWeek.value !in s.reminderDays) return
             if (s.notifyTasks && !s.sentToday("tasks", day)) {
                 val due = s.cachedTasks.filter { t ->

@@ -243,7 +243,7 @@ private fun SavedPage(ws: Workspace, url: String) {
         AndroidView(factory = { c ->
             val cm = CookieManager.getInstance()
             ws.kern.api.cookieJar.loadForRequest(okhttp3.HttpUrl.Builder().scheme(if (url.startsWith("https")) "https" else "http").host(android.net.Uri.parse(url).host ?: "localhost").build())
-                .forEach { cm.setCookie(ws.kern.api.base, "${it.name}=${it.value}") }
+                .forEach { cm.setCookie(ws.kern.api.base, it.toString()) } // with its HttpOnly, Secure and path, as the server set it
             WebView(c).apply {
                 settings.javaScriptEnabled = false
                 settings.loadWithOverviewMode = true
@@ -252,7 +252,7 @@ private fun SavedPage(ws: Workspace, url: String) {
                 settings.displayZoomControls = false
                 loadUrl(url, mapOf("X-Kern" to "1"))
             }
-        }, modifier = Modifier.fillMaxSize())
+        }, modifier = Modifier.fillMaxSize(), onRelease = { it.stopLoading(); it.destroy() })
     }
 }
 

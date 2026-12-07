@@ -65,21 +65,25 @@ class Workspace(application: Application) : AndroidViewModel(application) {
         refresh()
     }
 
+    /** Both ways out (Sign out, and a 401 when the session ended elsewhere) leave nothing of the account behind. */
     private fun onSignedOut() {
         if (_session.value is Session.SignedOut) return
         app.kern.notify.Notifications.clearMail(getApplication())
         settings.clearAccount()
         app.kern.notify.MailPushService.sync(getApplication())
+        SyncWorker.cancel(getApplication())
+        a.api.cookieJar.clear()
+        // The session copied into the WebViews (saved pages, app previews). getInstance() throws while the WebView provider updates.
+        runCatching { android.webkit.CookieManager.getInstance().removeAllCookies(null) }
         _session.value = Session.SignedOut
         _tree.value = emptyList()
         _treeLoaded.value = false
+        viewModelScope.launch { app.kern.widget.Widgets.updateAll(getApplication()) }
     }
 
     fun logout() = viewModelScope.launch {
         kern.logout()
-        SyncWorker.cancel(getApplication())
         onSignedOut()
-        app.kern.widget.Widgets.updateAll(getApplication())
     }
 
     fun refresh() = viewModelScope.launch {

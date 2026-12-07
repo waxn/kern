@@ -70,7 +70,15 @@ fun LoginScreen(ws: Workspace) {
     fun connect() = scope.launch {
         var url = server.trim().trimEnd('/')
         if (url.isEmpty()) { error = "Enter the address you open Kern at in a browser."; return@launch }
-        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            // No scheme typed: HTTPS, so the password never goes out in clear to a public host (a redirect
+            // to https would also turn the sign-in POST into a GET). Plain HTTP only for the home network.
+            val host = url.substringBefore('/').substringBefore(':').lowercase()
+            // A single-label name ("nas", "localhost") can only be on the local network.
+            val local = url.startsWith("[") || !host.contains('.') || host.matches(Regex("[0-9.]+")) ||
+                host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home.arpa")
+            url = (if (local) "http://" else "https://") + url
+        }
         server = url
         busy = true; error = null
         ws.settings.serverUrl = url

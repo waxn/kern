@@ -129,11 +129,14 @@ private fun MailSignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host:
     val n = remember(nav) { Nav(nav) { r -> if (mailRoute(r)) false else { openInKern(ctx, r); true } } }
     val pending by launch.collectAsState()
 
-    // Notifications need permission on Android 13+; instant push starts once it's granted.
+    // Notifications need permission on Android 13+; instant push starts once it's granted. Asked once
+    // ever: after that, turning on instant notifications in Settings leads to Android's settings.
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { MailPushService.sync(ctx) }
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33 && !Notifications.allowed(ctx)) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        else MailPushService.sync(ctx)
+        if (Build.VERSION.SDK_INT >= 33 && !Notifications.allowed(ctx) && !ws.settings.notifyAsked) {
+            ws.settings.notifyAsked = true
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else MailPushService.sync(ctx)
     }
 
     LaunchedEffect(pending) {
@@ -166,10 +169,10 @@ private fun MailSignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host:
                 navArgument("view") { type = NavType.StringType; nullable = true; defaultValue = null },
             )) { MailScreen(ws, n, it.arguments?.getString("view"), standalone = true) }
             composable("mail") { MailScreen(ws, n, null, standalone = true) }
-            composable("mail/thread/{id}") { MailThreadScreen(ws, n, it.arguments!!.getString("id")!!.toLong()) }
+            composable("mail/thread/{id}") { MailThreadScreen(ws, n, it.arguments?.getString("id")?.toLongOrNull() ?: return@composable) }
             composable("mail/packages") { MailPackagesScreen(ws, n) }
             composable("mail/contacts") { MailContactsScreen(ws, n) }
-            composable("mail/contact/{id}") { MailContactScreen(ws, n, it.arguments!!.getString("id")!!.toLong()) }
+            composable("mail/contact/{id}") { MailContactScreen(ws, n, it.arguments?.getString("id")?.toLongOrNull() ?: return@composable) }
             composable("mail/compose?msg={msg}&mode={mode}&draft={draft}&to={to}", arguments = listOf(
                 navArgument("msg") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("mode") { type = NavType.StringType; nullable = true; defaultValue = null },
@@ -218,6 +221,10 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
             Text("NOTIFICATIONS", style = MaterialTheme.typography.labelSmall, color = k.text3, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp))
             row("Instant notifications", "New mail shows up within seconds. Keeps one connection to your Kern server open; Android shows a quiet notice for it, which you can hide.", push) {
                 push = it; s.mailPush = it; MailPushService.sync(ctx)
+                // Notifications blocked (the one-time prompt was declined): only Android's settings can allow them now.
+                if (it && !Notifications.allowed(ctx)) runCatching {
+                    ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                }
             }
             row("Show sender and subject", "On the lock screen notifications only ever say “New mail”.", details) { details = it; s.mailShowDetails = it }
             row("Only Primary mail", "Promotions, Social, Updates and Forums won’t notify you. Turn off to be told about everything in the Inbox.", primaryOnly) {

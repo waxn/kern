@@ -117,7 +117,8 @@ class MailPushService : Service() {
                 fail(wait, started)
                 pause(backoff)
                 backoff = (backoff * 2).coerceAtMost(300_000L)
-            } catch (e: IOException) {
+            } catch (e: Exception) {
+                // IO errors, and anything else (an unreadable answer is already an ApiError): back off, never crash the service.
                 fail(wait, started)
                 pause(backoff)
                 backoff = (backoff * 2).coerceAtMost(300_000L)
@@ -198,7 +199,8 @@ class MailPushService : Service() {
                 }
             })
         }
-        return KernJson.decodeFromString<MailChanges>(text)
+        if (text.isBlank()) throw ApiError(0, "The server sent an empty answer.") // "{}" would reset the feed position to 0
+        return api.decode<MailChanges>(text)
     }
 
     companion object {

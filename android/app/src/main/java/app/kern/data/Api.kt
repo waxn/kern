@@ -56,7 +56,7 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
         for (c in cookies) {
             if (c.expiresAt < System.currentTimeMillis()) this.cookies.remove(key(c)) else this.cookies[key(c)] = c
         }
-        persist(url)
+        persist()
     }
 
     @Synchronized
@@ -66,9 +66,15 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
         return cookies.values.filter { it.matches(url) }
     }
 
-    private fun persist(url: HttpUrl) {
-        val base = "${url.scheme}://${url.host}"
-        prefs.edit().putStringSet("cookies", cookies.values.filter { it.persistent }.map { "$base\u0001$it" }.toSet()).apply()
+    /**
+     * Each cookie is stored under its own host (not the host of whichever response came last), so after a
+     * restart it is re-read for the server that set it, and a Secure one under https so it isn't dropped.
+     */
+    private fun persist() {
+        prefs.edit().putStringSet("cookies", cookies.values.filter { it.persistent }.map {
+            val host = if (':' in it.domain) "[${it.domain}]" else it.domain // an IPv6 address
+            "${if (it.secure) "https" else "http"}://$host\u0001$it"
+        }.toSet()).apply()
     }
 
     @Synchronized
@@ -76,9 +82,6 @@ class PersistentCookieJar(private val prefs: SharedPreferences) : CookieJar {
         cookies.clear()
         prefs.edit().remove("cookies").apply()
     }
-
-    @Synchronized
-    fun hasSession() = cookies.values.any { it.name == "kern_sid" && it.expiresAt > System.currentTimeMillis() }
 }
 
 class Api(context: Context, private val settings: Settings) {
@@ -113,13 +116,14 @@ class Api(context: Context, private val settings: Settings) {
 
     suspend fun raw(method: String, path: String, body: RequestBody? = null): String = withContext(Dispatchers.IO) {
         if (base.isBlank()) throw ApiError(0, "Set your server address first.")
-        val req = Request.Builder()
-            .url(base + "/api" + path)
-            .header("X-Kern", "1")
-            .header("Accept", "application/json")
-            .method(method, body ?: if (method == "GET" || method == "DELETE") null else "{}".toRequestBody(JSON))
-            .build()
         val res = try {
+            // Built inside the try: a malformed server address makes url() throw IllegalArgumentException.
+            val req = Request.Builder()
+                .url(base + "/api" + path)
+                .header("X-Kern", "1")
+                .header("Accept", "application/json")
+                .method(method, body ?: if (method == "GET" || method == "DELETE") null else "{}".toRequestBody(JSON))
+                .build()
             http.newCall(req).execute()
         } catch (e: IOException) {
             throw ApiError(0, "Cannot reach the server.")
@@ -138,15 +142,30 @@ class Api(context: Context, private val settings: Settings) {
         }
     }
 
-    suspend inline fun <reified T> get(path: String): T = KernJson.decodeFromString(raw("GET", path))
+    // A blank answer to a read is never real (every model has defaults, so "{}" would read as "signed out" or "nothing new").
+    suspend inline fun <reified T> get(path: String): T {
+        val text = raw("GET", path)
+        if (text.isBlank()) throw ApiError(0, "The server sent an empty answer.")
+        return decode(text)
+    }
     suspend inline fun <reified T> post(path: String, body: JsonElement? = null): T =
         decode(raw("POST", path, (body ?: JsonObject(emptyMap())).toString().toRequestBody(JSON)))
     suspend inline fun <reified T> patch(path: String, body: JsonElement): T = decode(raw("PATCH", path, body.toString().toRequestBody(JSON)))
     suspend inline fun <reified T> put(path: String, body: JsonElement): T = decode(raw("PUT", path, body.toString().toRequestBody(JSON)))
     suspend fun delete(path: String) { raw("DELETE", path) }
 
+    /**
+     * Every successful answer is read here. One that isn't the JSON we expect (a Wi-Fi login page or an
+     * SSO proxy's sign-in page arriving as 200 text/html) becomes ApiError(0), the same "offline, retry"
+     * path as an unreachable server, instead of a SerializationException that would crash the caller.
+     */
     inline fun <reified T> decode(text: String): T =
-        if (T::class == Unit::class) Unit as T else KernJson.decodeFromString(text.ifBlank { "{}" })
+        if (T::class == Unit::class) Unit as T
+        else try {
+            KernJson.decodeFromString<T>(text.ifBlank { "{}" })
+        } catch (e: IllegalArgumentException) { // SerializationException is an IllegalArgumentException
+            throw ApiError(0, "The server's answer couldn't be read (a Wi-Fi login page or a proxy?).")
+        }
 
     /** A multipart body with one "file" part, as the server's uploads expect. */
     fun fileBody(name: String, mime: String, bytes: ByteArray): RequestBody = MultipartBody.Builder().setType(MultipartBody.FORM)

@@ -108,7 +108,9 @@ class Nav(val c: NavHostController, private val outside: (String) -> Boolean = {
     fun go(route: String) {
         if (outside(route)) return
         if (c.currentBackStackEntry?.let { e -> e.destination.route?.let { fill(it, e.arguments) } } == route) return
-        c.navigate(route)
+        // Routes also arrive from outside (notifications, widgets, other apps through MainActivity's
+        // exported intent): one this app doesn't have must not crash it.
+        try { c.navigate(route) } catch (e: IllegalArgumentException) { android.util.Log.w("Kern", "Unknown route: $route") }
     }
     private fun fill(pattern: String, args: android.os.Bundle?): String =
         Regex("\\{(\\w+)\\}").replace(pattern) { args?.getString(it.groupValues[1]) ?: "" }.replace(Regex("[?&]\\w+=(?=&|$)"), "")
@@ -167,10 +169,14 @@ private fun SignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host: Sna
     var share by remember { mutableStateOf<Launch.Share?>(null) }
     val ctx = LocalContext.current
 
-    // Ask once for notification permission (Android 13+), so reminders can be shown.
+    // Ask once for notification permission (Android 13+), so reminders can be shown. Only once ever:
+    // after that, Settings → Reminders leads to Android's notification settings.
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33 && !app.kern.notify.Notifications.allowed(ctx)) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= 33 && !app.kern.notify.Notifications.allowed(ctx) && !ws.settings.notifyAsked) {
+            ws.settings.notifyAsked = true
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     LaunchedEffect(pending) {
@@ -186,7 +192,7 @@ private fun SignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host: Sna
                 "new-task" -> n.go("tasks?add=1")
                 "new-bookmark" -> n.go("bookmarks?add=1")
                 "tasks" -> n.tab("tasks")
-                else -> if (r.startsWith("tasks?task=")) n.go(r) else n.go(r)
+                else -> n.go(r)
             }
         }
     }
@@ -236,10 +242,10 @@ private fun SignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host: Sna
             composable("mail?view={view}", arguments = listOf(
                 navArgument("view") { type = NavType.StringType; nullable = true; defaultValue = null },
             )) { app.kern.ui.screens.MailScreen(ws, n, it.arguments?.getString("view")) }
-            composable("mail/thread/{id}") { app.kern.ui.screens.MailThreadScreen(ws, n, it.arguments!!.getString("id")!!.toLong()) }
+            composable("mail/thread/{id}") { app.kern.ui.screens.MailThreadScreen(ws, n, it.arguments?.getString("id")?.toLongOrNull() ?: return@composable) }
             composable("mail/packages") { app.kern.ui.screens.MailPackagesScreen(ws, n) }
             composable("mail/contacts") { app.kern.ui.screens.MailContactsScreen(ws, n) }
-            composable("mail/contact/{id}") { app.kern.ui.screens.MailContactScreen(ws, n, it.arguments!!.getString("id")!!.toLong()) }
+            composable("mail/contact/{id}") { app.kern.ui.screens.MailContactScreen(ws, n, it.arguments?.getString("id")?.toLongOrNull() ?: return@composable) }
             composable("mail/compose?msg={msg}&mode={mode}&draft={draft}&to={to}", arguments = listOf(
                 navArgument("msg") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("mode") { type = NavType.StringType; nullable = true; defaultValue = null },
@@ -261,7 +267,7 @@ private fun SignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host: Sna
             composable("bookmarks?add={add}", arguments = listOf(
                 navArgument("add") { type = NavType.StringType; nullable = true; defaultValue = null },
             )) { BookmarksScreen(ws, n, it.arguments?.getString("add") != null) }
-            composable("bookmark/{id}") { BookmarkScreen(ws, n, it.arguments!!.getString("id")!!.toLong()) }
+            composable("bookmark/{id}") { BookmarkScreen(ws, n, it.arguments?.getString("id")?.toLongOrNull() ?: return@composable) }
             composable("tags") { TagsScreen(ws, n) }
             composable("tag/{id}") { TagScreen(ws, n, it.arguments!!.getString("id")!!) }
             composable("files") { FilesScreen(ws, n) }

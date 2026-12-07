@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -82,9 +83,15 @@ object Notifications {
     fun allowed(ctx: Context) = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+    /**
+     * PendingIntents that differ only in extras are one and the same to Android (FLAG_UPDATE_CURRENT then
+     * rewrites the extras of one already handed out), so each carries its route or task as data: an old
+     * notification's tap or button keeps acting on its own task. Explicit intents ignore data for delivery.
+     */
     fun openIntent(ctx: Context, route: String, code: Int): PendingIntent {
         val i = Intent(ctx, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
+            data = Uri.parse("kern-route:" + Uri.encode(route))
             putExtra(MainActivity.EXTRA_ROUTE, route)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -94,6 +101,7 @@ object Notifications {
     private fun actionIntent(ctx: Context, action: String, task: Task, code: Int): PendingIntent {
         val i = Intent(ctx, ActionReceiver::class.java).apply {
             this.action = action
+            data = Uri.parse("kern-task:" + Uri.encode(task.id))
             putExtra(ActionReceiver.EXTRA_TASK, task.id)
             putExtra(ActionReceiver.EXTRA_NOTIFICATION, task.id.hashCode())
         }
@@ -214,7 +222,8 @@ object Notifications {
     private fun mailAction(ctx: Context, action: String, thread: Long, code: Int): PendingIntent =
         PendingIntent.getBroadcast(
             ctx, code,
-            Intent(ctx, MailActionReceiver::class.java).setAction(action).putExtra(MailActionReceiver.EXTRA_THREAD, thread),
+            Intent(ctx, MailActionReceiver::class.java).setAction(action).setData(Uri.parse("kern-thread:$thread"))
+                .putExtra(MailActionReceiver.EXTRA_THREAD, thread),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
@@ -262,7 +271,7 @@ object Notifications {
                 if (code != null) {
                     b.addAction(0, "Copy code", PendingIntent.getBroadcast(
                         ctx, id + 3,
-                        Intent(ctx, MailActionReceiver::class.java).setAction(MailActionReceiver.ACTION_COPY_CODE)
+                        Intent(ctx, MailActionReceiver::class.java).setAction(MailActionReceiver.ACTION_COPY_CODE).setData(Uri.parse("kern-thread:${t.id}"))
                             .putExtra(MailActionReceiver.EXTRA_THREAD, t.id).putExtra(MailActionReceiver.EXTRA_CODE, code),
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                     ))
@@ -313,7 +322,8 @@ object Notifications {
      */
     fun showMailNews(ctx: Context, kind: String, key: Long, title: String, text: String, route: String) {
         if (!allowed(ctx)) return
-        val base = when (kind) { "package" -> 3_000_000; "snooze_wake" -> 4_000_000; else -> 5_000_000 }
+        // Above every mailId (2_000_000 + up to 999_999_999), so a large thread id can't replace one of these.
+        val base = when (kind) { "package" -> 1_100_000_000; "snooze_wake" -> 1_200_000_000; else -> 1_300_000_000 }
         val id = base + (key % 1_000_000).toInt()
         val n = NotificationCompat.Builder(ctx, CH_MAIL_NEWS)
             .setSmallIcon(R.drawable.ic_stat_mail)

@@ -1,6 +1,7 @@
 package app.kern
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -27,10 +28,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-        )
+        edgeToEdge()
         if (savedInstanceState == null) handle(intent)
         setContent {
             val theme by app.settings.theme.collectAsState()
@@ -40,6 +38,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The system bars' icons follow light/dark; read again when the system theme changes in place (configChanges uiMode). */
+    private fun edgeToEdge() = enableEdgeToEdge(
+        statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+    )
+
+    // Rotation, dark mode, font size and similar are handled in place (android:configChanges), so a
+    // half-written reply or page survives them; Compose recomposes with the new configuration.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        edgeToEdge()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
@@ -47,17 +58,18 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent?) {
         intent ?: return
-        launch.value = when {
+        // Any app can start this activity: a malformed extras bundle must not crash it.
+        launch.value = runCatching { when {
             intent.action == Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
                 Launch.Share(it, intent.getStringExtra(Intent.EXTRA_SUBJECT))
             }
-            intent.hasExtra(EXTRA_ROUTE) -> Launch.Route(intent.getStringExtra(EXTRA_ROUTE)!!)
+            intent.getStringExtra(EXTRA_ROUTE) != null -> Launch.Route(intent.getStringExtra(EXTRA_ROUTE)!!)
             intent.action == "app.kern.NEW_PAGE" -> Launch.Route("new-page")
             intent.action == "app.kern.NEW_TASK" -> Launch.Route("new-task")
             intent.action == "app.kern.REVIEW" -> Launch.Route("review")
             intent.action == "app.kern.SEARCH" -> Launch.Route("search")
             else -> launch.value
-        }
+        } }.getOrElse { launch.value }
     }
 
     companion object {

@@ -1631,7 +1631,9 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                 }
                 loadDataWithBaseURL(if (origin.isNotEmpty()) "$origin/" else null, page(zoom), "text/html", "utf-8", null)
             }
-        }, modifier = Modifier.fillMaxWidth().height(if (heightPx > 0) (heightPx / density).dp else 120.dp))
+        }, modifier = Modifier.fillMaxWidth().height(if (heightPx > 0) (heightPx / density).dp else 120.dp),
+            // Free the renderer when the message leaves the screen (a long conversation holds many).
+            onRelease = { it.stopLoading(); it.destroy() })
     }
 }
 

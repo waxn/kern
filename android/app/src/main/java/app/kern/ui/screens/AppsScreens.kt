@@ -357,7 +357,7 @@ private fun AppPreview(ws: Workspace, url: String, onOpen: () -> Unit) {
                 val cm = android.webkit.CookieManager.getInstance()
                 val host = android.net.Uri.parse(url).host ?: "localhost"
                 ws.kern.api.cookieJar.loadForRequest(okhttp3.HttpUrl.Builder().scheme(if (url.startsWith("https")) "https" else "http").host(host).build())
-                    .forEach { cm.setCookie(ws.kern.api.base, "${it.name}=${it.value}") }
+                    .forEach { cm.setCookie(ws.kern.api.base, it.toString()) } // HttpOnly kept: the app's scripts can't read the session
                 android.webkit.WebView(c).apply {
                     settings.javaScriptEnabled = true // the app is the person's own; it needs its scripts to draw anything
                     settings.allowFileAccess = false
@@ -371,7 +371,7 @@ private fun AppPreview(ws: Workspace, url: String, onOpen: () -> Unit) {
                     }
                     loadUrl(url, mapOf("X-Kern" to "1"))
                 }
-            }, modifier = Modifier.fillMaxSize())
+            }, modifier = Modifier.fillMaxSize(), onRelease = { it.stopLoading(); it.destroy() })
         }
         Box(Modifier.fillMaxSize().clickable(onClick = onOpen))
     }
