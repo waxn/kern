@@ -123,6 +123,14 @@
     e.stopPropagation();
     threadAction([t.id], action).catch(() => {});
   }
+  // The row's ⋮ menu (open on one row at a time): the actions that used to pop up on hover.
+  let rowMenu = $state(null);
+  // Copying a sign-in code also marks its conversation read: the code has been used.
+  function copyRowCode(t, e) {
+    e.stopPropagation();
+    copyCode(t.code, toast);
+    if (t.unread > 0) threadAction([t.id], 'read', { silent: true }).catch(() => {});
+  }
   const VIEW_ACTIONS = new Set(['read', 'unread', 'archive', 'trash', 'star', 'unstar', 'inbox']);
   function bulk(action, extra) {
     if (list.selectedAll && VIEW_ACTIONS.has(action)) {
@@ -416,6 +424,33 @@
               onclick={() => open(t)}></button>
       <span class="dot" aria-hidden="true"></span>
       <input type="checkbox" class="sel" checked={list.selected.has(t.id)} onclick={(e) => toggle(t, e)} aria-label="Select" />
+      <div class="rowmenu">
+        <button class="more" title="Actions" aria-label={`Actions for ${t.subject || '(no subject)'}`} aria-haspopup="menu" aria-expanded={rowMenu === t.id}
+                onpointerdown={(e) => e.stopPropagation()}
+                onclick={(e) => { e.stopPropagation(); rowMenu = rowMenu === t.id ? null : t.id; }}>
+          <Icon name="more" size={16} />
+        </button>
+        {#if rowMenu === t.id}
+          <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+          <div class="selscrim" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); rowMenu = null; }}></div>
+          <div class="menu rmenu" role="menu">
+            {#if role !== 'archive' && !isTrash}
+              <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'archive', e); }}>Archive</button>
+            {/if}
+            {#if role === 'snoozed'}
+              <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'unsnooze', e); }}>Unsnooze</button>
+            {:else if !isTrash}
+              <button role="menuitem" onclick={(e) => { e.stopPropagation(); rowMenu = null; ui.dialog = { type: 'snooze', ids: [t.id] }; }}>Snooze…</button>
+            {/if}
+            {#if !isTrash}
+              <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'trash', e); }}>Trash</button>
+            {/if}
+            <button role="menuitem" onclick={(e) => { e.stopPropagation(); rowMenu = null; threadAction([t.id], t.unread ? 'read' : 'unread', { silent: true }).catch(() => {}); }}>
+              {t.unread ? 'Mark read' : 'Mark unread'}
+            </button>
+          </div>
+        {/if}
+      </div>
       <div class="content">
         <div class="line1">
           <span class="who">
@@ -453,7 +488,7 @@
           {#if t.code}
             <button class="otp num" title="Copy the sign-in code" aria-label={`Copy code ${t.code}`}
                     onpointerdown={(e) => e.stopPropagation()}
-                    onclick={(e) => { e.stopPropagation(); copyCode(t.code, toast); }}>
+                    onclick={(e) => copyRowCode(t, e)}>
               <Icon name="copy" size={12} /> {t.code}
             </button>
           {/if}
@@ -471,25 +506,6 @@
       <button class="star" class:on={t.starred} aria-label={t.starred ? 'Unstar' : 'Star'} aria-pressed={t.starred} onclick={(e) => star(t, e)}>
         <Icon name="star" size={16} fill={t.starred ? 'currentColor' : 'none'} />
       </button>
-      {#if wide}
-        <div class="hover-acts">
-          {#if role !== 'archive' && !isTrash}
-            <button class="icon-btn small" title="Archive" aria-label="Archive" onclick={(e) => quick(t, 'archive', e)}><Icon name="archive" size={16} /></button>
-          {/if}
-          {#if role === 'snoozed'}
-            <button class="icon-btn small" title="Unsnooze" aria-label="Unsnooze" onclick={(e) => quick(t, 'unsnooze', e)}><Icon name="inbox" size={16} /></button>
-          {:else if !isTrash}
-            <button class="icon-btn small" title="Snooze" aria-label="Snooze" onclick={(e) => { e.stopPropagation(); ui.dialog = { type: 'snooze', ids: [t.id] }; }}><Icon name="clock" size={16} /></button>
-          {/if}
-          {#if !isTrash}
-            <button class="icon-btn small" title="Trash" aria-label="Trash" onclick={(e) => quick(t, 'trash', e)}><Icon name="trash" size={16} /></button>
-          {/if}
-          <button class="icon-btn small" title={t.unread ? 'Mark read' : 'Mark unread'} aria-label={t.unread ? 'Mark read' : 'Mark unread'}
-                  onclick={(e) => { e.stopPropagation(); threadAction([t.id], t.unread ? 'read' : 'unread', { silent: true }).catch(() => {}); }}>
-            <Icon name={t.unread ? 'mailOpen' : 'mail'} size={16} />
-          </button>
-        </div>
-      {/if}
     </div>
     </div>
   {/each}
@@ -644,12 +660,13 @@
   .row:hover .star, .star.on { opacity: 1; }
   .star:hover { color: var(--text-2); }
   .star.on { color: var(--star); }
-  .hover-acts {
-    position: absolute; right: calc(var(--mail-pad) + 28px); top: 50%; transform: translateY(-50%); z-index: 2;
-    display: none; gap: 1px; padding: 2px; border-radius: var(--radius-sm); background: var(--bg-elev);
-    border: 1px solid var(--line); box-shadow: var(--shadow-sm);
+  .rowmenu { position: relative; z-index: 1; flex: none; margin-top: 1px; }
+  .more {
+    border: 0; background: none; padding: 2px; margin: 0; cursor: pointer; color: var(--text-3);
+    border-radius: 4px; display: grid; place-items: center;
   }
-  .row:hover .hover-acts { display: flex; }
+  .more:hover, .more[aria-expanded='true'] { background: var(--bg-hover); color: var(--text); }
+  .rmenu { left: 0; top: calc(100% + 2px); }
   .skel-row { pointer-events: none; }
   .skel-row .line1, .skel-row .line2 { gap: 10px; margin: 4px 0; }
   .state { padding: 56px 24px; text-align: center; color: var(--text-2); }
