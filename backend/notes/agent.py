@@ -7,7 +7,9 @@ import copy
 import json
 import uuid
 
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
+from django.http import Http404
 from kern import openrouter, tenancy
 from django.db.models import Max
 from django.utils import timezone
@@ -176,7 +178,7 @@ class Run(AccessTools):
         self.sources: list[dict] = []  # web pages the answer drew on
         self.snapshotted: set = set()
         self.granted: set = set(granted)
-        self.mail_ok = mail_ok
+        self.mail_ok = bool(mail_ok) and mail_allowed()  # the administrator can turn mail off
         self.mail_seen = mail_seen
 
     def state(self) -> dict:
@@ -527,7 +529,8 @@ class Run(AccessTools):
         return {"ok": True, **({"warnings": notes} if notes else {})}
 
     def list_tasks(self, view="open"):
-        today = timezone.localdate()
+        from .clock import user_today
+        today = user_today()
         qs = Task.objects.exclude(document__trashed_at__isnull=False)
         qs = {"today": qs.filter(done=False, due__lte=today), "upcoming": qs.filter(done=False, due__gt=today),
               "inbox": qs.filter(done=False, due__isnull=True, project__isnull=True, document__isnull=True),
@@ -602,11 +605,22 @@ def _ctx_with(d):
 TOOL_NAMES = {t["name"] for t in (*TOOLS, *WEB_TOOLS)}
 
 
+def mail_allowed() -> bool:
+    """Whether the administrator lets users use mail at all (Settings → Server)."""
+    try:
+        from accounts import site
+        return site.get_all().get("allow_mail", True) is not False
+    except Exception:  # no site settings table (e.g. a bare test database): the default
+        return True
+
+
 def execute(run: Run, name: str, args: dict) -> str:
     """Run one tool call. Permission checks live here too, so no caller can skip them."""
     fn = getattr(run, name, None)
     if name not in TOOL_NAMES or fn is None:
         return json.dumps({"error": f"Unknown tool {name}."})
+    if name in agent_access.MAIL_TOOLS and not mail_allowed():
+        return json.dumps({"error": "Mail is turned off on this server by the administrator. Tell the user."})
     scope = agent_access.needs_ok(name, run.granted)
     if scope:
         return json.dumps({"error": f"Not allowed: the user has not given permission to {agent_access.SCOPE_TITLES[scope].lower()}."})
@@ -622,6 +636,10 @@ def execute(run: Run, name: str, args: dict) -> str:
         return json.dumps({"error": f"Bad arguments: {e}"})
     except (ValueError, KeyError) as e:
         return json.dumps({"error": str(e)})
+    except (Http404, ObjectDoesNotExist):
+        return json.dumps({"error": "Not found: check the id."})
+    except ValidationError as e:
+        return json.dumps({"error": "; ".join(e.messages) or "Invalid value."})
     return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
 
 
@@ -634,7 +652,9 @@ def dispatch(run: Run, calls: list[dict]) -> tuple[dict, list[dict]]:
     results, waiting = {}, []
     for c in calls:
         scope = agent_access.needs_ok(c["name"], run.granted)
-        if scope and not (scope == agent_access.READ_MAIL and not run.mail_ok):
+        if c["name"] in agent_access.MAIL_TOOLS and not mail_allowed():
+            results[c["id"]] = execute(run, c["name"], c["input"])  # refused there, without asking the user
+        elif scope and not (scope == agent_access.READ_MAIL and not run.mail_ok):
             waiting.append(c)
         elif scope:
             results[c["id"]] = json.dumps({"error": "Mail is only available after signing in with two-factor "
@@ -648,7 +668,8 @@ def dispatch(run: Run, calls: list[dict]) -> tuple[dict, list[dict]]:
 
 
 def context_note(page_id) -> str:
-    today = timezone.localdate()
+    from .clock import user_today
+    today = user_today()
     note = f"Today is {today:%A %Y-%m-%d}."
     if page_id and _is_uuid(page_id):
         d = Document.objects.filter(id=page_id, trashed_at__isnull=True).first()
@@ -896,7 +917,8 @@ def _openai_loop(cfg: dict, run: Run, state: dict):
                            "tools": tools, "max_tokens": ai.MAX_TOKENS}).encode()
         headers = {"Content-Type": "application/json", **openrouter.headers(cfg["base_url"]),
                    **({"Authorization": f"Bearer {key}"} if key else {})}
-        req = urllib.request.Request(cfg["base_url"] + "/chat/completions", data=body, headers=headers, method="POST")
+        req = urllib.request.Request(ai.check_base_url(cfg["base_url"]) + "/chat/completions", data=body,
+                                     headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=300) as res:
                 data = json.loads(res.read().decode())

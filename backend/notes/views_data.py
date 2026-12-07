@@ -1,7 +1,11 @@
 """Files, version history, import/export, backups and storage."""
+import hashlib
+import base64
 import json
 import os
+import re
 import tempfile
+import zipfile
 
 from django.conf import settings
 from django.db import transaction
@@ -27,21 +31,65 @@ def download(data: bytes, filename: str, mime: str, inline=False) -> HttpRespons
     return r
 
 
+# The print view is HTML served from Kern's own origin: nothing in it may run except the one
+# script that opens the print dialog (allowed by its hash).
+PRINT_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; "
+    "img-src * data:; media-src *; "
+    "script-src 'sha256-" + base64.b64encode(hashlib.sha256(porting.PRINT_SCRIPT.encode()).digest()).decode() + "'"
+)
+
+
 # ------------------------------------------------------------------ files
 
 
-def usage(a: Attachment) -> list[dict]:
-    url = a.file.url
-    docs = {}
-    for b in Block.objects.filter(Q(props__icontains=url) | Q(html__icontains=url)).select_related("document")[:50]:
-        docs[b.document_id] = b.document
-    for d in Document.objects.filter(cover=url):
-        docs[d.id] = d
-    out = [{"id": str(d.id), "title": d.title, "trashed": bool(d.trashed_at)} for d in docs.values()]
-    cards = CardNote.objects.filter(Q(image=url) | Q(front__icontains=url) | Q(back__icontains=url)).count()
-    if cards:
-        out.append({"id": None, "title": f"{cards} flashcard{'s' if cards != 1 else ''}", "trashed": False})
+MEDIA_REF_RE = re.compile(r"/media/[A-Za-z0-9_./%~+-]+")
+
+
+def usage_map(attachments) -> dict:
+    """{attachment id: [pages and flashcards that use it]} for many files in one pass over the
+    workspace (one query per kind of reference, instead of three full scans per file)."""
+    by_url = {a.file.url: a.id for a in attachments if a.file}
+    if not by_url:
+        return {}
+    docs_of: dict = {}  # attachment id -> set of document ids
+    cards_of: dict = {}  # attachment id -> number of card notes
+
+    def refs(*texts) -> set:
+        found = set()
+        for t in texts:
+            for m in MEDIA_REF_RE.findall(t or ""):
+                if m in by_url:
+                    found.add(by_url[m])
+        return found
+
+    blocks = Block.objects.filter(Q(html__contains="/media/") | Q(props__icontains="/media/")).values_list(
+        "document_id", "html", "props")
+    for doc_id, html, props in blocks.iterator(chunk_size=2000):
+        for aid in refs(html, json.dumps(props) if props else ""):
+            docs_of.setdefault(aid, set()).add(doc_id)
+    for doc_id, cover in Document.objects.filter(cover__in=list(by_url)).values_list("id", "cover"):
+        docs_of.setdefault(by_url[cover], set()).add(doc_id)
+    notes = CardNote.objects.filter(Q(image__contains="/media/") | Q(front__contains="/media/") | Q(back__contains="/media/"))
+    for image, front, back in notes.values_list("image", "front", "back").iterator(chunk_size=2000):
+        for aid in refs(image, front, back):
+            cards_of[aid] = cards_of.get(aid, 0) + 1
+    all_docs = set().union(*docs_of.values()) if docs_of else set()
+    info = {d: (t, tr) for d, t, tr in Document.objects.filter(id__in=all_docs).values_list("id", "title", "trashed_at")}
+    out = {}
+    for a_id in by_url.values():
+        items = [{"id": str(d), "title": info[d][0], "trashed": bool(info[d][1])}
+                 for d in sorted(docs_of.get(a_id, ()), key=str) if d in info]
+        cards = cards_of.get(a_id, 0)
+        if cards:
+            items.append({"id": None, "title": f"{cards} flashcard{'s' if cards != 1 else ''}", "trashed": False})
+        out[a_id] = items
     return out
+
+
+def usage(a: Attachment) -> list[dict]:
+    """Pages and flashcards that use one file."""
+    return usage_map([a]).get(a.id, [])
 
 
 @api_view(["GET"])
@@ -60,10 +108,12 @@ def files(request):
         qs = qs.filter(name__icontains=q["q"])  # a search looks in every folder
     elif "folder" in q:
         qs = qs.filter(folder_id=as_uuid(q["folder"])) if q["folder"] not in ("", "root") else qs.filter(folder__isnull=True)
+    page = list(qs[:1000])
+    used = usage_map(page) if q.get("usage") != "0" else {}
     out = []
-    for a in qs[:1000]:
+    for a in page:
         data = attachment_json(a)
-        data["used_in"] = usage(a) if q.get("usage") != "0" else []
+        data["used_in"] = used.get(a.id, [])
         out.append(data)
     return Response(out)
 
@@ -226,12 +276,15 @@ def export_document(request, doc_id):
     fmt = request.query_params.get("as", "md")
     children = request.query_params.get("children") == "1"
     if fmt == "json":
-        data = json.dumps(porting.export_kern_json([doc.id] if children else [doc.id]), ensure_ascii=False, indent=1)
+        data = json.dumps(porting.export_kern_json([doc.id], include_children=children), ensure_ascii=False, indent=1)
         return download(data.encode(), f"{porting.safe_name(doc.title)}.json", "application/json")
     if fmt == "opml":
         return download(porting.export_opml(doc), f"{porting.safe_name(doc.title)}.opml", "text/x-opml")
     if fmt in ("print", "pdf"):
-        return HttpResponse(porting.Exporter().html(doc, print_mode=True), content_type="text/html")
+        r = HttpResponse(porting.Exporter().html(doc, print_mode=True), content_type="text/html")
+        r["Content-Security-Policy"] = PRINT_CSP
+        r["X-Content-Type-Options"] = "nosniff"
+        return r
     if fmt not in ("md", "html"):
         return bad("Unknown format.")
     data, name, mime = porting.export_tree(doc, fmt, include_children=children)
@@ -294,6 +347,11 @@ def import_view(request):
     if not uploads:
         return bad("Choose at least one file.")
     parent = get_doc(request.POST["parent"], include_trashed=False) if request.POST.get("parent") else None
+    if len(uploads) > porting.IMPORT_MAX_ENTRIES:
+        return bad("Too many files to import at once.")
+    if sum(f.size or 0 for f in uploads) > porting.IMPORT_MAX_TOTAL or any(
+            (f.size or 0) > porting.IMPORT_MAX_FILE for f in uploads):
+        return bad("These files are too large to import.", 413)
     entries = []
     for i, f in enumerate(uploads):
         name = paths[i] if i < len(paths) and paths[i] else f.name
@@ -336,8 +394,10 @@ def backup_restore(request, name):
         raise Http404
     try:
         return Response(backup.restore(path))
-    except (ValueError, OSError) as e:
+    except (ValueError, OSError, KeyError) as e:
         return bad(str(e))
+    except zipfile.BadZipFile as e:
+        return bad(f"Could not read this backup: {e}")
 
 
 @api_view(["POST"])

@@ -32,6 +32,53 @@ class AIError(Exception):
         self.status = status
 
 
+LIST_MODELS_MAX = 5_000_000  # bytes of a provider's model list read into memory
+
+
+def local_ai_allowed() -> bool:
+    """Whether users may point AI at a private address (Ollama or LM Studio on the host).
+
+    The administrator's "allow_local_ai" server setting (Settings → Server); on unless turned off,
+    since a local model server is the usual self-hosted setup."""
+    try:
+        from accounts import site
+        value = site.get_all().get("allow_local_ai", True)
+    except Exception:  # no server settings table (a bare test database): the default
+        return True
+    return value is not False
+
+
+def check_base_url(base: str) -> str:
+    """Validate an AI base URL the server will connect to; returns it.
+
+    SECURITY: the server connects to this address and reports what it found, so with local AI
+    turned off, an address on the private network (the database, cloud metadata, a router) is
+    refused, like git remotes (remote_guard.py)."""
+    from urllib.parse import urlsplit
+    from . import remote_guard
+    base = (base or "").strip().rstrip("/")
+    if not re.match(r"^https?://", base):
+        raise AIError("The base URL must start with http:// or https://.")
+    try:
+        u = urlsplit(base)
+        port = u.port or (443 if u.scheme == "https" else 80)
+    except ValueError:
+        raise AIError("That base URL isn't valid.")
+    if not u.hostname or any(c.isspace() or ord(c) < 32 for c in base):
+        raise AIError("That base URL isn't valid.")
+    if local_ai_allowed():
+        return base
+    import ipaddress
+    try:
+        addrs = remote_guard.resolve(u.hostname, port)
+    except remote_guard.RemoteNotAllowed as e:
+        raise AIError(str(e))
+    if not all(remote_guard._is_public(ipaddress.ip_address(a)) for a in addrs):
+        raise AIError(f"{u.hostname} is on a private network. An administrator can allow local AI servers "
+                      "in Settings → Server.")
+    return base
+
+
 # ----------------------------------------------------------------- config
 
 
@@ -202,8 +249,8 @@ def _form_entry(data: dict) -> dict:
     if not model:
         raise AIError("Choose or type a model name.")
     base = str(data.get("base_url") or "").strip().rstrip("/")[:500]
-    if base and not re.match(r"^https?://", base):
-        raise AIError("The base URL must start with http:// or https://.")
+    if base:
+        check_base_url(base)
     e = _entry(p, model, base)
     key_val = str(data.get("api_key") or "").strip()
     if key_val:
@@ -293,8 +340,8 @@ def save_config(data: dict, app_slug: str | None = None) -> dict:
         "model": str(data.get("model", current.get("model", "")) or "").strip()[:200],
         "base_url": str(data.get("base_url", current.get("base_url", "")) or "").strip().rstrip("/")[:500],
     }
-    if new["base_url"] and not re.match(r"^https?://", new["base_url"]):
-        raise AIError("The base URL must start with http:// or https://.")
+    if new["base_url"]:
+        check_base_url(new["base_url"])
     Setting.objects.update_or_create(key=key, defaults={"value": new})
     if not app_slug:
         remember_url(provider, new["base_url"])
@@ -365,7 +412,15 @@ def list_models(provider: str, base_url: str = "", key_value: str = "", app_slug
     provider = provider if provider in PROVIDERS else ""
     if not provider:
         raise AIError("Choose a provider first.")
-    key = key_value or api_key(app_slug, provider)
+    if provider != "anthropic":
+        typed = (base_url or "").strip().rstrip("/")
+        if typed and typed != provider_url(provider).strip().rstrip("/") and not key_value:
+            # The stored key only goes to the address it was saved for, never to one just typed in.
+            key = ""
+        else:
+            key = key_value or api_key(app_slug, provider)
+    else:
+        key = key_value or api_key(app_slug, provider)
     if provider == "anthropic":
         url = "https://api.anthropic.com/v1/models?limit=1000"
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
@@ -373,14 +428,15 @@ def list_models(provider: str, base_url: str = "", key_value: str = "", app_slug
         base = (base_url or provider_url(provider)).strip().rstrip("/")
         if not base:
             raise AIError("Enter the base URL first.")
-        if not re.match(r"^https?://", base):
-            raise AIError("The base URL must start with http:// or https://.")
-        url = base + "/models"
+        url = check_base_url(base) + "/models"
         headers = {"Authorization": f"Bearer {key}"} if key else {}
     req = urllib.request.Request(url, headers={"Accept": "application/json", **headers, **openrouter.headers(url)})
     try:
         with urllib.request.urlopen(req, timeout=15) as res:
-            data = json.loads(res.read().decode())
+            raw = res.read(LIST_MODELS_MAX + 1)
+        if len(raw) > LIST_MODELS_MAX:
+            raise AIError("The provider's model list is too large.")
+        data = json.loads(raw.decode())
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             raise AIError("The provider rejected the API key.")
@@ -460,7 +516,8 @@ def _openai_compatible(cfg: dict, key: str, system: str, prompt: str) -> str:
     headers = {"Content-Type": "application/json", **openrouter.headers(cfg["base_url"])}
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    req = urllib.request.Request(cfg["base_url"] + "/chat/completions", data=body, headers=headers, method="POST")
+    req = urllib.request.Request(check_base_url(cfg["base_url"]) + "/chat/completions", data=body, headers=headers,
+                                 method="POST")
     try:
         with urllib.request.urlopen(req, timeout=300) as res:
             data = json.loads(res.read().decode())

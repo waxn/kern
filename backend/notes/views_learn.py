@@ -14,7 +14,8 @@ from . import learning, search, tasks
 from .models import Block, Card, CardNote, Deck, Document, ReviewLog, Tag, Task
 from .porting import sanitize_card
 from .text import one_line, sanitize
-from .views import as_uuid, bad, get_doc
+from .clock import user_today
+from .views import as_uuid, bad, get_doc, int_param
 
 
 def _tzo(request) -> int:
@@ -209,8 +210,8 @@ def cards(request):
     if q.get("block"):
         qs = qs.filter(note__block_ref=str(as_uuid(q["block"])))
     total = qs.count()
-    limit = min(int(q.get("limit", 100)), 500)
-    offset = int(q.get("offset", 0))
+    limit = int_param(q, "limit", 100, 1, 500)
+    offset = int_param(q, "offset", 0, 0, 10_000_000)
     page = qs.order_by("-note__created_at", "ordinal")[offset: offset + limit]
     return Response({"total": total, "cards": [learning.card_json(c) for c in page]})
 
@@ -355,7 +356,7 @@ def task_list(request):
 
     q = request.query_params
     try:
-        today = _date(q.get("today")) or timezone.localdate()
+        today = _date(q.get("today")) or user_today()
     except ValueError as e:
         return bad(str(e))
     view = q.get("view", "all")
@@ -378,7 +379,7 @@ def task_list(request):
     if q.get("tag"):
         qs = qs.filter(tags__id=as_uuid(q["tag"]))
     if q.get("priority"):
-        qs = qs.filter(priority__gte=int(q["priority"]))
+        qs = qs.filter(priority__gte=int_param(q, "priority", 0, 0, 3))
     if q.get("q"):
         rows, _ = search.search(q["q"], "task", 500, 0)
         qs = qs.filter(id__in=[r[1] for r in rows])
@@ -395,7 +396,7 @@ def task_list(request):
 @api_view(["GET"])
 def task_summary(request):
     try:
-        today = _date(request.query_params.get("today")) or timezone.localdate()
+        today = _date(request.query_params.get("today")) or user_today()
     except ValueError as e:
         return bad(str(e))
     open_ = Task.objects.filter(done=False).exclude(document__trashed_at__isnull=False)
@@ -425,6 +426,18 @@ def task_detail(request, task_id):
             t.delete()
         return Response(status=204)
     data = request.data
+    if not isinstance(data, dict):
+        return bad("Expected an object.")
+    try:
+        today = _date(data.get("today"))
+    except ValueError as e:
+        return bad(str(e))
+    done = None
+    if "done" in data:
+        done = {True: True, False: False, 1: True, 0: False, "true": True, "false": False}.get(
+            data["done"] if isinstance(data["done"], (bool, int, str)) else None)
+        if done is None:
+            return bad("done must be true or false.")
     with tenancy.atomic():
         try:
             tag_ids = _apply_task(t, data)
@@ -442,6 +455,6 @@ def task_detail(request, task_id):
         if tag_ids is not None:
             t.tags.set(Tag.objects.filter(id__in=tag_ids))
         if "done" in data:
-            tasks.set_done(t, bool(data["done"]), _date(data.get("today")) or None)
+            tasks.set_done(t, done, today)
         tasks.index_task(t)
     return Response(tasks.task_json(t))

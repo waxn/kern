@@ -28,6 +28,48 @@ from .text import one_line, sanitize, to_text
 esc = html_lib.escape
 
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+# Limits for imports (zip, folder, Anki): a small archive can inflate to gigabytes and take down
+# the worker that serves every user. Overridable through the environment.
+IMPORT_MAX_FILE = _env_int("KERN_IMPORT_MAX_FILE", 200 * 1024 * 1024)  # bytes, one file
+IMPORT_MAX_TOTAL = _env_int("KERN_IMPORT_MAX_TOTAL", 1024 * 1024 * 1024)  # bytes, all files together
+IMPORT_MAX_ENTRIES = _env_int("KERN_IMPORT_MAX_ENTRIES", 20_000)  # files in one import
+
+
+class _Budget:
+    """Running totals of an import, raising once a limit is passed."""
+
+    def __init__(self):
+        self.total = 0
+        self.count = 0
+
+    def add(self, size: int) -> None:
+        self.count += 1
+        self.total += size
+        if self.count > IMPORT_MAX_ENTRIES:
+            raise ValueError("This import has too many files.")
+        if size > IMPORT_MAX_FILE or self.total > IMPORT_MAX_TOTAL:
+            raise ValueError("This archive is too large to import.")
+
+
+def read_member(z: zipfile.ZipFile, info, budget: "_Budget") -> bytes:
+    """One archive member, reading no more than the limits allow (the sizes in the header can lie)."""
+    if isinstance(info, str):
+        info = z.getinfo(info)
+    if info.file_size > IMPORT_MAX_FILE or budget.total + info.file_size > IMPORT_MAX_TOTAL:
+        raise ValueError("This archive is too large to import.")
+    with z.open(info) as f:
+        data = f.read(IMPORT_MAX_FILE + 1)
+    budget.add(len(data))
+    return data
+
+
 def uid() -> str:
     return str(uuid.uuid4())
 
@@ -443,24 +485,63 @@ def opml_to_trees(text: str) -> tuple[str, list[dict]]:
 
 
 def insert_trees(doc: Document, trees: list[dict], parent_id=None, start: float = 1) -> list[Block]:
+    """Store block trees under doc. Like the editor's own save: known types only, every block's
+    HTML sanitised (code included: it is stored HTML-escaped), props cleaned."""
+    from .views import BLOCK_TYPES, clean_props
     created: list[Block] = []
 
-    def add(t, parent, pos):
-        btype = t["type"]
-        html = sanitize(t.get("html", "")) if btype != "code" else t.get("html", "")
-        props = t.get("props") or {}
-        if btype == "table":
-            props["rows"] = [[sanitize(c) for c in r] for r in props.get("rows", [])]
-        b = Block(id=uuid.uuid4(), document=doc, parent_id=parent, position=pos, type=btype, html=html, props=props,
+    def add(t, parent, pos, depth=0):
+        if not isinstance(t, dict) or depth > 100:
+            return
+        btype = str(t.get("type"))
+        if btype not in BLOCK_TYPES:
+            # Unknown block: keep its children in its place rather than lose them.
+            for j, k in enumerate(t.get("children") or []):
+                add(k, parent, pos + j / 1000, depth + 1)
+            return
+        b = Block(id=uuid.uuid4(), document=doc, parent_id=parent, position=pos, type=btype,
+                  html=sanitize(str(t.get("html") or "")), props=clean_block_props(btype, t.get("props"), clean_props),
                   collapsed=bool(t.get("collapsed")))
         created.append(b)
         for j, k in enumerate(t.get("children") or []):
-            add(k, b.id, j + 1)
+            add(k, b.id, j + 1, depth + 1)
 
     for j, t in enumerate(trees):
         add(t, parent_id, start + j)
     Block.objects.bulk_create(created)
     return created
+
+
+MEDIA_URL_RE = re.compile(r"^(https?:|/media/)")
+URL_PROPS = ("url", "src", "href", "image", "thumbnail", "favicon", "poster")
+_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:")
+
+
+def _safe_link(value) -> bool:
+    """No javascript:, data: or other scheme a browser would run; plain paths and http(s) are fine."""
+    if not isinstance(value, str):
+        return False
+    v = re.sub(r"[\x00-\x20]", "", value).lower()  # browsers ignore these inside a scheme
+    return not _SCHEME_RE.match(v) or v.startswith(("http:", "https:"))
+
+
+def clean_block_props(btype: str, props, clean_props) -> dict:
+    """Props of an imported block: the editor's rules, and links only to http(s) or local paths."""
+    props = clean_props(btype, props)
+    if not isinstance(props, dict):
+        return {}
+    props = dict(props)
+    if btype == "table" and not isinstance(props.get("rows"), list):
+        props.pop("rows", None)
+    for key in URL_PROPS:
+        if key in props and props[key] not in (None, "") and not _safe_link(props[key]):
+            props.pop(key)
+    return props
+
+
+def clean_cover(value) -> str:
+    v = str(value or "")[:500]
+    return v if MEDIA_URL_RE.match(v) else ""
 
 
 def finish_doc(doc: Document, blocks: list[Block]) -> None:
@@ -534,16 +615,21 @@ def import_files(entries: list[tuple[str, bytes]], parent: Document | None) -> d
     """
     ctx = Ctx()
     expanded: list[tuple[str, bytes]] = []
+    summary = {"pages": 0, "databases": 0, "cards": 0, "files": 0, "skipped": []}
+    budget = _Budget()
     for path, data in entries:
         if path.lower().endswith(".zip"):
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                for info in z.infolist():
-                    if not info.is_dir() and not info.filename.startswith("__MACOSX"):
-                        expanded.append((info.filename, z.read(info)))
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as z:
+                    for info in z.infolist():
+                        if not info.is_dir() and not info.filename.startswith("__MACOSX"):
+                            expanded.append((info.filename, read_member(z, info, budget)))
+            except zipfile.BadZipFile as e:
+                summary["skipped"].append(f"{path}: not a valid zip file ({e})")
         else:
+            budget.add(len(data))
             expanded.append((path, data))
     entries = [(p.replace("\\", "/").lstrip("/"), d) for p, d in expanded]
-    summary = {"pages": 0, "databases": 0, "cards": 0, "files": 0, "skipped": []}
 
     # Media first, so documents can point at uploaded copies.
     for path, data in entries:
@@ -701,12 +787,19 @@ def import_csv(text: str, title: str, parent: Document | None) -> Database:
 # ======================================================================= JSON
 
 
-def export_kern_json(root_ids: list) -> dict:
-    """Pages (with sub-pages), their blocks, tags, properties and databases."""
+def export_kern_json(root_ids: list, include_children: bool = True) -> dict:
+    """Pages (with sub-pages unless include_children is False), their blocks, tags, properties
+    and databases (a database page always brings its entries)."""
     from .views import subtree_ids
     ids = []
     for r in root_ids:
-        ids += [i for i in subtree_ids(r) if i not in ids]
+        if include_children:
+            sub = subtree_ids(r)
+        else:
+            db = Database.objects.filter(page_id=r).values_list("id", flat=True).first()
+            sub = [r] + (list(Document.objects.filter(entry_of_id=db).values_list("id", flat=True)) if db else [])
+        seen = set(ids)
+        ids += [i for i in sub if i not in seen]
     docs = list(Document.objects.filter(id__in=ids, is_template=False).prefetch_related("tags"))
     dbs = list(Database.objects.filter(page_id__in=ids))
     defs = list(PropertyDef.objects.filter(database__in=dbs))
@@ -749,19 +842,52 @@ def export_kern_json(root_ids: list) -> dict:
     }
 
 
+def _str_id(v) -> str | None:
+    return v if isinstance(v, str) and v else None
+
+
+def _is_uuid_str(v) -> bool:
+    try:
+        return isinstance(v, str) and str(uuid.UUID(v)) == v.lower()
+    except ValueError:
+        return False
+
+
 def import_kern_json(data: dict, parent: Document | None) -> dict:
-    if data.get("format") != "kern":
+    """A Kern JSON export (from this or another workspace). The file is untrusted: block types,
+    HTML, props, covers, property types and configs pass the same checks as edits in the app."""
+    from .views import BLOCK_TYPES, BadRequest, clean_props, coerce_value
+    from .views_db import clean_config, clean_options, clean_view_config
+    if not isinstance(data, dict) or data.get("format") != "kern":
         raise ValueError("Not a Kern export (expected \"format\": \"kern\").")
+
+    taken: set = set()
+
+    def rows_of(obj, key):
+        """The objects in obj[key] that have an id not used before in this file (ids must be unique)."""
+        v = obj.get(key) if isinstance(obj, dict) else None
+        out = []
+        for x in v if isinstance(v, list) else []:
+            if isinstance(x, dict) and _str_id(x.get("id")) and x["id"] not in taken:
+                taken.add(x["id"])
+                out.append(x)
+        return out
+
+    doc_rows = rows_of(data, "documents")
+    db_rows = rows_of(data, "databases")
+    tag_rows = rows_of(data, "tag_properties")
+    blocks_of = {d["id"]: rows_of(d, "blocks") for d in doc_rows}
+    props_of = {db["id"]: rows_of(db, "properties") for db in db_rows}
     idmap: dict[str, str] = {}
-    for d in data.get("documents", []):
+    for d in doc_rows:
         idmap[d["id"]] = uid()
-        for b in d.get("blocks", []):
+        for b in blocks_of[d["id"]]:
             idmap[b["id"]] = uid()
-    for db in data.get("databases", []):
+    for db in db_rows:
         idmap[db["id"]] = uid()
-        for p in db.get("properties", []):
+        for p in props_of[db["id"]]:
             idmap[p["id"]] = uid()
-    for p in data.get("tag_properties", []):
+    for p in tag_rows:
         idmap[p["id"]] = uid()
 
     def remap(value):
@@ -770,84 +896,155 @@ def import_kern_json(data: dict, parent: Document | None) -> dict:
                       lambda m: idmap.get(m.group(0), m.group(0)), text)
         return json.loads(text)
 
+    def num(v, default=0.0):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return default
+        return f if f == f and f not in (float("inf"), float("-inf")) else default
+
     ctx = Ctx()
-    doc_rows = data.get("documents", [])
     present = {d["id"] for d in doc_rows}
     created: dict[str, Document] = {}
-    # Parents before children.
-    pending = list(doc_rows)
-    guard = 0
-    while pending and guard < 10000:
-        guard += 1
-        d = pending.pop(0)
-        p = d.get("parent")
-        if p in present and idmap[p] not in created:
-            pending.append(d)
-            continue
+
+    def created_doc(d, parent_doc):
         doc = Document(
-            id=idmap[d["id"]], title=d.get("title", "")[:500], icon=d.get("icon", "")[:64], cover=d.get("cover", ""),
-            position=d.get("position", 0), is_favorite=d.get("is_favorite", False),
-            is_archived=d.get("is_archived", False), last_opened_at=timezone.now(),
-            parent=created.get(idmap.get(p)) if p in present else (parent if not d.get("entry_of") else None),
+            id=idmap[d["id"]], title=str(d.get("title") or "")[:500], icon=str(d.get("icon") or "")[:64],
+            cover=clean_cover(d.get("cover")), position=num(d.get("position")),
+            is_favorite=d.get("is_favorite") is True, is_archived=d.get("is_archived") is True,
+            last_opened_at=timezone.now(), parent=parent_doc,
         )
         doc.save()
         created[str(doc.id)] = doc
         ctx.docs.append(doc)
-    for db in data.get("databases", []):
-        page = created.get(idmap.get(db["page"]))
-        if not page:
+
+    # Parents before children. Pages whose parents form a cycle are placed under the import's parent.
+    pending = list(doc_rows)
+    while pending:
+        later = []
+        for d in pending:
+            p = d.get("parent")
+            if p in present and idmap[p] not in created:
+                later.append(d)
+                continue
+            created_doc(d, created.get(idmap.get(p)) if p in present else (parent if not d.get("entry_of") else None))
+        if len(later) == len(pending):  # no progress: a cycle
+            created_doc(later[0], parent if not later[0].get("entry_of") else None)
+            later = later[1:]
+        pending = later
+    new_dbs = []
+    for db in db_rows:
+        page = created.get(idmap.get(db.get("page")))
+        if not page or Database.objects.filter(page=page).exists():
             continue
-        new_db = Database.objects.create(id=idmap[db["id"]], page=page)
-        for p in db.get("properties", []):
-            PropertyDef.objects.create(id=idmap[p["id"]], database=new_db, name=p["name"], type=p["type"],
-                                       options=p.get("options") or [], config=remap(p.get("config") or {}),
-                                       position=p.get("position", 0))
-        for v in db.get("views", []):
-            DbView.objects.create(database=new_db, name=v["name"], type=v["type"], config=remap(v.get("config") or {}),
-                                  position=v.get("position", 0))
-    for p in data.get("tag_properties", []):
-        tag = ctx.tag(p["tag"]) if p.get("tag") else None
-        PropertyDef.objects.create(id=idmap[p["id"]], tag=tag, name=p["name"], type=p["type"], options=p.get("options") or [])
+        new_dbs.append((db, Database.objects.create(id=idmap[db["id"]], page=page)))
+    for db, new_db in new_dbs:  # all databases exist before relations point at them
+        for p in props_of[db["id"]]:
+            if p.get("type") not in PropertyDef.TYPES:
+                continue
+            cfg = remap(p.get("config")) if isinstance(p.get("config"), dict) else {}
+            if p["type"] == "relation":
+                target = cfg.get("target")
+                if not (_is_uuid_str(target) and Database.objects.filter(id=target).exists()):
+                    target = None  # its database is neither in this file nor in this workspace
+                cfg = {"target": target, "reverse": cfg.get("reverse") if cfg.get("reverse") in idmap.values() else None}
+            else:
+                cfg = clean_config(p["type"], cfg)
+            PropertyDef.objects.create(id=idmap[p["id"]], database=new_db, name=str(p.get("name") or p["type"])[:120],
+                                       type=p["type"], options=clean_options(p.get("options")), config=cfg,
+                                       position=num(p.get("position")))
+        for v in db.get("views") if isinstance(db.get("views"), list) else []:
+            if not isinstance(v, dict) or v.get("type") not in DbView.TYPES:
+                continue
+            DbView.objects.create(database=new_db, name=str(v.get("name") or v["type"])[:120], type=v["type"],
+                                  config=clean_view_config(remap(v.get("config")) if isinstance(v.get("config"), dict) else {}),
+                                  position=num(v.get("position")))
+    for p in tag_rows:
+        if p.get("type") not in PropertyDef.TYPES:
+            continue
+        tag = ctx.tag(str(p["tag"])) if p.get("tag") else None
+        # A tag-bound relation has no target database and no reverse side.
+        PropertyDef.objects.create(id=idmap[p["id"]], tag=tag, name=str(p.get("name") or p["type"])[:120],
+                                   type=p["type"], options=clean_options(p.get("options")),
+                                   config={} if p["type"] == "relation" else clean_config(p["type"], {}))
+    known_defs = {str(i): t for i, t in PropertyDef.objects.filter(
+        id__in=[v for v in idmap.values()]).values_list("id", "type")}
     for d in doc_rows:
-        doc = created[idmap[d["id"]]]
-        if d.get("entry_of") and idmap.get(d["entry_of"]):
+        doc = created.get(idmap[d["id"]])
+        if doc is None:
+            continue
+        if d.get("entry_of") in idmap and Database.objects.filter(id=idmap[d["entry_of"]]).exists():
             doc.entry_of_id = idmap[d["entry_of"]]
             doc.save(update_fields=["entry_of"])
-        if d.get("tags"):
-            doc.tags.add(*[ctx.tag(t) for t in d["tags"]])
-        for def_id, value in (d.get("values") or {}).items():
-            if def_id in idmap:
-                PropertyValue.objects.create(document=doc, definition_id=idmap[def_id], value=remap(value))
-        blocks = []
-        rows = d.get("blocks", [])
-        ids = {b["id"] for b in rows}
-        order, seen = [], set()
+        if isinstance(d.get("tags"), list):
+            doc.tags.add(*[ctx.tag(str(t)) for t in d["tags"] if str(t).strip()])
+        for def_id, value in (d.get("values") if isinstance(d.get("values"), dict) else {}).items():
+            new_def = idmap.get(def_id)
+            ptype = known_defs.get(new_def)
+            if not ptype or ptype in PropertyDef.COMPUTED:
+                continue
+            try:
+                value = coerce_value(PropertyDef(type=ptype), remap(value))
+            except BadRequest:
+                continue
+            PropertyValue.objects.create(document=doc, definition_id=new_def, value=value)
+        rows = blocks_of[d["id"]]
         by_id = {b["id"]: b for b in rows}
+        kept = {i for i, b in by_id.items() if b.get("type") in BLOCK_TYPES}
 
-        def visit(b):
-            if b["id"] in seen:
-                return
-            if b.get("parent") in ids:
-                visit(by_id[b["parent"]])
-            seen.add(b["id"])
-            order.append(b)
+        def parent_of(b):
+            """The nearest kept ancestor (skipping unknown block types and breaking cycles)."""
+            seen = {b["id"]}
+            p = b.get("parent")
+            while p in by_id and p not in seen:
+                if p in kept:
+                    return p
+                seen.add(p)
+                p = by_id[p].get("parent")
+            return None
 
-        for b in rows:
-            visit(b)
+        parents = {i: parent_of(by_id[i]) for i in kept}
+        # Drop parent links that form a cycle among kept blocks.
+        for i in kept:
+            seen, cur = set(), i
+            while cur is not None and cur not in seen:
+                seen.add(cur)
+                cur = parents.get(cur)
+            if cur is not None:
+                parents[cur] = None
+        order, done = [], set()
+        for i in kept:
+            chain, cur = [], i
+            while cur is not None and cur not in done:
+                chain.append(cur)
+                cur = parents[cur]
+            for c in reversed(chain):
+                done.add(c)
+                order.append(by_id[c])
+        blocks = []
         for b in order:
-            props = remap(b.get("props") or {})
+            btype = b["type"]
+            props = clean_block_props(btype, remap(b.get("props")) if isinstance(b.get("props"), dict) else {}, clean_props)
             props.pop("task", None)
-            blocks.append(Block(id=idmap[b["id"]], document=doc,
-                                parent_id=idmap[b["parent"]] if b.get("parent") in ids else None,
-                                position=b.get("position", 0), type=b["type"],
-                                html=sanitize(remap(b.get("html", ""))) if b["type"] != "code" else b.get("html", ""),
-                                props=props, collapsed=b.get("collapsed", False)))
+            if btype == "table":
+                props["rows"] = [[sanitize(str(c)) for c in r] for r in props.get("rows") or [] if isinstance(r, list)]
+            pid = parents[b["id"]]
+            blocks.append(Block(id=idmap[b["id"]], document=doc, parent_id=idmap[pid] if pid else None,
+                                position=num(b.get("position")), type=btype,
+                                html=sanitize(str(remap(b.get("html") or ""))), props=props,
+                                collapsed=b.get("collapsed") is True))
         Block.objects.bulk_create(blocks)
         finish_doc(doc, blocks)
-    return {"pages": len([d for d in doc_rows if not d.get("entry_of")]), "databases": len(data.get("databases", []))}
+    return {"pages": len([d for d in doc_rows if not d.get("entry_of")]), "databases": len(db_rows)}
+
+
 
 
 # ================================================================ Markdown out
+
+
+# The only script in the print view; its hash is allowed by the view's Content-Security-Policy.
+PRINT_SCRIPT = "window.addEventListener('load',()=>setTimeout(()=>window.print(),300))"
 
 
 class Exporter:
@@ -1089,7 +1286,7 @@ class Exporter:
     def html(self, doc: Document, print_mode=False, file_depth=0) -> str:
         tags = "".join(f'<span class="tag">#{esc(t.name)}</span>' for t in doc.tags.all())
         body = self.html_blocks(list(doc.blocks.all()), file_depth)
-        auto = "<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),300))</script>" if print_mode else ""
+        auto = f"<script>{PRINT_SCRIPT}</script>" if print_mode else ""
         return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(doc.title or 'Untitled')}</title>
@@ -1368,24 +1565,35 @@ CREATE INDEX ix_cards_nid on cards (nid); CREATE INDEX ix_cards_sched on cards (
 
 
 def import_anki(data: bytes) -> dict:
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        names = z.namelist()
+    budget = _Budget()
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError("This is not a valid Anki package.")
+    with z:
+        names = set(z.namelist())
+        if len(names) > IMPORT_MAX_ENTRIES:
+            raise ValueError("This import has too many files.")
         coll = "collection.anki21" if "collection.anki21" in names else "collection.anki2" if "collection.anki2" in names else None
         if not coll:
             raise ValueError("This package uses Anki's newest format. In Anki, export again with “Support older Anki versions” ticked.")
-        tmp = tempfile.NamedTemporaryFile(suffix=".anki2", delete=False)
-        tmp.write(z.read(coll))
-        tmp.close()
+        collection = read_member(z, coll, budget)
         media_map = {}
         if "media" in names:
             try:
-                media_map = json.loads(z.read("media").decode() or "{}")
+                media_map = json.loads(read_member(z, "media", budget).decode() or "{}")
             except (ValueError, UnicodeDecodeError):
                 media_map = {}
+        if not isinstance(media_map, dict):
+            media_map = {}
         media_urls = {}
         for key, fname in media_map.items():
-            if key in names:
-                media_urls[fname] = save_file(fname, z.read(key))
+            if key in names and isinstance(fname, str):
+                media_urls[fname] = save_file(fname, read_member(z, key, budget))
+    tmp = tempfile.NamedTemporaryFile(suffix=".anki2", delete=False)
+    tmp.write(collection)
+    tmp.close()
+    del collection
     try:
         con = sqlite3.connect(tmp.name)
         models, decks = con.execute("SELECT models, decks FROM col").fetchone()

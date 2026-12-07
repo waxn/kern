@@ -14,7 +14,7 @@ from kern import tenancy
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotModified, StreamingHttpResponse
 from django.utils import timezone
 from django.utils._os import safe_join
-from django.utils.http import http_date, parse_http_date_safe
+from django.utils.http import content_disposition_header, http_date, parse_http_date_safe
 from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.response import Response
@@ -251,9 +251,22 @@ def _ranged(fh, start: int, length: int, block=1 << 16):
         fh.close()
 
 
+# Shown in the browser (inline) when a /media URL is opened. Everything else, above all HTML, SVG
+# and XML, which could run script on Kern's own origin, is only ever downloaded (and sandboxed in
+# case a browser renders it anyway). Kern's own viewers fetch such files and render them sandboxed.
+INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp",
+                "image/x-icon", "image/vnd.microsoft.icon", "application/pdf", "text/plain"}
+DOWNLOAD_CSP = "default-src 'none'; sandbox"
+
+
+def _inline_ok(mime: str) -> bool:
+    return mime in INLINE_TYPES or mime.startswith(("video/", "audio/"))
+
+
 def serve_media(request, path):
-    """Development / fallback media server with HTTP range support, so audio and video can seek
-    and stream instead of downloading whole. (In Docker, Caddy serves /media and does the same.)"""
+    """A user's uploaded file (the access middleware has already made that user's folder the one
+    in use). Supports HTTP range requests, so audio and video can seek and stream instead of
+    downloading whole. Caddy passes /media through to here in Docker too."""
     path = posixpath.normpath(path).lstrip("/")
     try:
         full = Path(safe_join(tenancy.media_root(), path))
@@ -267,7 +280,9 @@ def serve_media(request, path):
     if since is not None and since >= mtime and "Range" not in request.headers:
         return HttpResponseNotModified()
     mime, encoding = mimetypes.guess_type(str(full))
-    mime = mime or "application/octet-stream"
+    # A stored .gz/.bz2/... is a file of its own, not a transfer encoding: sending it with
+    # Content-Encoding would make the browser unpack it and save a corrupted download.
+    mime = "application/octet-stream" if encoding or not mime else mime
     size = stat.st_size
     m = RANGE_RE.match(request.headers.get("Range", "").strip())
     if m and (m.group(1) or m.group(2)):
@@ -289,8 +304,12 @@ def serve_media(request, path):
     else:
         r = FileResponse(open(full, "rb"), content_type=mime)
         r["Content-Length"] = str(size)
-    if encoding:
-        r["Content-Encoding"] = encoding
+    if _inline_ok(mime):
+        r["Content-Disposition"] = content_disposition_header(False, full.name)
+    else:
+        r["Content-Disposition"] = content_disposition_header(True, full.name)
+        r["Content-Security-Policy"] = DOWNLOAD_CSP
+    r["X-Content-Type-Options"] = "nosniff"
     r["Accept-Ranges"] = "bytes"
     r["Last-Modified"] = http_date(stat.st_mtime)
     # Text files can now be edited in place under the same URL, so revalidate instead of caching forever.

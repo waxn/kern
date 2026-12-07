@@ -4,7 +4,6 @@ import html as htmllib
 import ipaddress
 import re
 import shutil
-import socket
 import threading
 import time
 from urllib.parse import urljoin, urlparse
@@ -48,18 +47,29 @@ def detect_kind(url: str) -> str:
 def check_url(url: str):
     """Return an error string if the URL must not be fetched server-side, else None.
 
-    Blocks non-http(s) schemes and hosts resolving to private/loopback/link-local addresses.
+    Only http(s), and only hosts whose every address is public (``ip.is_global``, after unwrapping
+    IPv4-mapped IPv6): loopback, private, link-local, CGNAT (100.64/10, e.g. Tailscale), reserved
+    and multicast ranges are refused. Fetches re-check every redirect hop. Unlike git remotes there
+    is no admin override: bookmarks and crawls follow links other people publish.
     """
-    p = urlparse(url)
+    from . import remote_guard
+    try:
+        p = urlparse(url)
+        port = p.port or (443 if p.scheme == "https" else 80)
+    except ValueError:
+        return "That URL isn't valid."
     if p.scheme not in ("http", "https") or not p.hostname:
         return "Only http(s) URLs can be archived."
     try:
-        infos = socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80))
-    except socket.gaierror:
+        addrs = remote_guard.resolve(p.hostname, port)
+    except remote_guard.RemoteNotAllowed:
         return "Could not resolve that host."
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+    for a in addrs:
+        try:
+            ip = ipaddress.ip_address(a)
+        except ValueError:
+            return "That address is not allowed."
+        if not remote_guard._is_public(ip):
             return "That address is not allowed."
     return None
 
@@ -234,9 +244,11 @@ def fetch_page(url: str):
             url = urljoin(url, r.headers["location"])
             r.close()
             continue
-        r.raise_for_status()
-        raw = r.raw.read(MAX_HTML, decode_content=True)
-        r.close()
+        try:
+            r.raise_for_status()
+            raw = r.raw.read(MAX_HTML, decode_content=True)
+        finally:
+            r.close()
         # The header's charset, else the page's own <meta charset>, else UTF-8 (requests would
         # guess ISO-8859-1 for text/html without a charset, garbling most pages).
         from .snapshot import decode_html

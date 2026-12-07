@@ -10,8 +10,7 @@ Errors raise FormulaError, which callers show instead of a value.
 import datetime as dt
 import math
 import re
-
-from django.utils import timezone
+import threading
 
 
 class FormulaError(Exception):
@@ -242,6 +241,36 @@ def _between(a, b, unit):
     return float(math.trunc((a - b).total_seconds() / _UNITS[_unit(unit)]))
 
 
+MAX_STR = 100_000  # characters in any text a formula builds
+
+
+def _cap(s: str) -> str:
+    if len(s) > MAX_STR:
+        raise FormulaError("Text result is too long")
+    return s
+
+
+def _pow(a, b):
+    try:
+        r = to_num(a) ** to_num(b)
+    except (OverflowError, ZeroDivisionError):
+        raise FormulaError("Number out of range")
+    if isinstance(r, complex):
+        raise FormulaError("No real result")
+    if math.isinf(r) or math.isnan(r):
+        raise FormulaError("Number out of range")
+    return r
+
+
+def _replace(s, a, b):
+    s, a, b = to_str(s), to_str(a), to_str(b)
+    if a and len(s) + s.count(a) * max(0, len(b) - len(a)) > MAX_STR:
+        raise FormulaError("Text result is too long")
+    if not a and len(s) + (len(s) + 1) * len(b) > MAX_STR:
+        raise FormulaError("Text result is too long")
+    return s.replace(a, b)
+
+
 def _round(x, places=0):
     p = int(to_num(places))
     return float(round(to_num(x), p))
@@ -264,42 +293,55 @@ FUNCTIONS = {
     "floor": lambda x: float(math.floor(to_num(x))),
     "ceil": lambda x: float(math.ceil(to_num(x))),
     "sqrt": lambda x: math.sqrt(to_num(x)),
-    "pow": lambda a, b: to_num(a) ** to_num(b),
+    "pow": _pow,
     "min": lambda *a: min(_nums(a)) if _nums(a) else None,
     "max": lambda *a: max(_nums(a)) if _nums(a) else None,
     "sum": lambda *a: sum(_nums(a)),
     "mean": lambda *a: (sum(_nums(a)) / len(_nums(a))) if _nums(a) else None,
     "toNumber": lambda x: to_num(x),
-    "concat": lambda *a: "".join(to_str(x) for x in a),
-    "join": lambda lst, sep=", ": to_str(sep).join(to_str(x) for x in (lst if isinstance(lst, list) else [lst])),
+    "concat": lambda *a: _cap("".join(to_str(x) for x in a)),
+    "join": lambda lst, sep=", ": _cap(to_str(sep).join(to_str(x) for x in (lst if isinstance(lst, list) else [lst]))),
     "length": lambda x: float(len(x) if isinstance(x, list) else len(to_str(x))),
     "lower": lambda s: to_str(s).lower(),
     "upper": lambda s: to_str(s).upper(),
     "trim": lambda s: to_str(s).strip(),
     "contains": lambda s, sub: (to_str(sub) in [to_str(x) for x in s]) if isinstance(s, list) else to_str(sub).lower() in to_str(s).lower(),
-    "replace": lambda s, a, b: to_str(s).replace(to_str(a), to_str(b)),
+    "replace": _replace,
     "slice": lambda s, a, b=None: to_str(s)[int(to_num(a)): None if b is None else int(to_num(b))],
     "format": to_str,
     "empty": _empty,
-    "now": lambda: timezone.now(),
-    "today": lambda: timezone.now().replace(hour=0, minute=0, second=0, microsecond=0),
     "dateAdd": _add,
     "dateSubtract": lambda d, n, u: _add(d, -to_num(n), u),
     "dateBetween": _between,
-    "formatDate": _format_date,
+    "formatDate": lambda d, fmt="YYYY-MM-DD": _cap(_format_date(d, _cap(to_str(fmt)))),
     "year": lambda d: float(to_date(d).year) if to_date(d) else None,
     "month": lambda d: float(to_date(d).month) if to_date(d) else None,
     "day": lambda d: float(to_date(d).isoweekday() % 7) if to_date(d) else None,
     "date": lambda d: float(to_date(d).day) if to_date(d) else None,
 }
-LAZY = {"if", "ifs", "prop", "and", "or", "not"}
 
 
 class Evaluator:
-    def __init__(self, lookup):
+    def __init__(self, lookup, tz=None):
         # lookup(name) -> value of the named property for the current row
         self.lookup = lookup
         self.steps = 0
+        self.tz = tz  # the user's time zone for today()/now(); looked up when first needed
+
+    def _tz(self):
+        if self.tz is None:
+            from .clock import user_tz
+            self.tz = user_tz()
+        return self.tz
+
+    def now(self):
+        from .clock import user_now
+        return user_now(self._tz())
+
+    def today(self):
+        """The user's date, as midnight UTC: the same form as a date-only property value."""
+        d = self.now().date()
+        return dt.datetime(d.year, d.month, d.day, tzinfo=dt.UTC)
 
     def run(self, node):
         self.steps += 1
@@ -330,7 +372,7 @@ class Evaluator:
         x, y = self.run(a), self.run(b)
         if op == "+":
             if isinstance(x, str) or isinstance(y, str):
-                return to_str(x) + to_str(y)
+                return _cap(to_str(x) + to_str(y))
             return to_num(x) + to_num(y)
         if op == "-":
             if isinstance(x, (dt.date, dt.datetime)) and isinstance(y, (dt.date, dt.datetime)):
@@ -349,7 +391,7 @@ class Evaluator:
                 raise FormulaError("Division by zero")
             return math.fmod(to_num(x), d)
         if op == "^":
-            return to_num(x) ** to_num(y)
+            return _pow(x, y)
         if op in ("==", "!="):
             eq = _compare_key(x) == _compare_key(y)
             return eq if op == "==" else not eq
@@ -378,6 +420,10 @@ class Evaluator:
             return all(vals) if name == "and" else any(vals)
         if name == "not":
             return not truthy(self.run(args[0])) if args else True
+        if name in ("now", "today"):
+            if args:
+                raise FormulaError(f"Wrong number of arguments for {name}()")
+            return self.now() if name == "now" else self.today()
         fn = FUNCTIONS.get(name)
         if not fn:
             raise FormulaError(f"Unknown function “{name}”")
@@ -385,7 +431,7 @@ class Evaluator:
             return fn(*[self.run(a) for a in args])
         except TypeError:
             raise FormulaError(f"Wrong number of arguments for {name}()")
-        except (ValueError, OverflowError) as e:
+        except (ValueError, OverflowError, ZeroDivisionError) as e:
             raise FormulaError(f"{name}(): {e}")
 
 
@@ -400,17 +446,21 @@ def _compare_key(v):
 
 
 _cache: dict[str, object] = {}
+_cache_lock = threading.Lock()  # requests run on several threads
 
 
 def compile_formula(src: str):
-    if src not in _cache:
-        if len(_cache) > 500:
-            _cache.clear()
+    with _cache_lock:
+        node = _cache.get(src)
+    if node is None:
         try:
-            _cache[src] = Parser(src).parse()
+            node = Parser(src).parse()
         except FormulaError as e:
-            _cache[src] = e
-    node = _cache[src]
+            node = e
+        with _cache_lock:
+            if len(_cache) > 500:
+                _cache.clear()
+            _cache[src] = node
     if isinstance(node, FormulaError):
         raise node
     return node

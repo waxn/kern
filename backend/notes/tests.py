@@ -675,7 +675,7 @@ class AITests(TestCase):
 
         class Reply:
             def __init__(self, payload): self.payload = payload
-            def read(self): return json.dumps(self.payload).encode()
+            def read(self, amt=None): return json.dumps(self.payload).encode()
             def __enter__(self): return self
             def __exit__(self, *a): return False
 
@@ -2291,3 +2291,580 @@ class CrawlTests(TestCase):
         self.assertEqual(n("HTTPS://Blog.Test:443/a?utm_source=x&b=1#frag"), "https://blog.test/a?b=1")
         self.assertEqual(n("https://blog.test"), "https://blog.test/")
         self.assertEqual(n("ftp://x/"), "")
+
+
+# ======================================================================= v1 hardening
+# Regression tests for the backend/notes audit (C1 lives in test_restore_hardening.py).
+
+import datetime as _dt  # noqa: E402
+import io as _io  # noqa: E402
+import zipfile as _zipfile  # noqa: E402
+from unittest import mock as _mock  # noqa: E402
+
+
+class HardeningTests(TestCase):
+    def setUp(self):
+        self.c = authed()
+        self.c.raise_request_exception = False
+
+    # ---------------------------------------------------------------- helpers
+    def db(self, title="DB"):
+        return self.c.post("/api/databases", {"title": title}, format="json").json()
+
+    def prop(self, db, **kw):
+        r = self.c.post("/api/properties", {"database": db["database"]["id"], **kw}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        return r.json()
+
+    def entry(self, db, title="e", **kw):
+        return self.c.post(f"/api/databases/{db['database']['id']}/entries", {"title": title, **kw}, format="json").json()
+
+    def get_db(self, db):
+        r = self.c.get(f"/api/databases/{db['database']['id']}")
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def upload(self, name, data):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return self.c.post("/api/import", {"files": [SimpleUploadedFile(name, data)], "paths": [name]}, format="multipart")
+
+    def kern_json(self, documents, **extra):
+        return json.dumps({"format": "kern", "documents": documents, **extra}).encode()
+
+    # ------------------------------------------------- H2: Kern-JSON import
+    def test_kern_json_import_sanitises_every_block(self):
+        from notes.models import Block, Document
+        root, code, bogus, kid, img, link = uid(), uid(), uid(), uid(), uid(), uid()
+        data = self.kern_json([{"id": root, "title": "Imp", "cover": "javascript:alert(1)", "blocks": [
+            {"id": code, "parent": None, "position": 1, "type": "code", "html": '<img src=x onerror="alert(1)">'},
+            {"id": bogus, "parent": None, "position": 2, "type": "bogus", "html": "x"},
+            {"id": kid, "parent": bogus, "position": 1, "type": "paragraph", "html": "<b onclick=x()>kept</b>"},
+            {"id": img, "parent": None, "position": 3, "type": "image", "html": "", "props": {"url": "javascript:alert(1)"}},
+            {"id": link, "parent": None, "position": 4, "type": "bookmark", "props": {"url": "https://example.org/"}},
+        ]}])
+        r = self.upload("x.json", data)
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()["skipped"], [])
+        doc = Document.objects.get(title="Imp")
+        self.assertEqual(doc.cover, "")
+        blocks = {b.type: b for b in Block.objects.filter(document=doc)}
+        self.assertNotIn("bogus", blocks)
+        self.assertNotIn("onerror", blocks["code"].html)
+        self.assertNotIn("<img", blocks["code"].html)
+        self.assertEqual(blocks["paragraph"].html, "<b>kept</b>")
+        self.assertIsNone(blocks["paragraph"].parent_id)  # the unknown parent's child moved up, not lost
+        self.assertNotIn("url", blocks["image"].props)
+        self.assertEqual(blocks["bookmark"].props["url"], "https://example.org/")
+
+    def test_kern_json_import_survives_cycles_and_junk(self):
+        from notes.models import Block, Document, PropertyDef
+        a, b, c2, d1, d2 = uid(), uid(), uid(), uid(), uid()
+        db_id, p_ok, p_bad = uid(), uid(), uid()
+        data = self.kern_json([
+            {"id": d1, "parent": d2, "title": "Cyc1", "blocks": [
+                {"id": a, "parent": b, "position": 1, "type": "paragraph", "html": "a"},
+                {"id": b, "parent": a, "position": 2, "type": "paragraph", "html": "b"},
+                {"id": c2, "parent": c2, "position": 3, "type": "paragraph", "html": "c"}]},
+            {"id": d2, "parent": d1, "title": "Cyc2", "position": "NaN", "is_favorite": "yes"},
+            "not a document", {"title": "no id"},
+        ], databases=[{"id": db_id, "page": d1, "properties": [
+            {"id": p_ok, "name": "S", "type": "select", "options": "abc"},
+            {"id": p_bad, "name": "X", "type": "evil"}], "views": [{"name": "V", "type": "nope"}]}])
+        r = self.upload("y.json", data)
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()["skipped"], [])
+        self.assertEqual(Block.objects.filter(document__title="Cyc1").count(), 3)
+        self.assertFalse(Document.objects.filter(title="Cyc2").first().is_favorite)
+        self.assertEqual(PropertyDef.objects.get(name="S").options, [])
+        self.assertFalse(PropertyDef.objects.filter(name="X").exists())
+        self.assertEqual(self.c.get("/api/tree").status_code, 200)
+
+    def test_markdown_code_stays_escaped_text(self):
+        from notes.models import Block
+        r = self.upload("c.md", b"# T\n\n```\na < b && c > d <script>x</script>\n```\n")
+        self.assertEqual(r.status_code, 201, r.content)
+        code = Block.objects.get(type="code")
+        self.assertEqual(code.html, "a &lt; b &amp;&amp; c &gt; d &lt;script&gt;x&lt;/script&gt;")
+
+    def test_print_export_has_csp_allowing_only_its_own_script(self):
+        import base64
+        import hashlib
+        from notes import porting
+        doc = self.c.post("/api/documents", {"title": "P"}, format="json").json()
+        r = self.c.get(f"/api/export/document/{doc['id']}", {"as": "print"})
+        self.assertEqual(r.status_code, 200)
+        csp = r["Content-Security-Policy"]
+        self.assertIn("default-src 'none'", csp)
+        self.assertIn("img-src * data:", csp)
+        digest = base64.b64encode(hashlib.sha256(porting.PRINT_SCRIPT.encode()).digest()).decode()
+        self.assertIn(f"script-src 'sha256-{digest}'", csp)
+        self.assertNotIn("unsafe-inline' 'sha", csp)
+        self.assertIn(f"<script>{porting.PRINT_SCRIPT}</script>", r.content.decode())
+
+    # --------------------------------------------- H3, M9: formula edge cases
+    def test_formula_numeric_edges_never_500(self):
+        from notes.formula import Evaluator, FormulaError, compile_formula
+        for expr in ["(0-8)^0.5", "10^400", "0^(0-1)", "pow(0-8, 0.5)", "pow(0, 0-1)", "9^9^9", "5 % (1/0.0000)"]:
+            with self.subTest(expr=expr):
+                with self.assertRaises(FormulaError):
+                    Evaluator(lambda n: None).run(compile_formula(expr))
+        db = self.db()
+        f = self.prop(db, name="F", type="formula", config={"expr": "(0-8)^0.5"})
+        self.entry(db)
+        row = self.get_db(db)["rows"][0]["values"]
+        self.assertIn("error", row[f["id"]])
+
+    def test_formula_error_classes_are_contained_per_formula(self):
+        db = self.db()
+        good = self.prop(db, name="G", type="formula", config={"expr": "1 + 1"})
+        bad = self.prop(db, name="B", type="formula", config={"expr": "1"})
+        self.entry(db)
+        with _mock.patch("notes.dbcompute.eval_formula", side_effect=lambda d, lookup, tz=None:
+                         (_ for _ in ()).throw(ZeroDivisionError("boom")) if d.name == "B" else 2.0):
+            row = self.get_db(db)["rows"][0]["values"]
+        self.assertEqual(row[good["id"]], 2.0)
+        self.assertEqual(row[bad["id"]], {"error": "boom"})
+
+    def test_formula_text_growth_is_capped(self):
+        from notes.formula import Evaluator, FormulaError, compile_formula
+        x = '"aaaaaaaaaa"'
+        expr = x
+        for _ in range(6):
+            expr = f'replace({expr}, "a", {x})'
+        with self.assertRaisesRegex(FormulaError, "too long"):
+            Evaluator(lambda n: None).run(compile_formula(expr))
+        for e in ['concat(' + ",".join(['"' + "a" * 50_000 + '"'] * 3) + ')', '"' + "a" * 60_000 + '" + "' + "b" * 60_000 + '"']:
+            with self.assertRaisesRegex(FormulaError, "too long"):
+                Evaluator(lambda n: None).run(compile_formula(e))
+        self.assertEqual(Evaluator(lambda n: None).run(compile_formula('replace("abc", "b", "xx")')), "axxc")
+
+    # ----------------------------------------------------- H4: relation values
+    def test_relation_values_are_page_ids_only(self):
+        from notes.models import PropertyValue
+        db = self.db()
+        p = self.prop(db, name="R", type="relation", config={"target": db["database"]["id"]})
+        e = self.entry(db)
+        r = self.c.put(f"/api/documents/{e['id']}/properties/{p['id']}", {"value": ["nope", e["id"]]}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        tag = self.c.post("/api/tags", {"name": "t"}, format="json").json()
+        tp = self.c.post("/api/properties", {"name": "Rel", "type": "relation", "tag": tag["id"]}, format="json").json()
+        doc = self.c.post("/api/documents", {"title": "x"}, format="json").json()
+        r = self.c.put(f"/api/documents/{doc['id']}/properties/{tp['id']}", {"value": ["nope"]}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(self.c.get(f"/api/documents/{doc['id']}").status_code, 200)
+        r = self.entry(db, "y", values={p["id"]: ["nope"]})
+        self.assertIsNone(PropertyValue.objects.filter(document_id=r["id"], definition_id=p["id"]).first().value)
+        # Data stored before the fix (or by an old import) must not break reads either.
+        PropertyValue.objects.filter(document_id=doc["id"], definition_id=tp["id"]).update(value=["nope", 5, "x"])
+        PropertyValue.objects.filter(document_id=r["id"], definition_id=p["id"]).update(value="abc")
+        self.assertEqual(self.c.get(f"/api/documents/{doc['id']}").status_code, 200)
+        self.get_db(db)
+        self.assertEqual(self.c.get("/api/graph").status_code, 200)
+        two = self.prop(db, name="Two", type="relation", config={"target": db["database"]["id"]})
+        rev = two["config"]["reverse"]
+        PropertyValue.objects.update_or_create(document_id=e["id"], definition_id=rev, defaults={"value": [5, "x"]})
+        r = self.c.put(f"/api/documents/{e['id']}/properties/{two['id']}", {"value": [e["id"]]}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_kern_json_round_trip_keeps_tag_properties(self):
+        from notes.models import PropertyDef, PropertyValue
+        tag = self.c.post("/api/tags", {"name": "proj"}, format="json").json()
+        rel = self.c.post("/api/properties", {"name": "See also", "type": "relation", "tag": tag["id"]}, format="json").json()
+        made = self.c.post("/api/properties", {"name": "Made", "type": "created_time", "tag": tag["id"]}, format="json").json()
+        a = self.c.post("/api/documents", {"title": "TagRoot"}, format="json").json()
+        b = self.c.post("/api/documents", {"title": "Other"}, format="json").json()
+        self.c.patch(f"/api/documents/{a['id']}", {"tags": [tag["id"]]}, format="json")
+        self.c.put(f"/api/documents/{a['id']}/properties/{rel['id']}", {"value": [b["id"]]}, format="json")
+        data = self.c.get(f"/api/export/document/{a['id']}", {"as": "json"}).content
+        r = self.upload("tags.json", data)
+        self.assertEqual((r.status_code, r.json()["skipped"]), (201, []))
+        new_rel = PropertyDef.objects.filter(name="See also").exclude(id=rel["id"]).get()
+        self.assertEqual((new_rel.type, new_rel.config), ("relation", {}))
+        new_doc = [d for d in self.c.get("/api/tree").json() if d["title"] == "TagRoot" and d["id"] != a["id"]][0]
+        self.assertEqual(PropertyValue.objects.get(document_id=new_doc["id"], definition=new_rel).value, [b["id"]])
+        self.assertTrue(made)
+
+    # ------------------------------------------------------- H5: templates
+    def test_template_subpages_stay_templates(self):
+        from notes.models import Document
+        from notes.views_db import Document as _D  # noqa: F401
+        p = self.c.post("/api/documents", {"title": "Parent"}, format="json").json()
+        ch = self.c.post("/api/documents", {"title": "ChildPage", "parent": p["id"]}, format="json").json()
+        t = self.c.post("/api/templates", {"from": p["id"]}, format="json").json()
+        copies = Document.objects.filter(title="ChildPage").exclude(id=ch["id"])
+        self.assertEqual([(str(d.parent_id), d.is_template) for d in copies], [(t["id"], True)])
+        self.assertEqual(len(self.c.get("/api/search?q=ChildPage").json()["results"]), 1)
+        self.assertNotIn("ChildPage", [d["title"] for d in self.c.get("/api/tree").json() if d["id"] != ch["id"]])
+        # A page made from the template gets real (non-template) sub-pages.
+        made = self.c.post("/api/documents", {"template": t["id"]}, format="json").json()
+        kids = Document.objects.filter(parent_id=made["id"])
+        self.assertEqual([(d.title, d.is_template) for d in kids], [("ChildPage", False)])
+
+    def test_migration_marks_leaked_template_children(self):
+        import importlib
+        from django.apps import apps
+        from django.db import connection
+        from notes import search
+        from notes.models import Document, SearchEntry
+        mig = importlib.import_module("notes.migrations.0021_template_children")
+        t = Document.objects.create(title="T", is_template=True)
+        leaked = Document.objects.create(title="Leaked", parent=t)
+        grand = Document.objects.create(title="Grand", parent=leaked)
+        normal = Document.objects.create(title="Normal")
+        search.index_document(leaked)
+        mig.mark_template_children(apps, type("SE", (), {"connection": connection})())
+        self.assertTrue(Document.objects.get(id=leaked.id).is_template)
+        self.assertTrue(Document.objects.get(id=grand.id).is_template)
+        self.assertFalse(Document.objects.get(id=normal.id).is_template)
+        self.assertFalse(SearchEntry.objects.filter(document_id=leaked.id).exists())
+
+    # ---------------------------------------------- M1, M2: rollups
+    def test_rollups_of_formulas_and_dates(self):
+        a, b = self.db("A"), self.db("B")
+        rel = self.prop(a, name="Rel", type="relation", config={"target": b["database"]["id"], "two_way": False})
+        price = self.prop(b, name="Price", type="number")
+        dbl = self.prop(b, name="Double", type="formula", config={"expr": 'prop("Price") * 2'})
+        early = self.prop(a, name="Early", type="rollup", config={"relation": rel["id"], "target": "title", "fn": "earliest"})
+        sm = self.prop(a, name="Sum", type="rollup", config={"relation": rel["id"], "target": dbl["id"], "fn": "sum"})
+        show = self.prop(a, name="Show", type="rollup", config={"relation": rel["id"], "target": dbl["id"], "fn": "show"})
+        junk = self.prop(a, name="Junk", type="rollup", config={"relation": rel["id"], "target": "x", "fn": "count"})
+        self.assertEqual(junk["config"]["target"], "title")
+        ea, eb = self.entry(a, "a1"), self.entry(b, "b1")
+        self.c.put(f"/api/documents/{eb['id']}/properties/{price['id']}", {"value": 5}, format="json")
+        self.c.put(f"/api/documents/{ea['id']}/properties/{rel['id']}", {"value": [eb["id"]]}, format="json")
+        row = self.get_db(a)["rows"][0]["values"]
+        self.assertIsNone(row[early["id"]])
+        self.assertEqual(row[sm["id"]], 10.0)
+        self.assertEqual(row[show["id"]], [10.0])
+
+    # ------------------------------------------------ M3: malformed block sync
+    def test_block_sync_rejects_malformed_input_with_400(self):
+        doc = self.c.post("/api/documents", {"title": "x"}, format="json").json()
+        url = f"/api/documents/{doc['id']}/blocks/sync"
+        r = self.c.post(url, {"upserts": [{"id": uid(), "parent": None, "position": 1, "type": "todo", "html": "a",
+                                           "props": {"task": "nope", "checked": True}}]}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        for bad_block in ({"id": uid(), "position": "x"}, {"id": uid(), "position": "NaN"}, {"position": 1},
+                          {"id": uid(), "position": 1, "parent": "nope"}):
+            with self.subTest(block=bad_block):
+                r = self.c.post(url, {"upserts": [{"type": "paragraph", "html": "a", **bad_block}]}, format="json")
+                self.assertEqual(r.status_code, 400, r.content)
+
+    # ------------------------------------------------ M4: the idle-page sweep
+    def test_sweep_keeps_untitled_pages_that_hold_data(self):
+        from notes.models import Document, Task
+        tag = self.c.post("/api/tags", {"name": "t"}, format="json").json()
+        p = self.c.post("/api/properties", {"name": "Note", "type": "text", "tag": tag["id"]}, format="json").json()
+        with_value = self.c.post("/api/documents", {"title": ""}, format="json").json()
+        self.c.put(f"/api/documents/{with_value['id']}/properties/{p['id']}", {"value": "important"}, format="json")
+        with_task = self.c.post("/api/documents", {"title": ""}, format="json").json()
+        t = self.c.post("/api/tasks", {"title": "x", "project": with_task["id"]}, format="json").json()
+        linked = self.c.post("/api/documents", {"title": ""}, format="json").json()
+        src = self.c.post("/api/documents", {"title": "Src"}, format="json").json()
+        self.c.post(f"/api/documents/{src['id']}/blocks/sync", {"upserts": [
+            {"id": uid(), "parent": None, "position": 1, "type": "paragraph",
+             "html": f'<a class="ref" data-ref="doc:{linked["id"]}" href="/doc/{linked["id"]}">x</a>'}]}, format="json")
+        blank = self.c.post("/api/documents", {"title": ""}, format="json").json()
+        old = timezone_now() - _dt.timedelta(hours=2)
+        Document.objects.filter(id__in=[with_value["id"], with_task["id"], linked["id"], blank["id"]]).update(
+            created_at=old, last_opened_at=old)
+        self.assertEqual(self.c.get("/api/tree").status_code, 200)
+        for d in (with_value, with_task, linked):
+            self.assertTrue(Document.objects.filter(id=d["id"]).exists(), d)
+        self.assertFalse(Document.objects.filter(id=blank["id"]).exists())
+        self.assertEqual(str(Task.objects.get(id=t["id"]).project_id), with_task["id"])
+
+    def test_purge_reindexes_orphaned_tasks(self):
+        from notes.models import Document, Task
+        from notes import tasks as tasks_mod
+        from notes.views import purge_doc
+        doc = Document.objects.create(title="")
+        t = Task.objects.create(title="Findme orphan", document=doc)
+        tasks_mod.index_task(t)
+        purge_doc(doc)
+        self.assertIsNone(Task.objects.get(id=t.id).document_id)
+        found = self.c.get("/api/search?q=Findme&kind=task").json()["results"]
+        self.assertEqual([x["id"] for x in found], [str(t.id)])
+
+    # ------------------------------------------- M5: two-way relations on copy
+    def test_duplicate_keeps_two_way_relations_two_way(self):
+        from notes.models import PropertyValue
+        a, b = self.db("A"), self.db("B")
+        rel = self.prop(a, name="Rel", type="relation", config={"target": b["database"]["id"]})
+        rev = rel["config"]["reverse"]
+        ea, eb = self.entry(a, "a1"), self.entry(b, "b1")
+        self.c.put(f"/api/documents/{ea['id']}/properties/{rel['id']}", {"value": [eb["id"]]}, format="json")
+        dup = self.c.post(f"/api/documents/{ea['id']}/duplicate", format="json").json()
+        back = PropertyValue.objects.get(document_id=eb["id"], definition_id=rev).value
+        self.assertEqual(sorted(back), sorted([ea["id"], dup["id"]]))
+
+    # ------------------------------------------------- M6: file usage in one pass
+    def test_file_usage_map(self):
+        from notes.models import Attachment, CardNote, Document
+        from notes.views_data import usage_map
+        from django.core.files.base import ContentFile
+        a = Attachment(name="a.png", mime="image/png", size=1)
+        a.file.save(f"{a.id}.png", ContentFile(b"x"), save=True)
+        other = Attachment(name="b.png", mime="image/png", size=1)
+        other.file.save(f"{other.id}.png", ContentFile(b"x"), save=True)
+        try:
+            page = self.c.post("/api/documents", {"title": "Uses"}, format="json").json()
+            self.c.post(f"/api/documents/{page['id']}/blocks/sync", {"upserts": [
+                {"id": uid(), "parent": None, "position": 1, "type": "image", "props": {"url": a.file.url}}]}, format="json")
+            covered = Document.objects.create(title="Cover", cover=a.file.url)
+            CardNote.objects.create(kind="basic", front=f'<img src="{a.file.url}">', back="")
+            m = usage_map([a, other])
+            self.assertEqual(sorted(x["title"] for x in m[a.id]), ["1 flashcard", "Cover", "Uses"])
+            self.assertEqual(m[other.id], [])
+            self.assertTrue(covered)
+        finally:
+            a.file.delete(save=False)
+            other.file.delete(save=False)
+
+    # -------------------------------------------------- M7: SSRF guard
+    def test_check_url_refuses_cgnat_and_mapped_loopback(self):
+        from notes import views_web
+        cases = {"100.64.1.2": False, "::ffff:127.0.0.1": False, "169.254.169.254": False, "10.0.0.1": False,
+                 "93.184.216.34": True}
+        for addr, ok in cases.items():
+            with self.subTest(addr=addr), _mock.patch("notes.remote_guard.resolve", return_value=[addr]):
+                self.assertEqual(views_web.check_url("https://example.org/") is None, ok)
+        self.assertIsNotNone(views_web.check_url("ftp://example.org/"))
+        self.assertIsNotNone(views_web.check_url("http://[::1"))
+
+    # ---------------------------------------------------- M8/F2: the user's day
+    def test_timezone_setting_is_validated(self):
+        r = self.c.patch("/api/settings", {"timezone": "Mars/Olympus"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertNotIn("timezone", self.c.get("/api/settings").json())
+        r = self.c.patch("/api/settings", {"timezone": "America/Los_Angeles"}, format="json")
+        self.assertEqual(r.json()["timezone"], "America/Los_Angeles")
+
+    def test_dates_follow_the_users_timezone(self):
+        from notes import agent, clock
+        from notes.formula import Evaluator, compile_formula
+        from notes.models import Block, Task
+        # 04:00 UTC on 1 Jan 2026 is still 31 Dec 2025 in Los Angeles.
+        utc_now = _dt.datetime(2026, 1, 1, 4, 0, tzinfo=_dt.UTC)
+        self.c.patch("/api/settings", {"timezone": "America/Los_Angeles"}, format="json")
+        with _mock.patch("django.utils.timezone.now", return_value=utc_now):
+            self.assertEqual(clock.user_today(), _dt.date(2025, 12, 31))
+            self.assertEqual(Evaluator(lambda n: None).run(compile_formula("today()")),
+                             _dt.datetime(2025, 12, 31, tzinfo=_dt.UTC))
+            self.assertEqual(Evaluator(lambda n: None).run(compile_formula('formatDate(today(), "YYYY-MM-DD") == "2025-12-31"')), True)
+            self.assertIn("2025-12-31", agent.context_note(None))
+            doc = self.c.post("/api/documents", {"title": "Daily"}, format="json").json()
+            bid = uid()
+            self.c.post(f"/api/documents/{doc['id']}/blocks/sync", {"upserts": [
+                {"id": bid, "parent": None, "position": 1, "type": "todo", "html": "water plants"}]}, format="json")
+            t = Task.objects.create(title="water plants", due=_dt.date(2025, 12, 31),
+                                    recurrence={"freq": "day", "interval": 1}, block_id=bid, document_id=doc["id"])
+            r = self.c.post(f"/api/documents/{doc['id']}/blocks/sync", {"upserts": [
+                {"id": bid, "parent": None, "position": 1, "type": "todo", "html": "water plants",
+                 "props": {"task": str(t.id), "checked": True}}]}, format="json")
+            self.assertEqual(r.status_code, 200, r.content)
+        # Ticked on the evening of the 31st (local): next due is the 1st, not the 2nd.
+        self.assertEqual(Task.objects.get(id=t.id).due, _dt.date(2026, 1, 1))
+        self.assertFalse(Block.objects.get(id=bid).props.get("checked"))
+
+    # --------------------------------------------------- M12, L21: AI base URL
+    def test_ai_base_url_respects_allow_local_ai(self):
+        from accounts.models import SiteSetting
+        from notes import ai
+        self.assertEqual(ai.check_base_url("http://host.docker.internal:11434/v1"), "http://host.docker.internal:11434/v1")
+        SiteSetting.objects.update_or_create(key="allow_local_ai", defaults={"value": False})
+        with _mock.patch("notes.remote_guard.resolve", return_value=["127.0.0.1"]):
+            r = self.c.put("/api/ai/config", {"provider": "ollama", "model": "m", "base_url": "http://localhost:11434/v1"},
+                           format="json")
+            self.assertEqual(r.status_code, 400, r.content)
+            self.assertIn("private network", r.json()["detail"])
+            r = self.c.post("/api/ai/models", {"provider": "ollama", "base_url": "http://localhost:11434/v1"}, format="json")
+            self.assertEqual(r.status_code, 400)
+        with _mock.patch("notes.remote_guard.resolve", return_value=["93.184.216.34"]):
+            self.assertEqual(ai.check_base_url("https://api.example.org/v1"), "https://api.example.org/v1")
+        with self.assertRaises(ai.AIError):
+            ai.check_base_url("file:///etc/passwd")
+
+    def test_list_models_sends_stored_key_only_to_its_own_address(self):
+        from notes import ai
+
+        class Reply:
+            def read(self, amt=None): return b'{"data": [{"id": "m"}]}'
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        self.c.put("/api/ai/config", {"provider": "openai", "model": "m", "base_url": "https://api.openai.com/v1",
+                                      "api_key": "sk-stored-secret"}, format="json")
+        with _mock.patch("notes.ai.urllib.request.urlopen", return_value=Reply()) as m:
+            ai.list_models("openai", "https://attacker.example/v1")
+            self.assertNotIn("Authorization", m.call_args[0][0].headers)
+            ai.list_models("openai", "")
+            self.assertEqual(m.call_args[0][0].headers["Authorization"], "Bearer sk-stored-secret")
+
+    # ----------------------------------------------- H6: import size limits
+    def test_import_limits(self):
+        from notes import porting
+        buf = _io.BytesIO()
+        with _zipfile.ZipFile(buf, "w", _zipfile.ZIP_DEFLATED) as z:
+            z.writestr("big.md", b"a" * 50_000)
+        with _mock.patch.object(porting, "IMPORT_MAX_FILE", 10_000):
+            r = self.upload("bomb.zip", buf.getvalue())
+            self.assertEqual(r.status_code, 400, r.content)
+            self.assertIn("too large", r.json()["detail"])
+            r = self.upload("plain.md", b"a" * 20_000)
+            self.assertEqual(r.status_code, 413)
+        with _mock.patch.object(porting, "IMPORT_MAX_ENTRIES", 1):
+            buf = _io.BytesIO()
+            with _zipfile.ZipFile(buf, "w") as z:
+                z.writestr("a.md", b"a")
+                z.writestr("b.md", b"b")
+            self.assertEqual(self.upload("many.zip", buf.getvalue()).status_code, 400)
+        with _mock.patch.object(porting, "IMPORT_MAX_FILE", 10):
+            buf = _io.BytesIO()
+            with _zipfile.ZipFile(buf, "w") as z:
+                z.writestr("collection.anki2", b"x" * 100)
+            with self.assertRaisesRegex(ValueError, "too large"):
+                porting.import_anki(buf.getvalue())
+
+    def test_read_member_trusts_bytes_not_headers(self):
+        from notes import porting
+        buf = _io.BytesIO()
+        with _zipfile.ZipFile(buf, "w", _zipfile.ZIP_DEFLATED) as z:
+            z.writestr("x", b"a" * 5000)
+        z = _zipfile.ZipFile(_io.BytesIO(buf.getvalue()))
+        info = z.getinfo("x")
+        info.file_size = 10  # a lying header: never more than the limit is inflated
+        with _mock.patch.object(porting, "IMPORT_MAX_FILE", 1000), \
+                self.assertRaises((ValueError, _zipfile.BadZipFile)):
+            porting.read_member(z, info, porting._Budget())
+        info.file_size = 5000  # an honest header over the limit is refused before reading
+        with _mock.patch.object(porting, "IMPORT_MAX_FILE", 1000), self.assertRaisesRegex(ValueError, "too large"):
+            porting.read_member(z, info, porting._Budget())
+
+    # ----------------------------------------------------------- the L table
+    def test_low_severity_input_errors_are_400s(self):
+        from notes.models import PropertyDef
+        doc = self.c.post("/api/documents", {"title": "alpha"}, format="json").json()
+        for i in range(3):
+            self.c.post("/api/documents", {"title": f"alpha {i}"}, format="json")
+        self.assertEqual(self.c.get("/api/search?q=alpha&limit=abc").status_code, 200)  # L1
+        self.assertEqual(len(self.c.get("/api/search?q=alpha&limit=-1").json()["results"]), 1)
+        self.assertEqual(self.c.get("/api/search?q=alpha&offset=x").status_code, 200)
+        self.assertEqual(self.c.get("/api/suggest?q=a&limit=abc").status_code, 200)
+        self.assertEqual(self.c.post(f"/api/documents/{doc['id']}/move", {"index": "x"}, format="json").status_code, 400)  # L2
+        self.assertEqual(self.c.get("/api/tasks?priority=x").status_code, 200)  # L3
+        self.assertEqual(self.c.get("/api/cards?limit=x&offset=y").status_code, 200)
+        r = self.c.post("/api/documents", {"id": doc["id"], "title": "again"}, format="json")  # L4
+        self.assertEqual((r.status_code, r.json()["id"]), (409, doc["id"]))
+        db = self.db()
+        num = self.prop(db, name="N", type="number")
+        e = self.entry(db)
+        for v in ("NaN", "Infinity", "-inf"):
+            self.assertEqual(self.c.put(f"/api/documents/{e['id']}/properties/{num['id']}", {"value": v},
+                                        format="json").status_code, 400)  # L5
+        self.assertEqual(self.c.patch(f"/api/properties/{num['id']}", {"position": "x"}, format="json").status_code, 400)  # L6
+        view = self.get_db(db)["views"][0]
+        self.assertEqual(self.c.patch(f"/api/views/{view['id']}", {"position": "x"}, format="json").status_code, 400)
+        opt = self.c.patch(f"/api/properties/{num['id']}", {"options": "abc"}, format="json")  # L23
+        self.assertEqual(opt.status_code, 200)
+        sel = self.prop(db, name="S", type="select", options=["x", {"name": "no id"}, {"id": "a", "name": "A"}])
+        self.assertEqual([o["id"] for o in sel["options"]], ["a"])
+        PropertyDef.objects.filter(id=sel["id"]).update(options="abc")  # stored before the fix
+        self.get_db(db)
+        r = self.c.patch(f"/api/views/{view['id']}", {"config": {"x": "y" * 60_000}}, format="json")  # L24
+        self.assertEqual(r.status_code, 400)
+        r = self.c.patch(f"/api/properties/{num['id']}", {"config": {"format": "percent", "junk": "x" * 1000}}, format="json")
+        self.assertEqual(r.json()["config"], {"format": "percent"})
+
+    def test_task_detail_parses_today_and_done(self):  # L7
+        t = self.c.post("/api/tasks", {"title": "x"}, format="json").json()
+        r = self.c.patch(f"/api/tasks/{t['id']}", {"done": True, "today": "bad"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        r = self.c.patch(f"/api/tasks/{t['id']}", {"done": "false"}, format="json")
+        self.assertEqual((r.status_code, r.json()["done"]), (200, False))
+        r = self.c.patch(f"/api/tasks/{t['id']}", {"done": "maybe"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertTrue(self.c.patch(f"/api/tasks/{t['id']}", {"done": True}, format="json").json()["done"])
+
+    def test_broken_zips_are_reported_not_500(self):  # L8, L9
+        import tempfile
+        from pathlib import Path
+        from notes import backup
+        r = self.upload("broken.zip", b"PK not really")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertIn("not a valid zip", r.json()["skipped"][0])
+        with tempfile.TemporaryDirectory() as tmp, _mock.patch.object(backup, "BACKUP_DIR", Path(tmp)):
+            (Path(tmp) / "kern-20260101-000000.zip").write_bytes(b"junk")
+            r = self.c.post("/api/backups/kern-20260101-000000.zip/restore")
+        self.assertEqual(r.status_code, 400, r.content)
+
+    def test_json_export_without_children(self):  # L12
+        a = self.c.post("/api/documents", {"title": "Root"}, format="json").json()
+        self.c.post("/api/documents", {"title": "Child", "parent": a["id"]}, format="json")
+        only = json.loads(self.c.get(f"/api/export/document/{a['id']}", {"as": "json"}).content)
+        self.assertEqual([d["title"] for d in only["documents"]], ["Root"])
+        both = json.loads(self.c.get(f"/api/export/document/{a['id']}", {"as": "json", "children": "1"}).content)
+        self.assertEqual(sorted(d["title"] for d in both["documents"]), ["Child", "Root"])
+
+    def test_graph_has_one_edge_per_tag(self):  # L15
+        tag = self.c.post("/api/tags", {"name": "topic"}, format="json").json()
+        doc = self.c.post("/api/documents", {"title": "G"}, format="json").json()
+        self.c.patch(f"/api/documents/{doc['id']}", {"tags": [tag["id"]]}, format="json")
+        self.c.post(f"/api/documents/{doc['id']}/blocks/sync", {"upserts": [
+            {"id": uid(), "parent": None, "position": 1, "type": "paragraph",
+             "html": f'<a class="ref" data-ref="tag:{tag["id"]}" href="/tag/{tag["id"]}">#topic</a>'}]}, format="json")
+        edges = [e for e in self.c.get("/api/graph").json()["edges"] if e["kind"] == "tag" and e["s"] == doc["id"]]
+        self.assertEqual(len(edges), 1)
+
+    def test_permanent_delete_scrubs_relations(self):  # L17
+        from notes.models import PropertyValue
+        db = self.db()
+        p = self.prop(db, name="R", type="relation", config={"target": db["database"]["id"], "two_way": False})
+        e1, e2, e3 = self.entry(db, "1"), self.entry(db, "2"), self.entry(db, "3")
+        self.c.put(f"/api/documents/{e1['id']}/properties/{p['id']}", {"value": [e2["id"], e3["id"]]}, format="json")
+        self.c.post(f"/api/documents/{e2['id']}/trash")
+        self.assertEqual(self.c.delete(f"/api/documents/{e2['id']}").status_code, 204)
+        self.assertEqual(PropertyValue.objects.get(document_id=e1["id"], definition_id=p["id"]).value, [e3["id"]])
+
+    def test_upload_type_comes_from_the_name(self):  # L22
+        from django.conf import settings
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        import tempfile
+        old, settings.MEDIA_ROOT = settings.MEDIA_ROOT, tempfile.mkdtemp()
+        try:
+            f = self.c.post("/api/files", {"file": SimpleUploadedFile("x.html", b"<b>", "image/png")},
+                            format="multipart").json()
+            self.assertEqual(f["mime"], "text/html")
+        finally:
+            import shutil
+            shutil.rmtree(settings.MEDIA_ROOT, ignore_errors=True)
+            settings.MEDIA_ROOT = old
+
+    # --------------------------------------------------------- agent tools
+    def test_agent_tool_errors_do_not_fail_the_turn(self):
+        from django.core.exceptions import ValidationError
+        from django.http import Http404
+        from notes import agent
+        run = agent.Run()
+        for exc in (Http404(), ValidationError("“nope” is not a valid UUID.")):
+            with self.subTest(exc=type(exc).__name__), _mock.patch.object(agent.Run, "read_page", side_effect=exc):
+                out = json.loads(agent.execute(run, "read_page", {"page_id": uid()}))
+                self.assertIn("error", out)
+
+    def test_agent_mail_tools_respect_allow_mail(self):  # L19
+        from accounts import site
+        from notes import agent
+        run = agent.Run(granted=["mail.read"], mail_ok=True)
+        self.assertTrue(run.mail_ok)
+        site.update({"allow_mail": False})
+        out = json.loads(agent.execute(run, "search_mail", {"query": "x"}))
+        self.assertIn("turned off", out["error"])
+        self.assertFalse(agent.Run(granted=["mail.read"], mail_ok=True).mail_ok)
+        results, waiting = agent.dispatch(agent.Run(mail_ok=True), [{"id": "1", "name": "search_mail", "input": {"query": "x"}}])
+        self.assertEqual(waiting, [])
+        self.assertIn("turned off", results["1"])
+
+
+def timezone_now():
+    from django.utils import timezone
+    return timezone.now()

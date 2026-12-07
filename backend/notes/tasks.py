@@ -1,6 +1,7 @@
 """Tasks: recurrence and keeping tasks, checklist blocks and database entries in step."""
 import calendar
 import datetime as dt
+import uuid
 
 from django.utils import timezone
 
@@ -66,7 +67,9 @@ def advance(t: Task, today: dt.date) -> None:
 
 def set_done(t: Task, done: bool, today: dt.date | None = None) -> None:
     """Complete or reopen a task, propagating to its block and database entry."""
-    today = today or timezone.localdate()
+    if today is None:
+        from .clock import user_today
+        today = user_today()
     if done and t.recurrence:
         advance(t, today)
         t.completed_at = timezone.now()
@@ -107,11 +110,15 @@ def sync_blocks(doc: Document, blocks) -> list[Block]:
 
     Returns blocks the server changed (a recurring task un-ticks its block)."""
     patched = []
-    today = timezone.localdate()
+    today = None  # the user's date, looked up once when a recurring task is ticked
     for b in blocks:
-        tid = (b.props or {}).get("task")
+        tid = (b.props or {}).get("task") if isinstance(b.props, dict) else None
         if b.type != "todo" or not tid:
             continue
+        try:
+            tid = uuid.UUID(str(tid))
+        except ValueError:
+            continue  # not a task id (a hand-edited or foreign block)
         t = Task.objects.filter(id=tid).first()
         if not t:
             continue
@@ -128,6 +135,9 @@ def sync_blocks(doc: Document, blocks) -> list[Block]:
         checked = bool((b.props or {}).get("checked"))
         if checked != t.done:
             if checked and t.recurrence:
+                if today is None:
+                    from .clock import user_today
+                    today = user_today()
                 set_done(t, True, today)
                 b.refresh_from_db()
                 patched.append(b)

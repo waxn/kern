@@ -1,5 +1,6 @@
 """Values of database properties, including computed ones (rollups, formulas)."""
 import statistics
+import uuid
 from collections import defaultdict
 
 from .formula import Evaluator, FormulaError, compile_formula, to_date, to_json, to_str
@@ -15,14 +16,34 @@ def raw_values(doc_ids) -> dict:
     return out
 
 
+def _ids(value) -> list[str]:
+    """The page ids in a stored relation value (anything that is not one is ignored)."""
+    out = []
+    for v in value if isinstance(value, list) else []:
+        try:
+            out.append(str(uuid.UUID(str(v))))
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return out
+
+
+def _safe_date(v):
+    try:
+        return to_date(v)
+    except FormulaError:
+        return None
+
+
 def _option_names(d: PropertyDef, value):
-    names = {o.get("id"): o.get("name", "") for o in d.options or []}
+    names = {o.get("id"): o.get("name", "") for o in (d.options if isinstance(d.options, list) else []) if isinstance(o, dict)}
     if isinstance(value, list):
         return [names[v] for v in value if v in names]
     return names.get(value)
 
 
 def _rollup(fn: str, values: list):
+    # A related formula that failed is no value at all here.
+    values = [None if isinstance(v, dict) and "error" in v else v for v in values]
     present = [v for v in values if v not in (None, "", [])]
     flat = []
     for v in present:
@@ -62,16 +83,19 @@ def _rollup(fn: str, values: list):
     if fn == "percent_checked":
         return round(100 * sum(1 for v in values if v is True) / n, 1) if n else None
     if fn in ("earliest", "latest"):
-        dates = [d for d in (to_date(v) for v in flat if isinstance(v, str)) if d]
+        dates = [d for d in (_safe_date(v) for v in flat if isinstance(v, str)) if d]
         if not dates:
             return None
         return (min(dates) if fn == "earliest" else max(dates)).isoformat()
     return flat  # "show": the related values as a list
 
 
-def compute(docs: list[Document], defs: list[PropertyDef], depth: int = 0) -> dict:
+def compute(docs: list[Document], defs: list[PropertyDef], depth: int = 0, tz=None) -> dict:
     """Return {doc_id: {prop_id: value}} with computed properties filled in."""
     ids = [d.id for d in docs]
+    if tz is None and any(d.type == "formula" for d in defs):
+        from .clock import user_tz
+        tz = user_tz()  # once per call, not once per row
     raw = raw_values(ids)
     by_id = {d.id: d for d in docs}
     defs_by_id = {str(d.id): d for d in defs}
@@ -86,18 +110,24 @@ def compute(docs: list[Document], defs: list[PropertyDef], depth: int = 0) -> di
             continue
         related_ids = set()
         for did in ids:
-            related_ids.update(raw[did].get(str(rel.id)) or [])
+            related_ids.update(_ids(raw[did].get(str(rel.id))))
         related = list(
             Document.objects.filter(id__in=related_ids, trashed_at__isnull=True)
         )
         target_id = cfg.get("target") or "title"
+        if target_id != "title" and not _ids([target_id]):
+            continue
         target = None if target_id == "title" else PropertyDef.objects.filter(id=target_id).first()
         if target_id != "title" and target is None:
             continue
         if target and target.type in PropertyDef.COMPUTED:
             if depth >= 2:
                 continue
-            sub = compute(related, [target], depth + 1)
+            # The target's siblings too: a formula there may refer to them.
+            # (Other rollups there are left out: only the target's own value is needed.)
+            sub_defs = [d for d in PropertyDef.objects.filter(database_id=target.database_id)
+                        if d.type != "rollup" or d.id == target.id] if target.database_id else [target]
+            sub = compute(related, sub_defs, depth + 1, tz)
             tvals = {k: v.get(str(target.id)) for k, v in sub.items()}
         elif target:
             rv = raw_values([d.id for d in related])
@@ -111,14 +141,14 @@ def compute(docs: list[Document], defs: list[PropertyDef], depth: int = 0) -> di
             tvals = {d.id: d.title for d in related}
         alive = {str(d.id): d.id for d in related}
         for did in ids:
-            refs = [alive[x] for x in (raw[did].get(str(rel.id)) or []) if x in alive]
+            refs = [alive[x] for x in _ids(raw[did].get(str(rel.id))) if x in alive]
             rollup_values[did][str(r.id)] = _rollup(cfg.get("fn") or "show", [tvals.get(x) for x in refs])
 
     titles_needed = set()
     for d in defs:
         if d.type == "relation":
             for did in ids:
-                titles_needed.update(raw[did].get(str(d.id)) or [])
+                titles_needed.update(_ids(raw[did].get(str(d.id))))
     titles = dict(
         Document.objects.filter(id__in=titles_needed, trashed_at__isnull=True).values_list("id", "title")
     )
@@ -138,7 +168,7 @@ def compute(docs: list[Document], defs: list[PropertyDef], depth: int = 0) -> di
             elif d.type == "rollup":
                 vals[str(d.id)] = rollup_values[did].get(str(d.id))
             elif d.type == "relation":
-                vals[str(d.id)] = [x for x in vals.get(str(d.id)) or [] if x in titles]
+                vals[str(d.id)] = [x for x in _ids(vals.get(str(d.id))) if x in titles]
 
         cache: dict = {}
         active: set = set()
@@ -160,20 +190,23 @@ def compute(docs: list[Document], defs: list[PropertyDef], depth: int = 0) -> di
                     raise FormulaError("Formula refers to itself")
                 active.add(key)
                 try:
-                    cache[key] = eval_formula(d, lookup)
+                    cache[key] = eval_formula(d, lookup, tz)
                 finally:
                     active.discard(key)
                 return cache[key]
             if d.type in ("select", "status", "multi_select"):
                 return _option_names(d, v) if v is not None else ([] if d.type == "multi_select" else None)
             if d.type == "relation":
-                return [titles.get(x, "") for x in v or []]
+                return [titles.get(x, "") for x in _ids(v)]
             if d.type in ("date", "created_time", "last_edited_time"):
                 return to_date(v) if v else None
             if d.type == "boolean":
                 return bool(v)
             if d.type in ("number", "rating"):
-                return float(v) if v is not None else None
+                try:
+                    return float(v) if v is not None else None
+                except (TypeError, ValueError):
+                    raise FormulaError(f"“{name}” is not a number")
             return v
 
         for f in formulas:
@@ -183,12 +216,15 @@ def compute(docs: list[Document], defs: list[PropertyDef], depth: int = 0) -> di
                 vals[str(f.id)] = {"error": str(e)}
             except RecursionError:
                 vals[str(f.id)] = {"error": "Formula is too deeply nested"}
+            except (ArithmeticError, ValueError, TypeError) as e:
+                # No formula may break the page or database view that shows it.
+                vals[str(f.id)] = {"error": str(e) or "Invalid formula"}
         out[did] = vals
     return out
 
 
-def eval_formula(d: PropertyDef, lookup):
+def eval_formula(d: PropertyDef, lookup, tz=None):
     expr = (d.config or {}).get("expr") or ""
-    if not expr.strip():
+    if not isinstance(expr, str) or not expr.strip():
         return None
-    return Evaluator(lookup).run(compile_formula(expr))
+    return Evaluator(lookup, tz).run(compile_formula(expr))

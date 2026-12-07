@@ -1,3 +1,4 @@
+import math
 import mimetypes
 import threading
 import os
@@ -37,6 +38,15 @@ class BadRequest(Exception):
 
 def bad(msg, status=400):
     return Response({"detail": msg}, status=status)
+
+
+def int_param(params, name: str, default: int, lo: int, hi: int) -> int:
+    """An integer query parameter clamped to [lo, hi]; a missing or malformed one gives the default."""
+    try:
+        v = int(params.get(name, default))
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, v))
 
 
 def as_uuid(value):
@@ -240,24 +250,24 @@ def tree(request):
     docs = Document.objects.filter(trashed_at__isnull=True, is_template=False).order_by(
         "position", "created_at"
     )
-    _local.db_pages = {p: str(d) for d, p in Database.objects.values_list("id", "page_id")}
-    # Sweep blank pages abandoned for over an hour (e.g. tab closed mid-"New page").
-    stale = timezone.now() - timedelta(hours=1)
-    for d in docs.filter(title="", kind="page", created_at__lt=stale, entry_of__isnull=True):
-        if (d.last_opened_at or d.created_at) < stale and is_blank_page(d):
-            purge_doc(d)
-    docs = docs.all()
-    tags_by_doc: dict = {}
-    for doc_id, tag_id in Document.tags.through.objects.values_list("document_id", "tag_id"):
-        tags_by_doc.setdefault(doc_id, []).append(str(tag_id))
-    has_content = set(
-        Block.objects.exclude(html="").exclude(html__isnull=True).values_list("document_id", flat=True)
-    ) | set(
-        Block.objects.exclude(type__in=["paragraph", "bullet", "numbered", "todo", "quote"])
-        .values_list("document_id", flat=True)
-    )
-    has_children = set(Document.objects.filter(parent__isnull=False).values_list("parent_id", flat=True))
     try:
+        _local.db_pages = {p: str(d) for d, p in Database.objects.values_list("id", "page_id")}
+        # Sweep blank pages abandoned for over an hour (e.g. tab closed mid-"New page").
+        stale = timezone.now() - timedelta(hours=1)
+        for d in docs.filter(title="", kind="page", created_at__lt=stale, entry_of__isnull=True):
+            if (d.last_opened_at or d.created_at) < stale and is_blank_page(d):
+                purge_doc(d)
+        docs = docs.all()
+        tags_by_doc: dict = {}
+        for doc_id, tag_id in Document.tags.through.objects.values_list("document_id", "tag_id"):
+            tags_by_doc.setdefault(doc_id, []).append(str(tag_id))
+        has_content = set(
+            Block.objects.exclude(html="").exclude(html__isnull=True).values_list("document_id", flat=True)
+        ) | set(
+            Block.objects.exclude(type__in=["paragraph", "bullet", "numbered", "todo", "quote"])
+            .values_list("document_id", flat=True)
+        )
+        has_children = set(Document.objects.filter(parent__isnull=False).values_list("parent_id", flat=True))
         out = []
         for d in docs:
             j = doc_json(d, tags_by_doc.get(d.id, []))
@@ -285,17 +295,28 @@ def document_create(request):
     kwargs = {}
     if data.get("id"):
         kwargs["id"] = as_uuid(data["id"])
-    with tenancy.atomic():
-        doc = Document.objects.create(
-            parent=parent,
-            title=str(data.get("title", ""))[:500],
-            icon=str(data.get("icon", ""))[:64],
-            position=next_position(parent.id if parent else None),
-            last_opened_at=timezone.now(),
-            kind="group" if data.get("kind") == "group" else "page",
-            **kwargs,
-        )
-        search.index_document(doc)
+        existing = Document.objects.filter(id=kwargs["id"]).first()
+        if existing is not None:
+            # An offline client retrying a create it already made: the page is there.
+            return Response({**doc_json(existing), "detail": "A page with this id already exists."}, status=409)
+    try:
+        with tenancy.atomic():
+            doc = Document.objects.create(
+                parent=parent,
+                title=str(data.get("title", ""))[:500],
+                icon=str(data.get("icon", ""))[:64],
+                position=next_position(parent.id if parent else None),
+                last_opened_at=timezone.now(),
+                kind="group" if data.get("kind") == "group" else "page",
+                **kwargs,
+            )
+            search.index_document(doc)
+    except IntegrityError:
+        existing = Document.objects.filter(id=kwargs["id"]).first() if kwargs else None
+        if existing is None:
+            raise
+        # Two retries of the same offline create raced; the other one made the page.
+        return Response({**doc_json(existing), "detail": "A page with this id already exists."}, status=409)
     return Response(doc_json(doc, []), status=201)
 
 
@@ -304,6 +325,11 @@ def is_blank_page(doc: Document) -> bool:
     if doc.kind != "page" or doc.title.strip() or doc.icon or doc.cover or doc.entry_of_id:
         return False
     if doc.tags.exists() or doc.children.exists() or db_id_of(doc):
+        return False
+    # Data that lives outside the page's blocks still makes it a page worth keeping.
+    if (doc.property_values.exists() or doc.card_notes.exists()
+            or Task.objects.filter(Q(project=doc) | Q(document=doc)).exists()
+            or Link.objects.filter(target_kind="doc", target_id=str(doc.id)).exists()):
         return False
     for html, typ in doc.blocks.values_list("html", "type"):
         if typ not in ("paragraph", "bullet", "numbered", "todo", "quote") or re.sub(
@@ -314,12 +340,23 @@ def is_blank_page(doc: Document) -> bool:
 
 
 def purge_doc(doc: Document):
+    """Delete a document and its subtree for good (no trash)."""
     with tenancy.atomic():
-        ids = subtree_ids(doc.id)
-        for did in ids:
-            search.remove_document(did)
-        scrub_relations(ids)
-        doc.delete()
+        delete_subtree(doc)
+
+
+def delete_subtree(doc: Document) -> None:
+    """Permanently delete doc and its subtree: search rows, relation values pointing at them, and
+    the tasks that belonged to them (kept, but re-indexed without their page)."""
+    ids = subtree_ids(doc.id)
+    for did in ids:
+        search.remove_document(did)
+    scrub_relations(ids)
+    orphan_tasks = list(Task.objects.filter(document_id__in=ids))
+    doc.delete()
+    for t in orphan_tasks:
+        t.refresh_from_db()
+        tasks.index_task(t)
 
 
 @api_view(["POST"])
@@ -346,15 +383,7 @@ def document_detail(request, doc_id):
         if not doc.trashed_at:
             return bad("Move the document to the trash first.", 409)
         with tenancy.atomic():
-            ids = subtree_ids(doc.id)
-            for did in ids:
-                search.remove_document(did)
-            scrub_relations(ids)
-            orphan_tasks = list(Task.objects.filter(document_id__in=ids))
-            doc.delete()
-            for t in orphan_tasks:
-                t.refresh_from_db()
-                tasks.index_task(t)
+            delete_subtree(doc)
         return Response(status=204)
 
     data = request.data
@@ -408,7 +437,10 @@ def document_move(request, doc_id):
             .order_by("position", "created_at")
         )
         index = request.data.get("index")
-        index = len(siblings) if index is None else max(0, min(int(index), len(siblings)))
+        try:
+            index = len(siblings) if index is None else max(0, min(int(index), len(siblings)))
+        except (TypeError, ValueError):
+            return bad("Invalid index.")
         siblings.insert(index, doc)
         doc.parent = parent
         for i, d in enumerate(siblings):
@@ -434,10 +466,16 @@ def copy_document(src: Document, parent, title=None, as_template=None, entry_of=
         template_db_id=src.template_db_id if as_template is not False else None,
     )
     dst.tags.set(src.tags.all())
+    values = list(src.property_values.select_related("definition"))
     PropertyValue.objects.bulk_create(
-        PropertyValue(document=dst, definition_id=pv.definition_id, value=pv.value)
-        for pv in src.property_values.all()
+        PropertyValue(document=dst, definition_id=pv.definition_id, value=pv.value) for pv in values
     )
+    if not dst.is_template:
+        # The other side of a two-way relation now points at the copy too.
+        from .views_db import sync_reverse
+        for pv in values:
+            if pv.definition.type == "relation" and isinstance(pv.value, list) and pv.value:
+                sync_reverse(pv.definition, dst, set(), {str(v) for v in pv.value})
     blocks = list(src.blocks.all())
     ids = {b.id: uuid.uuid4() for b in blocks}
     new_blocks = [
@@ -457,7 +495,8 @@ def copy_document(src: Document, parent, title=None, as_template=None, entry_of=
         from .views_db import duplicate_database
         duplicate_database(src.database, dst)
     for child in src.children.filter(trashed_at__isnull=True):
-        copy_document(child, dst)
+        # Sub-pages of a template are template material too (kept out of the tree and search).
+        copy_document(child, dst, as_template=as_template)
     return dst
 
 
@@ -503,12 +542,19 @@ def apply_tag_templates(doc: Document, tag: Tag) -> list:
 def scrub_relations(doc_ids) -> None:
     """Remove deleted documents from relation values so relations stay valid."""
     gone = {str(i) for i in doc_ids}
-    for pv in PropertyValue.objects.filter(definition__type="relation").exclude(
-        document_id__in=doc_ids
-    ):
-        if isinstance(pv.value, list) and gone & set(pv.value):
-            pv.value = [v for v in pv.value if v not in gone] or None
-            pv.save(update_fields=["value"])
+    ordered = sorted(gone)
+    # Prefilter in SQL (relation values are JSON lists of id strings), in chunks so the query stays
+    # small, then check exactly in Python.
+    for start in range(0, len(ordered), 100):
+        match = Q()
+        for g in ordered[start:start + 100]:
+            match |= Q(value__icontains=g)
+        for pv in PropertyValue.objects.filter(definition__type="relation").filter(match).exclude(
+            document_id__in=doc_ids
+        ):
+            if isinstance(pv.value, list) and gone & set(pv.value):
+                pv.value = [v for v in pv.value if v not in gone] or None
+                pv.save(update_fields=["value"])
 
 
 @api_view(["POST"])
@@ -675,8 +721,29 @@ def blocks_version(doc: Document):
     return max(v, doc.updated_at) if v else doc.updated_at
 
 
+def _block_id(u) -> uuid.UUID:
+    if not isinstance(u, dict) or not u.get("id"):
+        raise BadRequest("Every block needs an id.")
+    try:
+        return uuid.UUID(str(u["id"]))
+    except ValueError:
+        raise BadRequest("Invalid block id.")
+
+
+def _position(value) -> float:
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        raise BadRequest("Invalid position.")
+    if not math.isfinite(f):
+        raise BadRequest("Invalid position.")
+    return f
+
+
 def apply_block_sync(doc: Document, upserts, deletes, base=None) -> None:
-    ids = [as_uuid(u["id"]) for u in upserts]
+    if not isinstance(upserts, list) or not isinstance(deletes, list):
+        raise BadRequest("upserts and deletes must be lists.")
+    ids = [_block_id(u) for u in upserts]
     existing = {b.id: b for b in Block.objects.filter(id__in=ids)}
     if base is not None:
         # Refuse to overwrite blocks someone else changed after this client last saw them.
@@ -699,8 +766,11 @@ def apply_block_sync(doc: Document, upserts, deletes, base=None) -> None:
         if btype not in BLOCK_TYPES:
             raise BadRequest(f"Unknown block type: {btype}")
         b.document = doc
-        b.parent_id = as_uuid(u["parent"]) if u.get("parent") else None
-        b.position = float(u.get("position", 0))
+        try:
+            b.parent_id = uuid.UUID(str(u["parent"])) if u.get("parent") else None
+        except ValueError:
+            raise BadRequest("Invalid parent id.")
+        b.position = _position(u.get("position", 0))
         b.type = btype
         b.html = sanitize(str(u.get("html", "")))
         b.props = clean_props(btype, u.get("props"))
@@ -937,10 +1007,11 @@ def properties(request):
         with tenancy.atomic():
             d = create_db_property(get_db(data["database"]), data)
         return Response(prop_json(d), status=201)
+    from .views_db import clean_config, clean_options
     top = PropertyDef.objects.filter(tag=tag).aggregate(m=Max("position"))["m"] or 0
     d = PropertyDef.objects.create(
-        tag=tag, name=name, type=ptype, options=data.get("options") or [], position=top + 1,
-        config=data.get("config") or {},
+        tag=tag, name=name, type=ptype, options=clean_options(data.get("options")), position=top + 1,
+        config={} if ptype == "relation" else clean_config(ptype, data.get("config") or {}),
     )
     return Response(prop_json(d), status=201)
 
@@ -964,12 +1035,18 @@ def property_detail(request, prop_id):
                 search.index_document(doc)
         return Response(status=204)
     data = request.data
+    if not isinstance(data, dict):
+        return bad("Expected an object.")
+    from .views_db import clean_config, clean_options, parse_position
     if "name" in data and str(data["name"]).strip():
         d.name = str(data["name"]).strip()[:120]
     if "options" in data and isinstance(data["options"], list):
-        d.options = data["options"]
+        d.options = clean_options(data["options"])
     if "position" in data:
-        d.position = float(data["position"])
+        try:
+            d.position = parse_position(data["position"])
+        except BadRequest as e:
+            return bad(str(e))
     with tenancy.atomic():
         if "type" in data and data["type"] in PropertyDef.TYPES and data["type"] != d.type:
             if d.type == "relation":
@@ -982,11 +1059,11 @@ def property_detail(request, prop_id):
                 d.save()
                 link_relation(d, (data.get("config") or {}))
         if "config" in data and isinstance(data["config"], dict) and d.type != "relation":
-            d.config = {**(d.config or {}), **data["config"]}
+            d.config = clean_config(d.type, {**(d.config or {}), **data["config"]})
         elif "config" in data and isinstance(data["config"], dict):
             # Relation targets are fixed once created; only display flags may change.
-            d.config = {**(d.config or {}), **{k: v for k, v in data["config"].items()
-                                              if k not in ("target", "reverse")}}
+            flags = clean_config("relation", data["config"])
+            d.config = {**(d.config or {}), **flags}
         d.save()
     return Response(prop_json(d))
 
@@ -1009,12 +1086,27 @@ def coerce_value(d: PropertyDef, value):
     t = d.type
     try:
         if t == "number":
-            return float(value) if not isinstance(value, bool) else None
+            if isinstance(value, bool):
+                return None
+            v = float(value)
+            if not math.isfinite(v):
+                raise BadRequest("Enter a finite number.")
+            return v
         if t == "boolean":
             return bool(value)
         if t == "rating":
             return max(0, min(5, int(value)))
-        if t in ("multi_select", "relation"):
+        if t == "relation":
+            # Only page ids: anything else would break every query that reads the relation.
+            items = value if isinstance(value, list) else [value]
+            out = []
+            for v in items:
+                try:
+                    out.append(str(uuid.UUID(str(v))))
+                except (ValueError, TypeError, AttributeError):
+                    continue
+            return list(dict.fromkeys(out)) or None
+        if t == "multi_select":
             items = value if isinstance(value, list) else [value]
             return list(dict.fromkeys(str(v) for v in items)) or None
         if t in PropertyDef.COMPUTED:
@@ -1083,8 +1175,8 @@ def doc_paths(doc_ids) -> dict:
 def search_view(request):
     q = request.query_params.get("q", "")
     kind = request.query_params.get("kind") or None
-    limit = min(int(request.query_params.get("limit", 30)), 100)
-    offset = int(request.query_params.get("offset", 0))
+    limit = int_param(request.query_params, "limit", 30, 1, 100)
+    offset = int_param(request.query_params, "offset", 0, 0, 100_000)
     rows, counts = search.search(q, kind, limit, offset)
     doc_ids = {uuid.UUID(r[2]) for r in rows if r[2]}
     paths, info = doc_paths(doc_ids)
@@ -1116,7 +1208,7 @@ def suggest(request):
     """Autocomplete for [[ references, # tags and (( block references."""
     q = request.query_params.get("q", "").strip()
     kinds = set(request.query_params.get("kinds", "doc,tag").split(","))
-    limit = min(int(request.query_params.get("limit", 8)), 30)
+    limit = int_param(request.query_params, "limit", 8, 1, 30)
     out = []
     if "doc" in kinds:
         qs = Document.objects.filter(trashed_at__isnull=True, is_template=False)
@@ -1171,6 +1263,10 @@ def settings_view(request):
     if request.method == "PATCH":
         if not isinstance(request.data, dict):
             return bad("Expected an object.")
+        if "timezone" in request.data:
+            from .clock import valid_timezone
+            if not valid_timezone(request.data["timezone"]):
+                return bad("Unknown time zone. Use an IANA name such as Europe/Berlin.")
         for key, value in request.data.items():
             if str(key) in private or ai_mod.is_secret_key(str(key)):
                 continue  # API keys never leave the server or change through here
@@ -1192,7 +1288,8 @@ def file_upload(request):
     f = request.FILES.get("file")
     if not f:
         return bad("No file provided.")
-    mime = f.content_type or mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+    # The name decides the type (the browser's claim is only a fallback for names without one).
+    mime = mimetypes.guess_type(f.name)[0] or f.content_type or "application/octet-stream"
     a = Attachment(name=f.name[:255], mime=mime[:127], size=f.size)
     folder = request.data.get("folder")
     if folder:
@@ -1210,7 +1307,9 @@ def health(request):
     user = request.user
     if not (user and user.is_authenticated):
         return Response({"ok": True})
-    result = {"ok": True, "version": "1.0"}
+    from kern.version import VERSION
+
+    result = {"ok": True, "version": VERSION}
 
     # Check yt-dlp availability for web archiving
     try:
@@ -1218,5 +1317,5 @@ def health(request):
         result["yt_dlp"] = yt_dlp.version.__version__
     except ImportError:
         result["yt_dlp"] = None
-    
+
     return Response(result)

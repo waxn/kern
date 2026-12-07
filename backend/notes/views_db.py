@@ -1,5 +1,6 @@
 """Databases, their views and entries; templates; the knowledge graph."""
 import json
+import math
 import uuid
 
 from django.db import transaction
@@ -102,8 +103,8 @@ def create_db_property(db: Database, data: dict) -> PropertyDef:
         raise BadRequest("Unknown property type.")
     name = str(data.get("name", "")).strip()[:120] or ptype.replace("_", " ").capitalize()
     top = db.properties.aggregate(m=Max("position"))["m"] or 0
-    options = data.get("options") or ([dict(o) for o in STATUS_OPTIONS] if ptype == "status" else [])
-    cfg = data.get("config") or {}
+    options = clean_options(data.get("options")) or ([dict(o) for o in STATUS_OPTIONS] if ptype == "status" else [])
+    cfg = data.get("config") if isinstance(data.get("config"), dict) else {}
     d = PropertyDef.objects.create(
         database=db, name=name, type=ptype, options=options, position=top + 1,
         config={} if ptype == "relation" else clean_config(ptype, cfg),
@@ -113,13 +114,69 @@ def create_db_property(db: Database, data: dict) -> PropertyDef:
     return d
 
 
+def _uuid_or_none(v):
+    try:
+        return str(uuid.UUID(str(v)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def clean_config(ptype: str, cfg: dict) -> dict:
+    if not isinstance(cfg, dict):
+        return {}
     if ptype == "rollup":
         fn = cfg.get("fn") if cfg.get("fn") in ROLLUP_FNS else "count"
-        return {"relation": cfg.get("relation"), "target": cfg.get("target") or "title", "fn": fn}
+        target = cfg.get("target") or "title"
+        return {"relation": _uuid_or_none(cfg.get("relation")),
+                "target": "title" if target == "title" else _uuid_or_none(target) or "title", "fn": fn}
     if ptype == "formula":
         return {"expr": str(cfg.get("expr", ""))[:4000]}
-    return {k: v for k, v in cfg.items() if k in ("format", "hidden_in_page")}
+    out = {}
+    if isinstance(cfg.get("format"), str):
+        out["format"] = cfg["format"][:40]
+    if "hidden_in_page" in cfg:
+        out["hidden_in_page"] = bool(cfg["hidden_in_page"])
+    return out
+
+
+OPTIONS_MAX = 500
+VIEW_CONFIG_MAX = 50_000  # bytes of JSON
+
+
+def clean_options(options) -> list:
+    """Select/status options: a list of objects with a string id (anything else is dropped)."""
+    out, seen = [], set()
+    for o in options if isinstance(options, list) else []:
+        if not isinstance(o, dict) or not isinstance(o.get("id"), str) or not o["id"] or o["id"] in seen:
+            continue
+        seen.add(o["id"])
+        item = {"id": o["id"][:120], "name": str(o.get("name") or "")[:200]}
+        for k in ("color", "group"):
+            if isinstance(o.get(k), str):
+                item[k] = o[k][:40]
+        out.append(item)
+        if len(out) >= OPTIONS_MAX:
+            break
+    return out
+
+
+def clean_view_config(cfg) -> dict:
+    """A database view's settings: any JSON object of bounded size (the views read what they know)."""
+    if not isinstance(cfg, dict):
+        return {}
+    if len(json.dumps(cfg)) > VIEW_CONFIG_MAX:
+        raise BadRequest("View settings are too large.")
+    return cfg
+
+
+def parse_position(value) -> float:
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        raise BadRequest("Invalid position.")
+    if not math.isfinite(f):
+        raise BadRequest("Invalid position.")
+    return f
 
 
 def sync_reverse(d: PropertyDef, doc: Document, old: set, new: set) -> None:
@@ -133,8 +190,8 @@ def sync_reverse(d: PropertyDef, doc: Document, old: set, new: set) -> None:
     me = str(doc.id)
     for target_id, add in [(t, True) for t in new - old] + [(t, False) for t in old - new]:
         try:
-            tid = uuid.UUID(target_id)
-        except ValueError:
+            tid = uuid.UUID(str(target_id))
+        except (ValueError, TypeError, AttributeError):
             continue
         if not Document.objects.filter(id=tid).exists():
             continue
@@ -277,9 +334,13 @@ def db_views(request, db_id):
     if vtype not in DbView.TYPES:
         return bad("Unknown view type.")
     top = db.views.aggregate(m=Max("position"))["m"] or 0
+    try:
+        config = clean_view_config(request.data.get("config"))
+    except BadRequest as e:
+        return bad(str(e))
     v = DbView.objects.create(
         database=db, type=vtype, name=str(request.data.get("name") or vtype.capitalize())[:120],
-        config=request.data.get("config") or {}, position=top + 1,
+        config=config, position=top + 1,
     )
     return Response(view_json(v), status=201)
 
@@ -300,10 +361,13 @@ def view_detail(request, view_id):
         v.name = str(data["name"] or v.type.capitalize())[:120]
     if data.get("type") in DbView.TYPES:
         v.type = data["type"]
-    if isinstance(data.get("config"), dict):
-        v.config = data["config"]
-    if "position" in data:
-        v.position = float(data["position"])
+    try:
+        if isinstance(data.get("config"), dict):
+            v.config = clean_view_config(data["config"])
+        if "position" in data:
+            v.position = parse_position(data["position"])
+    except BadRequest as e:
+        return bad(str(e))
     v.save()
     return Response(view_json(v))
 
@@ -440,10 +504,11 @@ def graph(request):
     )
     alive = {d["id"] for d in docs}
     db_pages = dict(Database.objects.values_list("id", "page_id"))
+    db_page_ids = set(db_pages.values())
     nodes = [
         {
             "id": str(d["id"]), "kind": "doc", "title": d["title"], "icon": d["icon"],
-            "db": str(d["id"]) in {str(p) for p in db_pages.values()},
+            "db": d["id"] in db_page_ids,
             "entry": bool(d["entry_of_id"]), "archived": d["is_archived"],
         }
         for d in docs
@@ -458,14 +523,15 @@ def graph(request):
 
     tags = list(Tag.objects.all())
     used_tags = set()
+    seen = set()
     for doc_id, tag_id in Document.tags.through.objects.filter(document_id__in=alive).values_list(
         "document_id", "tag_id"
     ):
+        seen.add((str(doc_id), "tag:" + str(tag_id), "tag"))  # a #tag link to the same tag adds no second edge
         edges.append({"s": str(doc_id), "t": "tag:" + str(tag_id), "kind": "tag"})
         used_tags.add(tag_id)
 
     blocks_wanted = set()
-    seen = set()
     for src, kind, target, block_id in Link.objects.filter(source_document_id__in=alive).values_list(
         "source_document_id", "target_kind", "target_id", "source_block_id"
     ):
@@ -502,16 +568,13 @@ def graph(request):
     for doc_id, value in PropertyValue.objects.filter(
         definition__type="relation", document_id__in=alive
     ).values_list("document_id", "value"):
-        for target in value or []:
-            try:
-                if uuid.UUID(target) in alive:
-                    a, b = sorted([str(doc_id), target])
-                    key = (a, b, "relation")
-                    if key not in seen:
-                        seen.add(key)
-                        edges.append({"s": str(doc_id), "t": target, "kind": "relation"})
-            except ValueError:
-                continue
+        for target in dbcompute._ids(value):  # page ids only (older data may hold anything)
+            if uuid.UUID(target) in alive:
+                a, b = sorted([str(doc_id), target])
+                key = (a, b, "relation")
+                if key not in seen:
+                    seen.add(key)
+                    edges.append({"s": str(doc_id), "t": target, "kind": "relation"})
     return Response({"nodes": nodes, "edges": edges})
 
 
@@ -521,9 +584,10 @@ def document_agenda(request, doc_id):
     import datetime as dt
     from .tasks import task_json
     from .views import get_doc, subtree_ids
+    from .clock import user_today
     root = get_doc(doc_id)
     ids = subtree_ids(root.id)
-    today = timezone.localdate()
+    today = user_today()
     try:
         days = max(1, min(366, int(request.query_params.get("days", 45))))
     except ValueError:
