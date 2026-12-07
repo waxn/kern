@@ -14,8 +14,8 @@ docker compose up -d --build
 Then open `http://<your server>:8420` (the port is `KERN_PORT`; pick an unusual
 one in `.env`). The first visit shows the **setup wizard**:
 
-1. **Setup code**: printed in the server log, so only someone with access to the
-   server can claim it: `docker compose logs backend`.
+1. **Setup code** (like `1A2B-3C4D-5E6F-7A8B`; dashes optional): printed in the server log,
+   so only someone with access to the server can claim it: `docker compose logs backend`.
 2. **Administrator**: your username and password.
 3. **Access**: whether people can sign up (invite only / approve each / open),
    and whether visitors who are not signed in see a **public landing page** at `/`
@@ -38,26 +38,97 @@ signing up.
 - Kern listens on `0.0.0.0` by default so you can reach it on a server. Set
   `KERN_BIND=127.0.0.1` in `.env` to keep it on the machine, for example behind a
   reverse proxy. Kern itself speaks plain HTTP: put it behind HTTPS (Caddy, nginx,
-  Traefik, a tunnel) and set `KERN_HTTPS=1` so the session cookie is `Secure`.
+  Traefik, a tunnel) and set `KERN_HTTPS=1` so the session cookie is `Secure`. Also set
+  `KERN_TRUSTED_PROXIES` (see [Behind a reverse proxy](#behind-a-reverse-proxy)).
+- Every other setting is an environment variable in `.env`; `.env.example` lists them all with
+  their defaults. Only variables named in `docker-compose.yml` reach the containers.
 - Update: `git pull && docker compose up -d --build`. Database migrations run
   automatically when the backend starts.
 - **Upgrading from a version without accounts:** the first administrator you create
   takes over the existing notes, files and repositories, so nothing is lost.
+- Logs: `docker compose logs backend` (and `mail`, `apps`, ...). Errors are logged with their
+  traceback; `KERN_LOG_LEVEL=DEBUG|INFO|WARNING|ERROR` sets the detail (default `INFO`).
+
+### Behind a reverse proxy
+
+Kern limits sign-in attempts per address, so it needs to know each visitor's real address. Behind
+another proxy, every request comes from that proxy, and until you tell Kern to trust it, all
+visitors share one address: a burst of wrong passwords from anyone would then lock sign-in for
+everybody for 15 minutes.
+
+1. In `.env`: `KERN_BIND=127.0.0.1` (when the proxy runs on the same machine), `KERN_HTTPS=1`, and
+   `KERN_TRUSTED_PROXIES` set to the proxy's address **as the web container sees it**, space
+   separated if there are several (not commas). For a proxy on the same host that is the Docker
+   network's gateway, shown by
+   `docker network inspect kern_default -f '{{(index .IPAM.Config 0).Gateway}}'`
+   (e.g. `KERN_TRUSTED_PROXIES=172.18.0.1`); for a proxy elsewhere on the LAN its own address,
+   e.g. `192.168.1.10`. Empty (the default) trusts no proxy.
+2. The proxy must pass the visitor's address in `X-Forwarded-For` (all of the ones below do).
+   Kern's web container reads that header right to left and stops at the first address it does
+   not trust, so a visitor cannot make one up.
+3. `docker compose up -d` again.
+
+```
+# Caddy (on the host)
+kern.example.com {
+	reverse_proxy 127.0.0.1:8420
+}
+
+# nginx
+location / {
+	proxy_pass http://127.0.0.1:8420;
+	proxy_set_header Host $host;
+	proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+	proxy_set_header X-Forwarded-Proto $scheme;
+	proxy_http_version 1.1;                    # WebSockets for apps
+	proxy_set_header Upgrade $http_upgrade;
+	proxy_set_header Connection "upgrade";
+	client_max_body_size 0;                    # big uploads, backups and git pushes
+	proxy_read_timeout 1h;
+}
+```
+
+If your proxy rewrites the `Host` header, also list the public host name in `KERN_TRUSTED_HOSTS`.
+
+### Locked out?
+
+Run these on the server, in the folder with `docker-compose.yml` (they work while Kern is running,
+and run as Kern's own user, like the services):
+
+- Forgot the password, or the account is locked after too many attempts:
+  `docker compose run --rm backend python manage.py kern_reset_password <username>` asks for a new
+  password (or pass `--password …`), signs that account out everywhere and lifts its sign-in locks.
+- Lost the authenticator app and the recovery codes:
+  `docker compose run --rm backend python manage.py kern_disable_2fa <username>` turns two-factor
+  sign-in off for that account (the password stays). Turn it on again before using mail.
+- An administrator can also sign someone out on every device: `POST /api/admin/users/<id>/sign-out`.
 
 ### Accounts and privacy
 
 Every user gets a completely separate workspace: `/data/users/<id>/` holds their own
-SQLite database, uploaded files, git repositories and backups, and the app only ever
-opens the folder of the signed-in user. There is no shared notes table to filter,
-so a bug cannot leak one person's pages to another. Administrators manage accounts but
-cannot read anyone's pages through the app.
+SQLite database, uploaded files, git repositories and backups, and the server only ever
+opens the folder of the signed-in user. There is no shared notes table to filter, so a
+bug in a query cannot leak one person's pages to another. Administrators manage accounts,
+and Kern gives them no screen or API to read anyone's pages.
+
+**Apps are the exception, so only open apps you trust.** An app ([Apps](#apps)) is served from
+Kern's own address, so its JavaScript runs in your browser as Kern and can do anything you can
+do in Kern while you have it open: read your pages, files and (after two-factor sign-in) your
+mail. Whoever writes an app's code can therefore act as whoever opens it. With apps for
+*Administrators* (the default), that means any administrator; with *Everyone*, any user can
+write an app that takes over the account of anybody, administrators included, who opens it.
+Anyone with shell access to the server can of course read everything.
 
 - Passwords are hashed (PBKDF2), at least 10 characters, and checked against common
-  passwords. Repeated failures lock a username (and an address) for 15 minutes.
+  passwords. 8 wrong passwords for a username from one address lock that username from that
+  address for 15 minutes (so a stranger cannot lock you out); 50 from all addresses together, or
+  60 from one address for any usernames, lock as well. The setup code is limited the same way.
 - Sessions use an HTTP-only, `SameSite=Lax` cookie. Writes need an `X-Kern` header
   and are refused when the browser says they come from another site.
 - Uploaded files (`/media/…`) are served by the backend after checking the session,
-  from the signed-in user's own folder, never straight from disk.
+  from the signed-in user's own folder, never straight from disk. Only images, PDFs, plain text,
+  audio and video open in the browser; everything else (HTML, SVG, ...) is downloaded, so a
+  file cannot run script on Kern's address. Kern's own viewers still show them, sandboxed.
 - Changing a password signs out every other device. Signing out clears the offline copies this
   browser kept.
 - **Two-factor sign-in** (Settings → Account): an authenticator app code at every sign-in, with
@@ -159,6 +230,12 @@ keeps them running (restarts, zero-downtime deploys, one-click rollback), shows 
 memory, and lets you choose per app who can open it: only you, signed-in users or everyone, with
 public paths for device APIs. Every app runs in the one `apps` service under a user of its own.
 Details: [docs/apps.md](docs/apps.md).
+
+Who may create apps is set in Settings → Server → Apps: *Off*, *Administrators* (the default) or
+*Everyone*. **Warning:** apps run on Kern's own address, so an app's code acts as whoever opens
+it (see [Accounts and privacy](#accounts-and-privacy)). *Everyone* lets any user write an app
+that takes over the account of anyone who opens it, administrators included. Choose it only
+when you trust every user.
 
 ### Bookmarks
 
@@ -295,8 +372,8 @@ Settings → Reminders), home-screen widgets and a share target. Build it with `
     (History, last 50), restorable at any time.
   - Word (.docx) documents are viewable, converted to HTML in the browser;
     they cannot be edited. Other office formats are download-only.
-  - Media is streamed with HTTP range requests (Caddy in Docker, a
-    range-aware fallback view in development), so big files seek instantly.
+  - Media is streamed with HTTP range requests (by the backend, which checks
+    the session; Caddy passes `/media` through), so big files seek instantly.
 - Import: Markdown files or whole folders (front-matter tags, `[[wiki
   links]]` resolved by title, images brought along, Notion/Obsidian folder
   layout), HTML, OPML, CSV (becomes a database with inferred column types),
@@ -386,6 +463,7 @@ Apps run separately: `.venv/bin/python manage.py apps_worker` (the Vite dev serv
 Mail sync runs separately: `.venv/bin/python manage.py mail_worker`, or `manage.py demo --user <name>` for a
 demo mailbox with no mail server (see [docs/mail.md](docs/mail.md)).
 The setup code for a development server is printed by `kern_boot` (or set `KERN_SETUP_CODE`).
+Test mode (one shared database) is on only for `manage.py test` or with `KERN_TESTING=1`.
 The service worker only runs in a production build: `npm run build && npm run preview`
 (also proxies the API).
 Frontend checks: `cd frontend && npm run check`; unit tests: `npm test`.

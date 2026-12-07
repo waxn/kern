@@ -10,7 +10,7 @@ from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from rest_framework.decorators import api_view, parser_classes, permission_classes
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny
@@ -25,6 +25,12 @@ from .models import GitToken
 BACKEND = "django.contrib.auth.backends.ModelBackend"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$")
 _dummy_hash = None
+# Failed sign-ins in a 15-minute window before a lock (accounts/throttle.py).
+LOGIN_LIMIT = 8          # one username from one address
+LOGIN_USER_LIMIT = 50    # one username from all addresses together
+LOGIN_IP_LIMIT = 60      # one address, any usernames
+SETUP_IP_LIMIT = 8       # setup codes from one address
+SETUP_ANY_KEY, SETUP_ANY_LIMIT = "setup:any", 50  # setup codes from all addresses together
 
 
 def bad(msg, status=400, **extra):
@@ -91,6 +97,28 @@ def check_email(email) -> str:
     return email
 
 
+def create_user(username: str, **fields) -> User:
+    """Create an account unless the name is taken in any letter case. The check and the insert run
+    in one transaction (SQLite takes the write lock at BEGIN), so two sign-ups for "Bob" and "bob"
+    cannot both pass. Raises ValueError (name taken) or IntegrityError (same exact name)."""
+    with transaction.atomic():
+        check_username(username)
+        return User.objects.create_user(username=username, **fields)
+
+
+def _setup_code_step(request, data) -> tuple[str, Response | None]:
+    """Check the setup code. Every attempt counts against the address and against all addresses
+    together, before the code is compared, so neither a burst nor many addresses get far."""
+    ip_key = f"setup:{throttle.client_ip(request)}"
+    wait = throttle.hit((ip_key, SETUP_IP_LIMIT), (SETUP_ANY_KEY, SETUP_ANY_LIMIT))
+    if wait:
+        return ip_key, bad("Too many attempts. Try again later.", 429, retry_after=wait)
+    if not site.check_setup_code(data.get("code")):
+        return ip_key, bad("That setup code is not right. It is printed in the server log.", 403)
+    throttle.refund(ip_key, SETUP_ANY_KEY)  # the right code; a typo in the form below costs nothing
+    return ip_key, None
+
+
 def sign_in(request, user: User) -> None:
     login(request._request, user, backend=BACKEND)
 
@@ -131,14 +159,10 @@ def setup(request):
     """First run: create the first administrator and choose how the server behaves."""
     if site.setup_complete():
         return bad("Setup is already finished.", 409)
-    ip_key = f"setup:{throttle.client_ip(request)}"
-    wait = throttle.locked(ip_key)
-    if wait:
-        return bad("Too many attempts. Try again later.", 429, retry_after=wait)
     data = request.data if isinstance(request.data, dict) else {}
-    if not site.check_setup_code(data.get("code")):
-        throttle.fail(ip_key, 8)
-        return bad("That setup code is not right. It is printed in the server log.", 403)
+    ip_key, err = _setup_code_step(request, data)
+    if err:
+        return err
     try:
         username = check_username(data.get("username"))
         email = check_email(data.get("email"))
@@ -153,6 +177,8 @@ def setup(request):
             site.mark_setup_complete()
     except ValueError as e:
         return bad(str(e))
+    except IntegrityError:
+        return bad("That username is taken.")
     adopt_legacy_data(user)
     tenancy.ensure_db(user.id)
     site.retire_setup_code()
@@ -172,14 +198,10 @@ def setup_restore(request):
 
     if site.setup_complete():
         return bad("Setup is already finished.", 409)
-    ip_key = f"setup:{throttle.client_ip(request)}"
-    wait = throttle.locked(ip_key)
-    if wait:
-        return bad("Too many attempts. Try again later.", 429, retry_after=wait)
     data = request.data
-    if not site.check_setup_code(data.get("code")):
-        throttle.fail(ip_key, 8)
-        return bad("That setup code is not right. It is printed in the server log.", 403)
+    ip_key, err = _setup_code_step(request, data)
+    if err:
+        return err
     f = request.FILES.get("file")
     if not f:
         return bad("Choose a backup file.")
@@ -204,16 +226,23 @@ def setup_restore(request):
                 pw_hash = acct.get("password") or ""
                 identify_hasher(pw_hash)  # a real Django password hash, or this raises
         except ValueError as e:
-            if not acct.get("username") or not acct.get("password"):
+            gave_name = data.get("username") or acct.get("username")
+            gave_password = data.get("password") or acct.get("password")
+            if not gave_name or not gave_password:
                 return bad("This backup is from an older version and has no account in it. "
                            "Choose a username and password for the administrator.", need_account=True)
-            return bad(str(e))
+            # They (or the backup) did give an account, but it was refused: say why.
+            return bad(str(e), need_account=not (acct.get("username") and acct.get("password")))
         with transaction.atomic():
             if site.setup_complete():
                 return bad("Setup is already finished.", 409)
             user = User(username=username, email=email, is_staff=True, is_superuser=True)
             user.password = pw_hash
-            user.save()
+            try:
+                with transaction.atomic():
+                    user.save()
+            except IntegrityError:
+                return bad("That username is taken.")
             cfg = acct.get("site") if isinstance(acct.get("site"), dict) else {}
             if isinstance(data.get("site_name"), str) and data["site_name"].strip():
                 cfg = {**cfg, "site_name": data["site_name"]}
@@ -253,9 +282,12 @@ def login_view(request):
     data = request.data if isinstance(request.data, dict) else {}
     username = str(data.get("username") or "").strip()[:150]
     password = str(data.get("password") or "")[:1024]
-    ukey = f"login:u:{username.lower()}"
-    ikey = f"login:ip:{throttle.client_ip(request)}"
-    wait = max(throttle.locked(ukey), throttle.locked(ikey))
+    ip = throttle.client_ip(request)
+    # The strict lock is per username *and* address, so a stranger guessing cannot lock the real
+    # person out; a much higher per-username limit still stops guessing spread over many addresses.
+    ukey, gkey, ikey = f"login:u:{username.lower()}:{ip}", f"login:u:{username.lower()}", f"login:ip:{ip}"
+    # Counted before the password check, so parallel guesses cannot all get past the lock.
+    wait = throttle.hit((ukey, LOGIN_LIMIT), (gkey, LOGIN_USER_LIMIT), (ikey, LOGIN_IP_LIMIT))
     if wait:
         return bad(f"Too many failed attempts. Try again in {max(1, wait // 60)} min.", 429, retry_after=wait)
     user = User.objects.filter(username__iexact=username).first() if username else None
@@ -268,24 +300,23 @@ def login_view(request):
     else:
         ok = user.check_password(password)
     if not ok:
-        throttle.fail(ukey, 8)
-        throttle.fail(ikey, 60)
-        return bad("Wrong username or password.", 401)
+        return bad("Wrong username or password.", 401)  # the attempt is already counted
     if not user.is_active:
+        throttle.refund(ukey, gkey, ikey)
         return bad("This account is waiting for an administrator's approval, or has been disabled.", 403)
     second = False
     if totp.enabled(user):
         code = str(data.get("code") or "").strip()[:64]
         if not code:
             # Right password; ask for the second step. Not counted as a failure.
+            throttle.refund(ukey, gkey, ikey)
             return bad("Enter the code from your authenticator app.", 401, needs_code=True)
         kind = totp.check_code(user, code)
         if not kind:
-            throttle.fail(ukey, 8)
-            throttle.fail(ikey, 60)
             return bad("That code didn't work. Codes change every 30 seconds.", 401, needs_code=True)
         second = True
     throttle.clear(ukey)
+    throttle.refund(gkey, ikey)
     tenancy.ensure_db(user.id)
     sign_in(request, user)
     if second:
@@ -320,9 +351,8 @@ def signup(request):
     except ValueError as e:
         return bad(str(e))
     try:
-        user = User.objects.create_user(username=username, email=email, password=password,
-                                        is_active=(mode == "open"))
-    except Exception:
+        user = create_user(username=username, email=email, password=password, is_active=(mode == "open"))
+    except (IntegrityError, ValueError):
         return bad("That username is taken.")
     throttle.fail(ikey, 10)
     if mode == "approval":
@@ -340,12 +370,12 @@ def change_password(request):
     user = request.user
     data = request.data if isinstance(request.data, dict) else {}
     key = f"pw:{user.id}"
-    wait = throttle.locked(key)
+    wait = throttle.hit((key, 6))
     if wait:
         return bad("Too many attempts. Try again later.", 429, retry_after=wait)
     if not user.check_password(str(data.get("current") or "")):
-        throttle.fail(key, 6)
         return bad("Your current password is wrong.", 403)
+    throttle.refund(key)  # right; a new password that is refused below costs nothing
     try:
         pw = check_password_ok(data.get("new"), user.username, user.email)
     except ValueError as e:
@@ -399,8 +429,10 @@ def admin_users(request):
         except ValueError as e:
             return bad(str(e))
         admin = bool(data.get("is_admin"))
-        u = User.objects.create_user(username=username, email=email, password=password,
-                                     is_staff=admin, is_superuser=admin)
+        try:
+            u = create_user(username=username, email=email, password=password, is_staff=admin, is_superuser=admin)
+        except (IntegrityError, ValueError):
+            return bad("That username is taken.")
         tenancy.ensure_db(u.id)
         return Response(user_json(u), status=201)
     out = []
@@ -454,6 +486,18 @@ def admin_user_detail(request, user_id):
     return Response(user_json(u))
 
 
+@api_view(["POST"])
+@permission_classes([IsAdmin])
+def admin_user_sign_out(request, user_id):
+    """Sign a user out on every browser and device (e.g. a lost phone or a stolen session).
+    For the administrator's own account, this browser stays signed in."""
+    u = User.objects.filter(id=user_id).first()
+    if not u:
+        return bad("No such user.", 404)
+    keep = request._request.session.session_key if u.id == request.user.id else None
+    return Response({"signed_out": totp.end_other_sessions(u, keep)})
+
+
 @api_view(["GET", "PATCH"])
 @permission_classes([IsAdmin])
 def admin_site(request):
@@ -481,12 +525,12 @@ def _mail_connected(user) -> bool:
 
 def _check_password_step(request, user, data) -> Response | None:
     key = f"2fa:{user.id}"
-    wait = throttle.locked(key)
+    wait = throttle.hit((key, 6))
     if wait:
         return bad("Too many attempts. Try again later.", 429, retry_after=wait)
     if not user.check_password(str(data.get("password") or "")):
-        throttle.fail(key, 6)
         return bad("Your password is wrong.", 403)
+    throttle.refund(key)
     return None
 
 
@@ -520,13 +564,13 @@ def two_factor_confirm(request):
     """Step 2: a first code from the app turns it on. Other sessions are signed out."""
     u, data = request.user, request.data if isinstance(request.data, dict) else {}
     key = f"2fa:{u.id}"
-    if throttle.locked(key):
-        return bad("Too many attempts. Try again later.", 429)
     d = totp.device(u)
     if d is None or d.confirmed:
         return bad("Start the setup first.", 409)
+    wait = throttle.hit((key, 6))
+    if wait:
+        return bad("Too many attempts. Try again later.", 429, retry_after=wait)
     if not totp.verify(u, str(data.get("code") or ""), allow_unconfirmed=True):
-        throttle.fail(key, 6)
         return bad("That code didn't work. Check the time on your phone and try again.")
     d.refresh_from_db()
     d.confirmed = True
@@ -548,9 +592,12 @@ def two_factor_disable(request):
     err = _check_password_step(request, u, data)
     if err:
         return err
+    wait = throttle.hit((f"2fa:{u.id}", 6))
+    if wait:
+        return bad("Too many attempts. Try again later.", 429, retry_after=wait)
     if not totp.check_code(u, str(data.get("code") or "")):
-        throttle.fail(f"2fa:{u.id}", 6)
         return bad("That code didn't work.", 403)
+    throttle.refund(f"2fa:{u.id}")
     totp.disable(u)
     request._request.session.pop(totp.SESSION_KEY, None)
     return Response({"enabled": False})

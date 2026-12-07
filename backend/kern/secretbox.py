@@ -17,6 +17,8 @@ from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 
+from .secretfile import read_or_create
+
 _lock = threading.Lock()
 _fernet: Fernet | None = None
 
@@ -38,14 +40,10 @@ def _load() -> Fernet:
         if _fernet is not None:
             return _fernet
         path = key_path()
-        if not path.exists():
-            if os.environ.get("KERN_SECRET_BOX_KEY_FILE"):
-                raise SecretBoxError(f"Key file {path} does not exist.")
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(Fernet.generate_key())
-        _fernet = Fernet(path.read_bytes().strip())
+        if not path.exists() and os.environ.get("KERN_SECRET_BOX_KEY_FILE"):
+            raise SecretBoxError(f"Key file {path} does not exist.")
+        # Created once, atomically: the web, mail and apps services may start together.
+        _fernet = Fernet(read_or_create(path, Fernet.generate_key))
         return _fernet
 
 

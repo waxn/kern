@@ -13,6 +13,6 @@ urlpatterns = [
     # Git smart-HTTP protocol (clone/fetch/push). Lives outside /api on purpose: git
     # clients cannot send the X-Kern header that ApiGuardMiddleware requires there.
     re_path(r"^git/(?P<subpath>.+)$", git_entry),
-    # In Docker the web container serves /media directly; this is the fallback (range-aware).
+    # Uploaded files of the signed-in user (range-aware). The web container (Caddy) passes /media here.
     re_path(r"^media/(?P<path>.*)$", serve_media),
 ]

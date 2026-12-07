@@ -3,6 +3,37 @@
 #   The setup code is in the log:    docker compose logs backend
 name: kern
 
+# Settings every Kern service reads (they all load the same Django settings). Set them in .env;
+# an empty value means "use the default" (see .env.example). Only variables listed in this file
+# reach the containers: a line in .env alone is not enough.
+x-kern-env: &kern-env
+  KERN_DATA_DIR: /data
+  KERN_LOG_LEVEL: ${KERN_LOG_LEVEL:-}
+  KERN_DEBUG: ${KERN_DEBUG:-0}
+  KERN_SECRET_KEY: ${KERN_SECRET_KEY:-}
+  KERN_SECRET_BOX_KEY_FILE: ${KERN_SECRET_BOX_KEY_FILE:-}
+  KERN_APP_URL: ${KERN_APP_URL:-}
+  KERN_MAIL_MAX_ATTACHMENT_MB: ${KERN_MAIL_MAX_ATTACHMENT_MB:-25}
+  KERN_MAIL_POLL_SECONDS: ${KERN_MAIL_POLL_SECONDS:-120}
+  KERN_MAIL_FETCH_BATCH: ${KERN_MAIL_FETCH_BATCH:-50}
+  KERN_RISK_RULES_FILE: ${KERN_RISK_RULES_FILE:-}
+
+# CI limits: read by the backend (when a push starts a run, old runs are pruned) and the ci service.
+x-kern-ci-env: &kern-ci-env
+  KERN_CI_CONCURRENCY: ${KERN_CI_CONCURRENCY:-1}
+  KERN_CI_DEFAULT_TIMEOUT_MIN: ${KERN_CI_DEFAULT_TIMEOUT_MIN:-30}
+  KERN_CI_MAX_TIMEOUT_MIN: ${KERN_CI_MAX_TIMEOUT_MIN:-360}
+  KERN_CI_KEEP_RUNS: ${KERN_CI_KEEP_RUNS:-50}
+  KERN_CI_POLL_SECONDS: ${KERN_CI_POLL_SECONDS:-2}
+  KERN_CI_MAX_LOG_MB: ${KERN_CI_MAX_LOG_MB:-20}
+  KERN_CI_MAX_ARTIFACT_MB: ${KERN_CI_MAX_ARTIFACT_MB:-500}
+  KERN_CI_DEFAULT_IMAGE: ${KERN_CI_DEFAULT_IMAGE:-}
+  KERN_CI_GHA_IMAGE: ${KERN_CI_GHA_IMAGE:-}
+  KERN_CI_KANIKO_IMAGE: ${KERN_CI_KANIKO_IMAGE:-}
+  KERN_CI_BUILD_PLATFORMS: ${KERN_CI_BUILD_PLATFORMS:-}
+  KERN_CI_DOCKER_MEMORY_MB: ${KERN_CI_DOCKER_MEMORY_MB:-}
+  KERN_CI_DOCKER_NETWORK: ${KERN_CI_DOCKER_NETWORK:-}
+
 services:
   backend:
     build:
@@ -11,7 +42,7 @@ services:
         PARCEL_SCRAPER_VERSION: ${PARCEL_SCRAPER_VERSION:-0.1225.0}
     restart: unless-stopped
     environment:
-      KERN_DATA_DIR: /data
+      <<: [*kern-env, *kern-ci-env]
       # Set KERN_HTTPS=1 when Kern is served over HTTPS by a proxy in front of it.
       KERN_HTTPS: ${KERN_HTTPS:-0}
       KERN_TRUSTED_HOSTS: ${KERN_TRUSTED_HOSTS:-}
@@ -20,6 +51,11 @@ services:
       KERN_SSH_PORT: ${KERN_SSH_PORT:-2222}
       # Where the apps service listens for the backend (start, stop, live numbers).
       KERN_APPS_CONTROL: http://apps:8101
+      # Choose the first-run setup code yourself (empty: a random one, printed in the log).
+      KERN_SETUP_CODE: ${KERN_SETUP_CODE:-}
+      # Any value turns off checking watched bookmarks for changes. Empty: on.
+      KERN_NO_MONITOR: ${KERN_NO_MONITOR:-}
+      KERN_RELEASE_MAX_BYTES: ${KERN_RELEASE_MAX_BYTES:-2147483648}
     volumes:
       - kern_data:/data
     extra_hosts:
@@ -46,7 +82,9 @@ services:
       backend:
         condition: service_healthy
     environment:
-      KERN_DATA_DIR: /data
+      <<: *kern-env
+      # Restart the mail worker this often (seconds) to pick up DNS changes; 0 = never.
+      KERN_MAIL_DNS_RESTART_SECONDS: ${KERN_MAIL_DNS_RESTART_SECONDS:-600}
       # The free browser service (below) that lets package tracking read USPS, FedEx and other carriers
       # that turn plain requests away. Set FLARESOLVERR_URL= (empty) in .env to not use it.
       FLARESOLVERR_URL: ${FLARESOLVERR_URL-http://trawl:8191}
@@ -75,15 +113,21 @@ services:
       args:
         PARCEL_SCRAPER_VERSION: ${PARCEL_SCRAPER_VERSION:-0.1225.0}
     command: ["apps-worker"]
+    # A real PID 1 reaps the app processes the worker stops; without it they pile up as zombies
+    # and count against each app's process limit (KERN_APPS_MAX_PROCS).
+    init: true
     restart: unless-stopped
     stop_grace_period: 20s
     depends_on:
       backend:
         condition: service_healthy
     environment:
-      KERN_DATA_DIR: /data
-      # KERN_APPS_BUILD_TIMEOUT: 900   # seconds a build step may take
-      # KERN_APPS_START_TIMEOUT: 60    # seconds a new release has to start answering
+      <<: *kern-env
+      KERN_APPS_BUILD_TIMEOUT: ${KERN_APPS_BUILD_TIMEOUT:-900}            # seconds a build step may take
+      KERN_APPS_START_TIMEOUT: ${KERN_APPS_START_TIMEOUT:-60}             # seconds a new release has to start answering
+      KERN_APPS_CONCURRENT_DEPLOYS: ${KERN_APPS_CONCURRENT_DEPLOYS:-2}    # builds at the same time
+      KERN_APPS_ISOLATION: ${KERN_APPS_ISOLATION:-auto}                   # auto | require | off (docs/apps.md)
+      KERN_APPS_UID_BASE: ${KERN_APPS_UID_BASE:-20000}                    # first user id given to apps
     volumes:
       - kern_data:/data
     extra_hosts:
@@ -97,20 +141,19 @@ services:
     build: ./backend
     command: ["ci-worker"]
     restart: unless-stopped
+    # On a stop the worker cancels running jobs and removes their containers (within ~45 s) first.
+    stop_grace_period: 60s
     depends_on:
       backend:
         condition: service_healthy
       docker-guard:
         condition: service_healthy
     environment:
-      KERN_DATA_DIR: /data
+      <<: [*kern-env, *kern-ci-env]
       KERN_CI_RUNNER: docker
       KERN_DOCKER_SOCKET: /run/kern-docker/docker.sock
       KERN_DOCKER_GUARD_SOCKET: /run/kern-docker/docker.sock
-      # KERN_CI_CONCURRENCY: 1          # runs at the same time
-      # KERN_CI_DEFAULT_TIMEOUT_MIN: 30 # per job unless the pipeline says otherwise
-      # KERN_CI_MAX_TIMEOUT_MIN: 360    # upper limit for any timeout
-      # KERN_CI_KEEP_RUNS: 50           # runs (with logs and artifacts) kept per repository
+      KERN_CI_MAX_WORKSPACE_MB: ${KERN_CI_MAX_WORKSPACE_MB:-4096}  # a job's workspace when copied out
     volumes:
       - kern_data:/data
       - ci_socket:/run/kern-docker
@@ -146,7 +189,7 @@ services:
       backend:
         condition: service_healthy
     environment:
-      KERN_DATA_DIR: /data
+      <<: [*kern-env, *kern-ci-env]
       KERN_APPS_CONTROL: http://apps:8101  # pushes over SSH deploy apps right away
     volumes:
       - kern_data:/data
@@ -159,6 +202,9 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    environment:
+      # Behind another reverse proxy: its address(es), SPACE separated (README, "Behind a reverse proxy").
+      KERN_TRUSTED_PROXIES: ${KERN_TRUSTED_PROXIES:-}
     ports:
       # The first visit shows the setup wizard. Change the port or restrict the address in .env.
       - "${KERN_BIND:-0.0.0.0}:${KERN_PORT:-8420}:80"

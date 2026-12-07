@@ -1,10 +1,13 @@
 """Server-wide settings (chosen in the setup wizard, editable by admins) and the setup code."""
 import os
+import re
 import secrets
 from pathlib import Path
 
 from django.conf import settings
 from django.utils.crypto import constant_time_compare
+
+from kern.secretfile import read_or_create
 
 from .models import SiteSetting
 
@@ -16,6 +19,7 @@ DEFAULTS = {
     "allow_mail": True,         # let users connect a mail account (mail/)
     "allow_local_mail": False,  # allow mail servers on private addresses (mail/hosts.py)
     "allow_local_git_remotes": False,  # allow git mirrors and webhooks to private addresses (notes/remote_guard.py)
+    "allow_local_ai": True,     # allow AI base URLs on private addresses, e.g. Ollama on host.docker.internal (notes/ai.py)
     "apps_access": "admins",    # who may create and run apps (kernapps/): off | admins | everyone
 }
 APPS_ACCESS = ("off", "admins", "everyone")
@@ -36,7 +40,8 @@ def update(values: dict) -> dict:
     if "site_name" in values:
         name = str(values["site_name"] or "").strip()[:60]
         clean["site_name"] = name or DEFAULTS["site_name"]
-    for k in ("landing_enabled", "allow_git", "allow_mail", "allow_local_mail", "allow_local_git_remotes"):
+    for k in ("landing_enabled", "allow_git", "allow_mail", "allow_local_mail", "allow_local_git_remotes",
+              "allow_local_ai"):
         if k in values:
             clean[k] = bool(values[k])
     if "signup_mode" in values:
@@ -70,19 +75,27 @@ def _token_path() -> Path:
     return Path(settings.DATA_DIR) / "setup_code"
 
 
+def _new_code() -> bytes:
+    """64 random bits as 16 hex digits in groups of four: 1A2B-3C4D-5E6F-7A8B."""
+    raw = secrets.token_hex(8).upper()
+    return "-".join(raw[i:i + 4] for i in range(0, 16, 4)).encode()
+
+
 def setup_code() -> str:
     env = os.environ.get("KERN_SETUP_CODE", "").strip()
     if env:
         return env
-    p = _token_path()
-    if not p.exists():
-        p.write_text(secrets.token_hex(4).upper())
-        p.chmod(0o600)
-    return p.read_text().strip()
+    return read_or_create(_token_path(), _new_code).decode()
+
+
+def _normalized(code) -> str:
+    """Upper case, without the dashes and spaces people type or leave out."""
+    return re.sub(r"[\s-]", "", str(code or "")).upper()
 
 
 def check_setup_code(given: str) -> bool:
-    return constant_time_compare(str(given or "").strip().upper(), setup_code().upper())
+    expected = _normalized(setup_code())
+    return bool(expected) and constant_time_compare(_normalized(given), expected)
 
 
 def retire_setup_code() -> None:

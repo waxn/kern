@@ -1,3 +1,15 @@
+# Global options. Behind another reverse proxy (HTTPS), set KERN_TRUSTED_PROXIES to that proxy's
+# address(es), space separated, e.g. "172.18.0.0/16" or "10.0.0.5 10.0.0.6" (README, "Behind a
+# reverse proxy"). Then the real visitor's address is taken from the proxy's X-Forwarded-For,
+# reading right to left (strict), so a visitor cannot make one up. Unset: no proxy is trusted and
+# the address of whoever connects is the visitor's, as before.
+{
+	servers {
+		trusted_proxies static {$KERN_TRUSTED_PROXIES:}
+		trusted_proxies_strict
+	}
+}
+
 :80 {
 	encode zstd gzip
 
@@ -9,8 +21,12 @@
 		-Server
 	}
 
+	# The backend is told the visitor's address (see the global options above), always as one
+	# value it can trust: it limits sign-in attempts per address.
 	handle /api/* {
-		reverse_proxy backend:8000
+		reverse_proxy backend:8000 {
+			header_up X-Forwarded-For {http.vars.client_ip}
+		}
 	}
 
 	# Git smart HTTP (clone/fetch/push): stream both ways, no size limit, no buffering.
@@ -18,6 +34,7 @@
 	@git path_regexp ^/git/([^/]+/)?[^/]+\.git/
 	handle @git {
 		reverse_proxy backend:8000 {
+			header_up X-Forwarded-For {http.vars.client_ip}
 			flush_interval -1
 			transport http {
 				read_timeout 10m
@@ -30,6 +47,7 @@
 	# them from that user's own folder (with HTTP range support for audio, video and big PDFs).
 	handle /media/* {
 		reverse_proxy backend:8000 {
+			header_up X-Forwarded-For {http.vars.client_ip}
 			flush_interval -1
 			transport http {
 				read_timeout 10m

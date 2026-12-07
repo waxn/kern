@@ -299,3 +299,302 @@ class IsolationTests(TransactionTestCase):
         self.assertEqual(client(admin).delete(f"/api/admin/users/{self.bob.id}").status_code, 204)
         self.assertFalse(folder.exists())
         self.assertFalse(User.objects.filter(username="bob").exists())
+
+
+# ------------------------------------------------------------------ v1 hardening
+
+
+def _retrying(fn, tries=200):
+    """Run fn, retrying while the in-memory test database reports a lock (shared cache has no busy wait)."""
+    import time
+
+    from django.db import OperationalError
+    for _ in range(tries):
+        try:
+            return fn()
+        except OperationalError as e:
+            if "locked" not in str(e):
+                raise
+            time.sleep(0.005)
+    raise AssertionError("database stayed locked")
+
+
+class ThrottleRaceTests(TransactionTestCase):
+    """Parallel requests must each be counted (gunicorn runs 2 workers x 12 threads)."""
+
+    def _parallel(self, n, fn):
+        import threading
+
+        from django.db import connection
+        barrier = threading.Barrier(n)
+        out, errors = [], []
+
+        def run():
+            try:
+                barrier.wait()
+                out.append(_retrying(fn))
+            except Exception as e:  # reported below
+                errors.append(e)
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=run) for _ in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        return out
+
+    def test_concurrent_failures_are_all_counted(self):
+        from accounts import throttle
+        from accounts.models import Throttle
+        self._parallel(40, lambda: throttle.fail("race", 1000))
+        self.assertEqual(Throttle.objects.get(key="race").count, 40)
+
+    def test_a_burst_gets_no_more_attempts_than_the_limit(self):
+        from accounts import throttle
+        waits = self._parallel(24, lambda: throttle.hit(("burst", 8)))
+        self.assertEqual(sum(1 for w in waits if w == 0), 8)
+        self.assertTrue(throttle.locked("burst"))
+
+
+class HardeningTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user("admin", password=PW, is_staff=True, is_superuser=True)
+        site.mark_setup_complete()
+
+    def login(self, c, password, ip="127.0.0.1", **extra):
+        return c.post("/api/auth/login", {"username": "admin", "password": password, **extra}, format="json",
+                      REMOTE_ADDR=ip)
+
+    def test_a_stranger_cannot_lock_out_the_real_user(self):
+        for _ in range(8):
+            self.assertEqual(self.login(client(), "bad", ip="203.0.113.9").status_code, 401)
+        self.assertEqual(self.login(client(), PW, ip="203.0.113.9").status_code, 429)  # the guesser is locked
+        self.assertEqual(self.login(client(), PW, ip="198.51.100.7").status_code, 200)  # the admin is not
+
+    def test_guessing_one_username_from_many_addresses_is_limited_too(self):
+        from unittest import mock
+
+        from accounts import views
+        self.assertGreater(views.LOGIN_USER_LIMIT, views.LOGIN_LIMIT)
+        with mock.patch.object(views, "LOGIN_USER_LIMIT", 3):  # each try is a slow password hash
+            for i in range(3):
+                self.assertEqual(self.login(client(), "bad", ip=f"203.0.113.{i}").status_code, 401)
+            r = self.login(client(), PW, ip="198.51.100.7")
+        self.assertEqual(r.status_code, 429)
+        self.assertGreater(r.json()["retry_after"], 0)
+
+    def test_successful_sign_ins_do_not_use_up_the_limits(self):
+        from unittest import mock
+
+        from accounts import views
+        with mock.patch.multiple(views, LOGIN_LIMIT=2, LOGIN_USER_LIMIT=2, LOGIN_IP_LIMIT=2):
+            for _ in range(4):
+                self.assertEqual(self.login(client(), PW).status_code, 200)
+
+    def test_two_factor_confirm_says_how_long_to_wait(self):
+        from accounts import throttle, totp
+        totp.start_setup(self.admin)
+        for _ in range(6):
+            throttle.fail(f"2fa:{self.admin.id}", 6)
+        r = client(self.admin).post("/api/auth/2fa/confirm", {"code": "123456"}, format="json")
+        self.assertEqual(r.status_code, 429)
+        self.assertGreater(r.json()["retry_after"], 0)
+
+    def test_usernames_that_differ_only_in_case_or_race_are_a_clean_400(self):
+        from unittest import mock
+
+        from accounts import views
+        a = client(self.admin)
+        r = a.post("/api/admin/users", {"username": "ADMIN", "password": PW}, format="json")
+        self.assertEqual((r.status_code, r.json()["detail"]), (400, "That username is taken."))
+        # The other request won the race after this one's check: the database refuses, not a 500.
+        with mock.patch.object(views, "check_username", side_effect=lambda name, exclude_id=None: name):
+            r = a.post("/api/admin/users", {"username": "admin", "password": PW}, format="json")
+        self.assertEqual((r.status_code, r.json()["detail"]), (400, "That username is taken."))
+        self.assertEqual(User.objects.filter(username__iexact="admin").count(), 1)
+
+    def test_admin_can_sign_a_user_out_everywhere(self):
+        bob = User.objects.create_user("bob", password=PW)
+        b1, b2 = client(), client()
+        for c in (b1, b2):
+            c.post("/api/auth/login", {"username": "bob", "password": PW}, format="json")
+        self.assertEqual(client(bob).post(f"/api/admin/users/{bob.id}/sign-out").status_code, 403)
+        r = client(self.admin).post(f"/api/admin/users/{bob.id}/sign-out")
+        self.assertEqual(r.status_code, 200)
+        self.assertGreaterEqual(r.json()["signed_out"], 2)
+        self.assertEqual(b1.get("/api/tree").status_code, 401)
+        self.assertEqual(b2.get("/api/tree").status_code, 401)
+
+    def test_housekeeping_removes_old_counters_and_sessions(self):
+        import datetime as dt
+
+        from django.contrib.sessions.models import Session
+        from django.utils import timezone
+
+        from accounts import housekeeping
+        from accounts.models import Throttle
+        now = timezone.now()
+        old = now - dt.timedelta(hours=2)
+        Throttle.objects.create(key="old", count=3, window_start=old)
+        Throttle.objects.create(key="old-lock-over", count=0, window_start=old, locked_until=old + dt.timedelta(minutes=15))
+        Throttle.objects.create(key="old-but-locked", count=0, window_start=old, locked_until=now + dt.timedelta(minutes=5))
+        Throttle.objects.create(key="fresh", count=1, window_start=now)
+        Session.objects.create(session_key="x" * 32, session_data="", expire_date=old)
+        Session.objects.create(session_key="y" * 32, session_data="", expire_date=now + dt.timedelta(days=1))
+        self.assertEqual(housekeeping.run(), {"sessions": 1, "throttle": 2})
+        self.assertEqual(sorted(Throttle.objects.values_list("key", flat=True)), ["fresh", "old-but-locked"])
+        self.assertTrue(Session.objects.filter(session_key="y" * 32).exists())
+
+    def test_client_ip_trusts_only_private_hops_and_the_last_forwarded_entry(self):
+        from django.test import RequestFactory
+
+        from accounts.throttle import client_ip
+        rf = RequestFactory()
+
+        def ip(remote, fwd=""):
+            return client_ip(rf.get("/", REMOTE_ADDR=remote, HTTP_X_FORWARDED_FOR=fwd))
+
+        self.assertEqual(ip("172.18.0.3", "203.0.113.5"), "203.0.113.5")
+        self.assertEqual(ip("10.0.0.2", "6.6.6.6, 203.0.113.5"), "203.0.113.5")  # left entries can be made up
+        self.assertEqual(ip("fd00::1", "2001:db8::7"), "2001:db8::7")
+        self.assertEqual(ip("172.32.0.1", "203.0.113.5"), "172.32.0.1")  # not a private address
+        self.assertEqual(ip("8.8.8.8", "203.0.113.5"), "8.8.8.8")
+        self.assertEqual(ip("127.0.0.1", "not an address"), "127.0.0.1")
+
+
+class SetupCodeTests(TestCase):
+    def test_code_is_64_bits_grouped_and_forgiving_to_type(self):
+        import re
+        code = site.setup_code()
+        self.assertRegex(code, r"^[0-9A-F]{4}(-[0-9A-F]{4}){3}$")
+        self.assertTrue(site.check_setup_code(code.lower().replace("-", "")))
+        self.assertTrue(site.check_setup_code(" " + re.sub("-", " ", code) + " "))
+        self.assertFalse(site.check_setup_code(code[:-1]))
+        self.assertFalse(site.check_setup_code(""))
+
+    def test_setup_codes_are_limited_across_all_addresses(self):
+        from accounts import views
+        for i in range(views.SETUP_ANY_LIMIT):
+            r = client().post("/api/setup", {"code": "WRONG"}, format="json", REMOTE_ADDR=f"203.0.113.{i % 200}")
+            self.assertEqual(r.status_code, 403)
+        r = client().post("/api/setup", {"code": site.setup_code(), "username": "admin", "password": PW},
+                          format="json", REMOTE_ADDR="198.51.100.1")
+        self.assertEqual(r.status_code, 429)
+        self.assertFalse(User.objects.exists())
+
+
+class RestoreErrorTests(SetupRestoreTests):
+    def test_an_old_backup_with_a_weak_password_says_what_is_wrong(self):
+        zp = fake_backup(self.tmp / "old.zip")
+        r = self.post(zp, username="admin", password="short")
+        self.assertEqual(r.status_code, 400)
+        self.assertNotIn("older version", r.json()["detail"])
+        self.assertIn("too short", r.json()["detail"])
+        self.assertTrue(r.json()["need_account"])
+
+
+class CommandTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user("admin", password=PW, is_staff=True, is_superuser=True)
+        site.mark_setup_complete()
+
+    def call(self, *args):
+        import io
+
+        from django.core.management import call_command
+        out = io.StringIO()
+        call_command(*args, stdout=out)
+        return out.getvalue()
+
+    def test_reset_password_signs_out_and_unlocks(self):
+        from django.core.management.base import CommandError
+
+        from accounts import throttle
+        c = client()
+        c.post("/api/auth/login", {"username": "admin", "password": PW}, format="json")
+        for _ in range(8):
+            client().post("/api/auth/login", {"username": "admin", "password": "bad"}, format="json")
+        with self.assertRaises(CommandError):
+            self.call("kern_reset_password", "admin", "--password", "short")
+        out = self.call("kern_reset_password", "ADMIN", "--password", "a brand new passphrase")
+        self.assertIn("New password set for admin", out)
+        self.assertEqual(c.get("/api/tree").status_code, 401)
+        self.assertFalse(throttle.locked("login:u:admin:127.0.0.1"))
+        r = client().post("/api/auth/login", {"username": "admin", "password": "a brand new passphrase"}, format="json")
+        self.assertEqual(r.status_code, 200)
+        with self.assertRaises(CommandError):
+            self.call("kern_reset_password", "nobody", "--password", "a brand new passphrase")
+
+    def test_disable_2fa(self):
+        from accounts import totp
+        totp.start_setup(self.admin)
+        d = totp.device(self.admin)
+        d.confirmed = True
+        d.save()
+        totp.new_recovery_codes(self.admin, count=1)
+        self.assertIn("is off for admin", self.call("kern_disable_2fa", "admin"))
+        self.assertFalse(totp.enabled(self.admin))
+        self.assertEqual(totp.recovery_left(self.admin), 0)
+        self.assertIn("Nothing to do", self.call("kern_disable_2fa", "admin"))
+
+    def test_boot_survives_one_broken_user_database(self):
+        from unittest import mock
+
+        from accounts.management.commands import kern_boot
+        User.objects.create_user("bob", password=PW)
+        seen = []
+
+        def ensure(uid):
+            seen.append(uid)
+            if uid == self.admin.id:
+                raise RuntimeError("database disk image is malformed")
+
+        with mock.patch.object(kern_boot.tenancy, "ensure_db", side_effect=ensure), \
+                self.assertLogs("accounts.management.commands.kern_boot", "ERROR") as logs:
+            import io
+
+            from django.core.management import call_command
+            err = io.StringIO()
+            call_command("kern_boot", stdout=io.StringIO(), stderr=err)
+        self.assertEqual(len(seen), 2)  # went on to the next user
+        self.assertIn(f"user {self.admin.id}", logs.output[0])
+        self.assertIn("could not be prepared", err.getvalue())
+
+
+class MediaHeaderTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("alice", password=PW)
+        from django.conf import settings
+        self.root = Path(settings.MEDIA_ROOT)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.names = []
+
+    def tearDown(self):
+        for n in self.names:
+            (self.root / n).unlink(missing_ok=True)
+
+    def put(self, name, data=b"x"):
+        self.names.append(name)
+        (self.root / name).write_bytes(data)
+        return client(self.user).get(f"/media/{name}")
+
+    def test_only_safe_types_open_in_the_browser(self):
+        r = self.put("kern-test-page.html", b"<script>alert(1)</script>")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r["Content-Disposition"].startswith("attachment"))
+        self.assertIn("sandbox", r["Content-Security-Policy"])
+        self.assertEqual(r["X-Content-Type-Options"], "nosniff")
+        r = self.put("kern-test-pic.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>")
+        self.assertTrue(r["Content-Disposition"].startswith("attachment"))
+        r = self.put("kern-test-pic.png", b"\x89PNG")
+        self.assertTrue(r["Content-Disposition"].startswith("inline"))
+        self.assertNotIn("Content-Security-Policy", r)
+
+    def test_stored_archives_are_not_sent_as_a_transfer_encoding(self):
+        r = self.put("kern-test-a.tar.gz", b"\x1f\x8b")
+        self.assertNotIn("Content-Encoding", r)
+        self.assertEqual(r["Content-Type"], "application/octet-stream")
+        self.assertTrue(r["Content-Disposition"].startswith("attachment"))

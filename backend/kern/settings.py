@@ -1,16 +1,20 @@
 import os
 import secrets
+import sys
 from pathlib import Path
 
-import sys
+from kern.secretfile import read_or_create
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-if "test" in sys.argv or os.environ.get("KERN_TESTING") == "1":
+# Test mode (one shared database instead of one per user): `manage.py test`, or KERN_TESTING=1
+# (pytest sets it, see kern_testenv.py). Only the command itself counts, so an argument that
+# happens to be "test" (`manage.py demo --user test`) does not switch it on.
+KERN_TESTING = sys.argv[1:2] == ["test"] or os.environ.get("KERN_TESTING") == "1"
+if KERN_TESTING:
     os.environ.setdefault("KERN_NO_AUTO_BACKUP", "1")
-DATA_DIR = Path(os.environ.get("KERN_DATA_DIR", BASE_DIR / "data"))
+DATA_DIR = Path(os.environ.get("KERN_DATA_DIR") or BASE_DIR / "data")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 # Each user's database, files and repositories live in DATA_DIR/users/<id>/ (see kern/tenancy.py).
-KERN_TESTING = "test" in sys.argv or os.environ.get("KERN_TESTING") == "1"
 HTTPS = os.environ.get("KERN_HTTPS", "0") == "1"  # served over HTTPS (by a proxy in front)
 
 
@@ -18,11 +22,8 @@ def _secret_key() -> str:
     env = os.environ.get("KERN_SECRET_KEY")
     if env:
         return env
-    path = DATA_DIR / "secret_key"
-    if not path.exists():
-        path.write_text(secrets.token_urlsafe(50))
-        path.chmod(0o600)
-    return path.read_text().strip()
+    # Created once, atomically: services starting together all read the same complete key.
+    return read_or_create(DATA_DIR / "secret_key", lambda: secrets.token_urlsafe(50).encode()).decode()
 
 
 SECRET_KEY = _secret_key()
@@ -100,6 +101,29 @@ MEDIA_ROOT = DATA_DIR / "media"
 MEDIA_URL = "/media/"
 DATA_UPLOAD_MAX_MEMORY_SIZE = 64 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 8 * 1024 * 1024
+# Big uploads (a backup to restore can be gigabytes) are spooled on the data volume, not in the
+# container's own /tmp, which may be small.
+FILE_UPLOAD_TEMP_DIR = DATA_DIR / "tmp"
+FILE_UPLOAD_TEMP_DIR.mkdir(parents=True, exist_ok=True)
+
+# ---- logging: everything to stderr, so `docker compose logs` shows it (also unhandled errors,
+# which Django otherwise only mails to ADMINS). KERN_LOG_LEVEL=DEBUG|INFO|WARNING|ERROR.
+LOG_LEVEL = (os.environ.get("KERN_LOG_LEVEL") or "").strip().upper()
+if LOG_LEVEL not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):  # unset or a typo: never fail to start
+    LOG_LEVEL = "WARNING" if KERN_TESTING else "INFO"
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"stderr": {"class": "logging.StreamHandler", "formatter": "plain"}},  # stderr by default
+    "root": {"handlers": ["stderr"], "level": LOG_LEVEL},
+    "loggers": {
+        "django": {"handlers": ["stderr"], "level": LOG_LEVEL, "propagate": False},
+        # Errors (500s, with the traceback) only: 4xx answers are part of normal use.
+        "django.request": {"level": "ERROR"},
+        "django.security.DisallowedHost": {"level": "ERROR"},
+    },
+}
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["accounts.auth.SessionUser"],
@@ -130,11 +154,11 @@ MAIL_PIPELINE = [
     "mail.pipeline.stages.MuteStage",
     "mail.pipeline.stages.SnoozeReplyStage",
 ]
-RISK_RULES_FILE = os.environ.get("KERN_RISK_RULES_FILE", str(BASE_DIR / "mail" / "risk" / "rules.yaml"))
+RISK_RULES_FILE = os.environ.get("KERN_RISK_RULES_FILE") or str(BASE_DIR / "mail" / "risk" / "rules.yaml")
 IMAGE_PROXY_MAX_BYTES = 10 * 1024 * 1024
-MAX_ATTACHMENT_BYTES = int(os.environ.get("KERN_MAIL_MAX_ATTACHMENT_MB", "25")) * 1024 * 1024
+MAX_ATTACHMENT_BYTES = int(os.environ.get("KERN_MAIL_MAX_ATTACHMENT_MB") or "25") * 1024 * 1024
 MAIL_TUNING = {
-    "POLL_SECONDS": int(os.environ.get("KERN_MAIL_POLL_SECONDS", "120")),
-    "FETCH_BATCH": int(os.environ.get("KERN_MAIL_FETCH_BATCH", "50")),
+    "POLL_SECONDS": int(os.environ.get("KERN_MAIL_POLL_SECONDS") or "120"),
+    "FETCH_BATCH": int(os.environ.get("KERN_MAIL_FETCH_BATCH") or "50"),
 }
 

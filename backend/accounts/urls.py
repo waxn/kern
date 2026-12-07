@@ -18,5 +18,6 @@ urlpatterns = [
     path("auth/2fa/recovery", v.two_factor_recovery),
     path("admin/users", v.admin_users),
     path("admin/users/<int:user_id>", v.admin_user_detail),
+    path("admin/users/<int:user_id>/sign-out", v.admin_user_sign_out),
     path("admin/site", v.admin_site),
 ]

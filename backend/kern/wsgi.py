@@ -9,3 +9,8 @@ application = get_wsgi_application()
 from notes import monitor  # noqa: E402
 
 monitor.start()
+
+# Expired sessions and old sign-in counters are removed every few hours (accounts/housekeeping.py).
+from accounts import housekeeping  # noqa: E402
+
+housekeeping.start()
