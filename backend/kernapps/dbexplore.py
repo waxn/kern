@@ -413,8 +413,11 @@ def table_rows(app_id: int, rel: str, table: str, offset=0, limit=50, order: str
             for k in keys:
                 parts.append(f"CASE WHEN typeof({k}) = 'blob' OR length({k}) > {CELL_TEXT} THEN NULL ELSE {k} END")
             sql = f"SELECT {', '.join(parts) or '1'} FROM {quote_ident(table)}"
-            if order:
-                sql += f" ORDER BY {quote_ident(order)} {'DESC' if direction.lower() == 'desc' else 'ASC'}"
+            # The row's key breaks ties, so paging through equal values never skips or repeats a row.
+            ordering = [f"{quote_ident(order)} {'DESC' if direction.lower() == 'desc' else 'ASC'}"] if order else []
+            ordering += keys
+            if ordering:
+                sql += " ORDER BY " + ", ".join(ordering)
             total = con.execute(f"SELECT count(*) FROM {quote_ident(table)}").fetchone()[0]
             raw = con.execute(sql + " LIMIT ? OFFSET ?", (limit, offset)).fetchall() if cols else []
         except sqlite3.DatabaseError as e:

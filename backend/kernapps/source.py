@@ -103,7 +103,7 @@ def export(app, path: Path, sha: str, dest: Path) -> None:
     try:
         r = subprocess.run(isolation.wrap(["tar", "-x", "--no-same-owner", "--no-same-permissions", "-C", str(dest)], app.id),
                            stdin=archive.stdout, capture_output=True, timeout=600,
-                           env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+                           env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, preexec_fn=isolation.limits())
     finally:
         archive.stdout.close()
         err = archive.stderr.read().decode(errors="replace")

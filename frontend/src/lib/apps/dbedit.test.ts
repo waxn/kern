@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { typed } from './dbedit.ts';
+import { expectOf, typed } from './dbedit.ts';
 
 describe('typed', () => {
 	it('keeps text as text', () => {
@@ -14,5 +14,15 @@ describe('typed', () => {
 	});
 	it('never rounds a large integer', () => {
 		expect(typed('9007199254740993', 'INTEGER', null)).toBe('9007199254740993');
+	});
+});
+
+describe('expectOf', () => {
+	const values = { id: 7, note: null, body: 'shortened…', pic: { blob: 12 }, n: 1.5 };
+	it('names every column shown in full, never a BLOB or a shortened value', () => {
+		expect(expectOf(values, ['body'])).toEqual({ id: 7, note: null, n: 1.5 });
+	});
+	it('adds a shortened value once its full value is known', () => {
+		expect(expectOf(values, ['body'], { body: 'the whole text' })).toEqual({ id: 7, note: null, body: 'the whole text', n: 1.5 });
 	});
 });

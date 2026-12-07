@@ -6,7 +6,7 @@
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { fileSize, modKey } from '#lib/util.ts';
 	import { appsApi, type DbCell, type DbColumn } from './types.ts';
-	import { isBlob, typed } from './dbedit.ts';
+	import { expectOf, isBlob, typed } from './dbedit.ts';
 
 	let { slug, file, table, columns, row = null, focus = '', onclose, onsaved }: {
 		slug: string; file: string; table: string; columns: DbColumn[];
@@ -73,17 +73,22 @@
 		if (busy || (row && !dirty)) return;
 		const edits = fields.filter(changed);
 		const values = Object.fromEntries(edits.map((f) => [f.col.name, valueOf(f)]));
-		if (!row) send({ file, table, op: 'insert', values });
-		else send({ file, table, op: 'update', key: row.key, values, expect: Object.fromEntries(edits.map((f) => [f.col.name, f.was as string | number | null])) });
+		const shown = row;
+		if (!shown) {
+			send({ file, table, op: 'insert', values });
+			return;
+		}
+		// The whole row as shown must be unchanged (not only the edited columns): a rowid the app reused for
+		// another row, or a change made meanwhile, is refused. Edited long values are compared in full.
+		const full = Object.fromEntries(edits.filter((f) => shown.cut.includes(f.col.name)).map((f) => [f.col.name, f.was]));
+		send({ file, table, op: 'update', key: shown.key, values, expect: expectOf(shown.values, shown.cut, full) });
 	}
 
 	async function remove() {
 		if (!row || busy) return;
 		if (!(await ui.confirm({ title: 'Delete this row?', message: `It is removed from ${table} for good, along with anything the database deletes with it.`, confirmLabel: 'Delete', danger: true }))) return;
 		// Only a row that still looks like the one shown is deleted.
-		const expect: Record<string, string | number | null> = {};
-		for (const [name, v] of Object.entries(row.values)) if (!isBlob(v) && !row.cut.includes(name)) expect[name] = v as string | number | null;
-		send({ file, table, op: 'delete', key: row.key, expect });
+		send({ file, table, op: 'delete', key: row.key, expect: expectOf(row.values, row.cut) });
 	}
 
 	function onKey(e: KeyboardEvent) {

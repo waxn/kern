@@ -2,7 +2,12 @@
 
 Kern starts this with PORT and APP_DATA_DIR set and serves it at /<path>/ (the prefix is removed
 before requests get here, so routes start at "/").
+
+Other programs on the server can reach this port directly, without Kern's sign-in. Kern adds
+X-Kern-App-Secret (= KERN_APP_SECRET) to every request it forwards, so every request without it is
+refused, except the health check Kern makes itself.
 """
+import hmac
 import json
 import os
 import sqlite3
@@ -13,6 +18,8 @@ from pathlib import Path
 HERE = Path(__file__).parent
 DB = Path(os.environ.get("APP_DATA_DIR", HERE / "data")) / "tracker.db"
 DB.parent.mkdir(parents=True, exist_ok=True)
+SECRET = os.environ.get("KERN_APP_SECRET", "")  # empty when run outside Kern: then nothing is checked
+OPEN = {"/healthz"}  # reachable without the secret
 
 
 def db():
@@ -42,6 +49,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def from_kern(self) -> bool:
+        """True when the request came through Kern (or the app runs outside Kern); else answers 403."""
+        given = self.headers.get("X-Kern-App-Secret", "")
+        if not SECRET or self.path.split("?")[0] in OPEN or hmac.compare_digest(given.encode(), SECRET.encode()):
+            return True
+        self.send_json({"error": "Forbidden"}, 403)
+        return False
+
     def read_json(self):
         n = int(self.headers.get("Content-Length") or 0)
         try:
@@ -49,7 +64,13 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError:
             return {}
 
+    def do_HEAD(self):
+        if self.from_kern():
+            super().do_HEAD()
+
     def do_GET(self):
+        if not self.from_kern():
+            return
         if self.path == "/healthz":
             return self.send_json({"ok": True})
         if self.path.startswith("/api/entries"):
@@ -59,6 +80,8 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if not self.from_kern():
+            return
         if self.path != "/api/entries":
             return self.send_json({"error": "Not found"}, 404)
         d = self.read_json()
@@ -77,6 +100,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_json(dict(row), 201)
 
     def do_DELETE(self):
+        if not self.from_kern():
+            return
         if not self.path.startswith("/api/entries/"):
             return self.send_json({"error": "Not found"}, 404)
         with db() as con:

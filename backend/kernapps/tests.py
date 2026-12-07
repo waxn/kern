@@ -19,7 +19,7 @@ from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_
 
 from notes.tests import TEST_PASSWORD, authed
 
-from . import api, builder, core, dbexplore, deploy, gateway, isolation, source, tasks
+from . import api, builder, core, dbexplore, deploy, gateway, isolation, safefs, source, tasks
 from .models import App, BuilderChat, Deployment
 
 REPO = Path(__file__).resolve().parents[2]
@@ -246,7 +246,7 @@ class ApiTests(AppsRoot, TestCase):
     def test_app_ai_models_detects_from_the_entered_url(self):
         class Reply:
             def __init__(self, payload): self.payload = payload
-            def read(self): return json.dumps(self.payload).encode()
+            def read(self, n=-1): return json.dumps(self.payload).encode()
             def __enter__(self): return self
             def __exit__(self, *a): return False
 
@@ -1089,3 +1089,553 @@ class BuilderToolTests(AppsRoot, TestCase):
         out = json.loads(builder._execute(self.sess, "list_processes", {}))
         self.assertEqual(set(out), set(tasks.build(self.app).keys()))
         self.assertEqual((out["process"]["pid"], out["processes"][0]["cmd"]), (9, "node server.js"))
+
+
+# ------------------------------------------------------------------------------- hardening (v1 review)
+
+
+def _static_app(slug="site", owner=1, **extra) -> dict:
+    return {"id": 5, "slug": slug, "owner": owner, "name": "Site", "icon": "", "access": "private",
+            "public_paths": ["/api/ingest"], "strip_prefix": True, "secret": "sek", "state": "running",
+            "owner_ok": True, "hook_secret": "h", **extra}
+
+
+class StaticFilesBase(AppsRoot):
+    """A static app (id 5) with links planted by its own user, and files of Kern's next to it."""
+
+    APP = 5
+
+    def setUp(self):
+        super().setUp()
+        root = Path(self.root)
+        self.release = core.release_dir(self.APP, 1)
+        (self.release / "sub").mkdir(parents=True)
+        (self.release / "index.html").write_text("INDEX")
+        (self.release / "sub" / "page.txt").write_text("PAGE")
+        (self.release / "app.mjs").write_text("export {}")
+        data = core.data_dir(self.APP)
+        data.mkdir(parents=True)
+        (data / "app.db").write_text("APP-DATA")
+        (root / "secret.txt").write_text("KERN-SECRET")  # stands for kern.sqlite3 and secrets/kern.key
+        (root / "kern").mkdir()
+        (root / "kern" / "secret.txt").write_text("KERN-SECRET")
+        os.symlink(root / "secret.txt", self.release / "link.txt")
+        os.symlink(root / "secret.txt", self.release / "link")
+        os.symlink(root / "kern", self.release / "linkdir")
+
+    def read(self, rel, root=None):
+        f = safefs.open_static(self.APP, root or self.release, rel)
+        if f is None:
+            return None
+        try:
+            return os.read(f.fd, 1000).decode()
+        finally:
+            os.close(f.fd)
+
+
+class SafeStaticTests(StaticFilesBase, SimpleTestCase):
+    def test_serves_files_folders_and_single_page_fallback(self):
+        self.assertEqual(self.read(""), "INDEX")
+        self.assertEqual(self.read("sub/page.txt"), "PAGE")
+        self.assertEqual(self.read("sub"), "INDEX")  # a folder without index.html: the app's own page
+        self.assertEqual(self.read("some/route"), "INDEX")
+        self.assertIsNone(self.read("missing.css"))
+
+    def test_never_leaves_the_static_folder(self):
+        for rel in ("../../data/app.db", "sub/../../../data/app.db", "../../../../secret.txt", "./index.html",
+                    "sub/..", "a\\..\\b", "x\0y"):
+            self.assertIsNone(safefs.open_static(self.APP, self.release, rel), rel)
+
+    def test_links_are_refused_not_followed(self):
+        self.assertIsNone(self.read("link.txt"))
+        self.assertIsNone(self.read("linkdir/secret.txt"))
+        self.assertEqual(self.read("link"), "INDEX")  # refused, then the single-page fallback; never the target
+        self.assertEqual(self.read("linkdir"), "INDEX")
+
+    def test_a_swapped_releases_folder_is_refused(self):
+        evil = Path(self.root) / "kern" / "releases" / "1"
+        evil.mkdir(parents=True)
+        (evil / "index.html").write_text("KERN-SECRET")
+        rel = core.releases_dir(self.APP)
+        os.rename(rel, Path(self.root) / "moved")
+        os.symlink(evil.parent, rel)
+        self.assertIsNone(self.read(""))
+        self.assertIsNone(self.read("index.html"))
+
+    def test_isolated_only_files_of_the_apps_user(self):
+        with mock.patch.object(isolation, "_isolated", True):
+            with mock.patch.object(isolation, "uid_of", return_value=os.getuid()):
+                self.assertEqual(self.read("sub/page.txt"), "PAGE")
+            with mock.patch.object(isolation, "uid_of", return_value=os.getuid() + 1):
+                self.assertIsNone(self.read("sub/page.txt"))  # e.g. a hard link to a file of Kern's
+
+    def test_builder_http_request_uses_the_same_checks(self):
+        from .supervisor import Instance, Runtime
+
+        rt = Runtime(app=_static_app(), current=Instance(self.APP, 1, core.Plan("static"), self.release, static_root=self.release))
+        call = lambda p: asyncio.run(gateway.call_app(None, rt, "GET", p))  # noqa: E731
+        self.assertEqual(call("/sub/page.txt"), {"status": 200, "body": "PAGE"})
+        for p in ("/../../../../secret.txt", "/link.txt", "/linkdir/secret.txt", "/%2e%2e/%2e%2e/data/app.db",
+                  "/../../data/app.db"):
+            self.assertEqual(call(p)["status"], 404, p)
+
+
+class GatewayHardeningTests(StaticFilesBase, SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        from .supervisor import Instance, Runtime
+
+        self.rt = Runtime(app=_static_app(), current=Instance(self.APP, 1, core.Plan("static"), self.release,
+                                                               static_root=self.release))
+        sup = mock.Mock()
+        sup.find = lambda slug: self.rt if slug == "site" else None
+        sup.apps = {self.APP: self.rt}
+        self.gw = gateway.Gateway(sup)
+        self.gw.sessions.user = mock.AsyncMock(return_value={"id": 1, "username": "me", "admin": True})
+
+    def run_client(self, fn):
+        async def go():
+            client = TestClient(TestServer(self.gw.app()))
+            await client.start_server()
+            try:
+                return await fn(client)
+            finally:
+                await client.close()
+
+        return asyncio.run(go())
+
+    @staticmethod
+    async def raw(client, path: str, method: str = "GET") -> int:
+        """The status for ``path`` sent exactly as written (the test client would remove dot segments)."""
+        r, w = await asyncio.open_connection(client.host, client.port)
+        w.write(f"{method} {path} HTTP/1.1\r\nHost: k\r\nConnection: close\r\n\r\n".encode())
+        await w.drain()
+        line = await r.readline()
+        w.close()
+        return int(line.split()[1])
+
+    def test_static_files_through_the_gateway(self):
+        async def go(client):
+            out = {}
+            for p in ("/site/sub/page.txt", "/site/link.txt", "/site/linkdir/secret.txt", "/site/app.mjs"):
+                res = await client.get(p)
+                out[p] = (res.status, await res.text(), res.headers.get("Content-Type", ""))
+            res = await client.get("/site/sub/page.txt", headers={"Range": "bytes=1-2"})
+            out["range"] = (res.status, await res.text())
+            res = await client.head("/site/sub/page.txt")
+            out["head"] = (res.status, res.headers.get("Content-Length"))
+            out["escape"] = await self.raw(client, "/site/../../secret.txt")
+            out["escape2"] = await self.raw(client, "/site/%2e%2e/%2e%2e/data/app.db")
+            return out
+
+        out = self.run_client(go)
+        self.assertEqual(out["/site/sub/page.txt"][:2], (200, "PAGE"))
+        self.assertTrue(out["/site/sub/page.txt"][2].startswith("text/plain"))
+        self.assertIn("javascript", out["/site/app.mjs"][2])  # modules keep a script type
+        self.assertEqual(out["/site/link.txt"][0], 404)
+        self.assertEqual(out["/site/linkdir/secret.txt"][0], 404)
+        self.assertEqual(out["range"], (206, "AG"))
+        self.assertEqual(out["head"], (200, "4"))
+        self.assertEqual(out["escape"], 400)
+        self.assertEqual(out["escape2"], 400)
+
+    def test_dot_segments_are_refused_before_the_access_check(self):
+        self.rt.app = _static_app(access="private")
+        self.gw.sessions.user = mock.AsyncMock(return_value=None)
+
+        async def go(client):
+            paths = ["/site/api/ingest/../summary", "/site/api/ingest/%2e%2e/summary", "/site/api/ingest/%2E%2e/summary",
+                     "/site/api/ingest/%252e%252e/summary", "/site/api/ingest/..%5csummary", "/site/api/ingest/./x",
+                     "/site/api/ingest\\..\\summary"]
+            return {p: await self.raw(client, p) for p in paths}
+
+        for p, status in self.run_client(go).items():
+            self.assertEqual(status, 400, p)
+        for ok in ("/api/ingest/x", "/a..b/c.txt", "/file.v2.txt", "/"):
+            self.assertFalse(gateway.bad_path(ok), ok)
+
+    def test_apps_of_an_owner_who_may_no_longer_run_apps_are_refused(self):
+        self.rt.app = _static_app(owner_ok=False)
+
+        async def go(client):
+            res = await client.get("/site/sub/page.txt")
+            hook = await client.post(f"/_apps/hook/{self.APP}/h")
+            return res.status, await res.text(), hook.status
+
+        status, body, hook = self.run_client(go)
+        self.assertEqual(status, 503)
+        self.assertNotIn("PAGE", body)
+        self.assertEqual(hook, 404)
+
+    def test_service_worker_allowed_is_never_passed_on(self):
+        from multidict import CIMultiDict
+
+        up = CIMultiDict([("Content-Type", "text/javascript"), ("Service-Worker-Allowed", "/"),
+                          ("service-worker-allowed", "/"), ("Location", "/x"), ("Connection", "close")])
+        out = self.gw.response_headers(up, _static_app(), 9200)
+        self.assertEqual(out, [("Content-Type", "text/javascript"), ("Location", "/site/x")])
+
+
+class ReleaseRemovalTests(AppsRoot, TestCase):
+    """C3: an app that swaps its releases folder for a link must not make Kern delete what it points to."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = authed() and User.objects.get(username="tester")
+        self.app = App.objects.create(owner=self.user.id, slug="hens", name="Hens", secret="s", hook_secret="h")
+        isolation.prepare(self.app.id)
+        self.victim = Path(self.root) / "users"  # stands for DATA_DIR/users/<id>/
+        for n in (1, 2, 3):
+            (self.victim / str(n)).mkdir(parents=True)
+            (self.victim / str(n) / "kern.sqlite3").write_text("precious")
+        self.rel = core.releases_dir(self.app.id)
+
+    def victims_intact(self):
+        for n in (1, 2, 3):
+            self.assertEqual((self.victim / str(n) / "kern.sqlite3").read_text(), "precious")
+
+    def link_releases(self):
+        shutil.rmtree(self.rel)
+        os.symlink(self.victim, self.rel)
+
+    def test_a_linked_releases_folder_is_never_walked_or_deleted_through(self):
+        self.link_releases()
+        self.assertFalse(isolation.releases_ok(self.app.id))
+        isolation.remove_tree(self.app.id, self.rel / "2")
+        deploy.prune(self.app.id)
+        self.victims_intact()
+
+    def test_prune_removes_a_linked_entry_itself(self):
+        (self.rel / "7").mkdir()
+        os.symlink(self.victim / "1", self.rel / "8")
+        deploy.prune(self.app.id)
+        self.assertFalse(os.path.lexists(self.rel / "7"))
+        self.assertFalse(os.path.lexists(self.rel / "8"))
+        self.victims_intact()
+
+    def test_prepare_replaces_the_link_with_a_folder(self):
+        self.link_releases()
+        isolation.prepare(self.app.id)
+        self.assertTrue(isolation.releases_ok(self.app.id))
+        self.assertFalse(self.rel.is_symlink())
+        self.victims_intact()
+
+    def test_isolated_deletes_only_as_the_apps_user(self):
+        (self.rel / "4").mkdir()
+        with mock.patch.object(isolation, "_isolated", True), \
+                mock.patch.object(isolation, "uid_of", return_value=os.getuid()), \
+                mock.patch.object(isolation, "run_as") as run_as, \
+                mock.patch.object(isolation.shutil, "rmtree") as rmtree:
+            self.assertTrue(isolation.releases_ok(self.app.id))
+            isolation.remove_tree(self.app.id, self.rel / "4")
+        rmtree.assert_not_called()
+        self.assertEqual(run_as.call_args[0][1], ["rm", "-rf", "--one-file-system", "--", str(self.rel / "4")])
+        with mock.patch.object(isolation, "_isolated", True), mock.patch.object(isolation, "uid_of", return_value=os.getuid() + 1):
+            self.assertFalse(isolation.releases_ok(self.app.id))  # not the app's own folder
+
+    def test_remove_tree_stays_inside_the_home(self):
+        with self.assertRaises(ValueError):
+            isolation.remove_tree(self.app.id, self.victim / "1")
+        with self.assertRaises(ValueError):
+            isolation.remove_tree(self.app.id, self.rel / ".." / ".." / ".." / "users")
+        self.victims_intact()
+
+    def test_build_refuses_a_releases_folder_it_cannot_repair(self):
+        dep = Deployment.objects.create(app=self.app, number=1)
+        with mock.patch.object(isolation, "releases_ok", return_value=False):
+            with self.assertRaises(deploy.DeployError) as e:
+                deploy.build(dep)
+        self.assertIn("not a plain folder", str(e.exception))
+
+    def test_orphan_folders_are_removed_on_start(self):
+        from . import supervisor
+
+        orphan = core.app_dir(999)
+        (orphan / "home" / "data").mkdir(parents=True)
+        os.symlink(self.victim, core.apps_root() / "998")  # never followed
+        self.assertEqual(supervisor.remove_orphans(), [999])
+        self.assertFalse(orphan.exists())
+        self.assertTrue(core.app_dir(self.app.id).is_dir())
+        self.victims_intact()
+
+    def test_no_folder_is_removed_when_the_database_has_no_apps(self):
+        """A worker started against an empty or wrong database must not wipe every app's data."""
+        from . import supervisor
+
+        App.objects.all().delete()
+        self.assertEqual(supervisor.remove_orphans(), [])
+        self.assertTrue(core.app_dir(self.app.id).is_dir())
+
+
+class ProcessTests(SimpleTestCase):
+    """M2: leftover processes of an app's user are killed, and only ever when apps have users of their own."""
+
+    def test_never_without_isolation(self):
+        with mock.patch.object(isolation, "_isolated", False), mock.patch.object(isolation.os, "kill") as kill:
+            self.assertEqual(isolation.kill_processes(3), 0)
+        kill.assert_not_called()
+
+    def test_never_kern_itself(self):
+        with mock.patch.object(isolation, "_isolated", True), mock.patch.object(isolation, "uid_of", return_value=os.getuid()), \
+                mock.patch.object(isolation.os, "kill") as kill:
+            self.assertEqual(isolation.kill_processes(3), 0)
+        kill.assert_not_called()
+
+    def test_kills_all_but_the_spared_until_none_is_left(self):
+        rounds = iter([[101, 102, 103], [104], []])
+        with mock.patch.object(isolation, "_isolated", True), mock.patch.object(isolation, "uid_of", return_value=60001), \
+                mock.patch.object(isolation, "_pids_of_uid", side_effect=lambda uid: next(rounds)), \
+                mock.patch.object(isolation.os, "kill") as kill:
+            self.assertEqual(isolation.kill_processes(3, spare=lambda: {102}), 3)
+        self.assertEqual([c.args[0] for c in kill.call_args_list], [101, 103, 104])
+
+    def test_finds_processes_by_uid(self):
+        self.assertIn(os.getpid(), isolation._pids_of_uid(os.getuid()))
+
+    def test_limits_reach_the_process(self):
+        import sys
+
+        def limit(name, isolated):
+            with mock.patch.object(isolation, "_isolated", isolated), mock.patch.object(isolation, "MAX_FILES", 123), \
+                    mock.patch.object(isolation, "MAX_PROCS", 77):
+                fn = isolation.limits()
+            code = f"import resource; print(resource.getrlimit(resource.{name})[0])"
+            return subprocess.run([sys.executable, "-I", "-c", code], preexec_fn=fn, capture_output=True, text=True).stdout.strip()
+
+        self.assertEqual(limit("RLIMIT_NOFILE", False), "123")
+        self.assertEqual(limit("RLIMIT_NPROC", True), "77")
+        self.assertNotEqual(limit("RLIMIT_NPROC", False), "77")  # Kern's own user: no process cap
+
+
+class SupervisorHardeningTests(AppsRoot, TransactionTestCase):
+    """Committed rows: the supervisor reads them from its own threads."""
+
+    def setUp(self):
+        super().setUp()
+        self.c = authed()
+        self.user = User.objects.get(username="tester")
+        self.app = App.objects.create(owner=self.user.id, slug="hens", name="Hens", secret="s", hook_secret="h")
+
+    def test_owner_may_run_apps(self):
+        from accounts import site
+
+        from .supervisor import load_snapshots
+
+        self.assertTrue(load_snapshots()[0]["owner_ok"])
+        self.assertEqual(core.allowed_owners({self.user.id, 12345}), {self.user.id})
+        User.objects.filter(pk=self.user.pk).update(is_staff=False)
+        self.assertEqual(core.allowed_owners({self.user.id}), set())  # apps are for administrators
+        site.update({"apps_access": "everyone"})
+        self.assertEqual(core.allowed_owners({self.user.id}), {self.user.id})
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+        self.assertFalse(load_snapshots()[0]["owner_ok"])
+        User.objects.filter(pk=self.user.pk).update(is_active=True)
+        site.update({"apps_access": "off"})
+        self.assertFalse(load_snapshots()[0]["owner_ok"])
+
+    def test_no_free_port_fails_the_start(self):
+        from . import supervisor
+
+        rt = supervisor.Runtime(app=supervisor.snapshot(self.app))
+        with mock.patch.object(supervisor, "free_port", side_effect=supervisor.NoFreePort("No free port for the app.")):
+            inst, err = asyncio.run(supervisor.Supervisor().launch(rt, 1, core.Plan("python", start="true"), Path(self.root)))
+        self.assertIsNone(inst)
+        self.assertIn("No free port", err)
+
+    def test_an_error_of_kerns_ends_the_deployment_as_failed(self):
+        from . import supervisor
+
+        dep = Deployment.objects.create(app=self.app, number=1)
+        rt = supervisor.Runtime(app=supervisor.snapshot(self.app))
+        sup = supervisor.Supervisor()
+        with mock.patch.object(deploy, "build", return_value=(core.Plan("python", start="true"), Path(self.root))), \
+                mock.patch.object(sup, "launch", side_effect=RuntimeError("boom")):
+            asyncio.run(sup.run_deployment(rt, dep.pk))
+        dep.refresh_from_db()
+        self.assertEqual(dep.status, "failed")
+        self.assertIn("Kern hit an error: boom", dep.error)
+        self.assertIsNotNone(dep.finished)
+        self.assertEqual(rt.app["state"], "failed")
+
+
+class ApiHardeningTests(AppsRoot, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.c = authed()
+        r = self.c.post("/api/apps", {"kind": "template", "template": "static", "name": "S", "slug": "s"}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.app = App.objects.get(slug="s")
+
+    def test_renaming_a_running_app_restarts_it(self):
+        with mock.patch.object(api, "worker_post") as post:
+            r = self.c.patch("/api/apps/s", {"slug": "s2"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        post.assert_called_once_with(f"/restart/{self.app.id}")
+        with mock.patch.object(api, "worker_post") as post:
+            self.c.patch("/api/apps/s2", {"name": "Other"}, format="json")
+        post.assert_not_called()
+
+    def test_a_path_taken_meanwhile_is_a_conflict_not_a_crash(self):
+        from django.db import IntegrityError
+
+        with mock.patch.object(App, "save", side_effect=IntegrityError("UNIQUE constraint failed: kernapps_app.slug")):
+            r = self.c.patch("/api/apps/s", {"slug": "s3"}, format="json")
+        self.assertEqual(r.status_code, 409, r.content)
+
+    def test_subdir_cannot_climb_out_on_create(self):
+        r = self.c.post("/api/apps", {"kind": "repo", "repo": self.app.repo, "name": "R", "slug": "r", "subdir": "a/../../b"},
+                        format="json")
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertFalse(App.objects.filter(slug="r").exists())
+
+    def test_data_download_skips_links_and_never_reads_through_them(self):
+        d = core.data_dir(self.app.id)
+        (d / "sub").mkdir(parents=True)
+        (d / "a.txt").write_text("hello")
+        (d / "sub" / "b.txt").write_text("world")
+        outside = Path(tempfile.mkdtemp(prefix="kern-outside-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        (outside / "kern.sqlite3").write_text("KERN-SECRET")
+        os.symlink(outside / "kern.sqlite3", d / "secret.db")
+        os.symlink(outside, d / "kern")
+        os.mkfifo(d / "pipe")
+        info = self.c.get("/api/apps/s/data").json()
+        self.assertEqual(info, {"size": 10, "files": 2})
+        r = self.c.get("/api/apps/s/data?download=1")
+        self.assertEqual(r.status_code, 200)
+        import io as _io
+        import tarfile as _tar
+
+        raw = b"".join(r.streaming_content)
+        with _tar.open(fileobj=_io.BytesIO(raw)) as tar:
+            self.assertEqual(sorted(tar.getnames()), ["data", "data/a.txt", "data/sub", "data/sub/b.txt"])
+            self.assertEqual(tar.extractfile("data/sub/b.txt").read(), b"world")
+            for m in tar.getmembers():
+                if m.isfile():
+                    self.assertNotIn(b"KERN-SECRET", tar.extractfile(m).read())
+        # The data folder itself swapped for a link: refused.
+        shutil.rmtree(d)
+        os.symlink(outside, d)
+        self.assertEqual(self.c.get("/api/apps/s/data?download=1").status_code, 403)
+
+    def test_paging_with_equal_values_shows_every_row_once(self):
+        d = core.data_dir(self.app.id)
+        d.mkdir(parents=True)
+        con = sqlite3.connect(d / "app.db")
+        con.execute("CREATE TABLE t (v INTEGER, w TEXT)")
+        con.executemany("INSERT INTO t VALUES (?, ?)", [(i % 2, str(i)) for i in range(25)])
+        con.commit()
+        con.close()
+        for direction in ("asc", "desc"):
+            seen = []
+            for off in range(0, 25, 4):
+                page = dbexplore.table_rows(self.app.id, "app.db", "t", off, 4, "v", direction)
+                seen += page["keys"]
+            self.assertEqual(len(seen), 25)
+            self.assertEqual(len(set(seen)), 25, direction)
+
+
+class BuilderSettingsTests(AppsRoot, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = authed() and User.objects.get(username="tester")
+        self.app = App.objects.create(owner=self.user.id, slug="hens", name="Hens", secret="s", hook_secret="h",
+                                      public_paths=["/api/ingest"], description="mine")
+        self.chat = BuilderChat.objects.create(app=self.app, status="running")
+        self.sess = builder.Session(self.app, self.chat, types.SimpleNamespace(sup=mock.Mock()))
+
+    def call(self, **args):
+        return builder._execute(self.sess, "update_settings", args)
+
+    def test_the_builder_cannot_open_public_paths(self):
+        out = json.loads(self.call(public_paths=["/api/ingest", "/api"]))
+        self.assertIn("can't open public paths", out["error"])
+        self.assertEqual(App.objects.get(pk=self.app.pk).public_paths, ["/api/ingest"])
+        self.call(public_paths=["/api/ingest/batch"])  # narrower: allowed
+        self.assertEqual(App.objects.get(pk=self.app.pk).public_paths, ["/api/ingest/batch"])
+        self.call(public_paths=[])
+        self.assertEqual(App.objects.get(pk=self.app.pk).public_paths, [])
+        self.assertIn("never locks out", builder.SYSTEM)
+        self.assertIn("X-Kern-App-Secret", builder.SYSTEM)
+
+    def test_only_the_fields_given_are_written(self):
+        App.objects.filter(pk=self.app.pk).update(description="changed by the user meanwhile", access="users")
+        self.call(icon="🐔")
+        a = App.objects.get(pk=self.app.pk)
+        self.assertEqual((a.icon, a.description, a.access), ("🐔", "changed by the user meanwhile", "users"))
+
+
+class TemplateSecretTests(SimpleTestCase):
+    """H4: the templates refuse requests that did not come through Kern (other programs can reach the port)."""
+
+    def start(self, cmd, cwd, env):
+        port = self.free_port()
+        data = tempfile.mkdtemp(prefix="kern-tpl-")
+        self.addCleanup(shutil.rmtree, data, True)
+        full = {"PATH": os.environ.get("PATH", ""), "PORT": str(port), "APP_DATA_DIR": data, "KERN_APP_SECRET": "sek",
+                **env}
+        p = subprocess.Popen(cmd, cwd=cwd, env=full, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        import time
+        import urllib.request
+
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1).read()
+                return port, p
+            except OSError:
+                time.sleep(0.1)
+        self.fail(f"{cmd} did not start")
+
+    @staticmethod
+    def free_port():
+        import socket
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    @staticmethod
+    def status(port, path, method="GET", secret=None, body=None, headers=None):
+        import urllib.error
+        import urllib.request
+
+        h = {**({"X-Kern-App-Secret": secret} if secret is not None else {}), **(headers or {})}
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, headers=h, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def test_python_templates(self):
+        import sys
+
+        starters_dir = Path(__file__).resolve().parent / "starters"
+        port, _ = self.start([sys.executable, "app.py"], starters_dir / "tracker", {})
+        self.assertEqual(self.status(port, "/healthz"), 200)
+        self.assertEqual(self.status(port, "/api/entries"), 403)
+        self.assertEqual(self.status(port, "/api/entries", secret="wrong"), 403)
+        self.assertEqual(self.status(port, "/api/entries", secret="sëk"), 403)  # non-ASCII never crashes the check
+        self.assertEqual(self.status(port, "/", method="HEAD"), 403)
+        self.assertEqual(self.status(port, "/api/entries", secret="sek"), 200)
+
+        port, _ = self.start([sys.executable, "app.py"], starters_dir / "collector", {"INGEST_TOKEN": "tok"})
+        self.assertEqual(self.status(port, "/api/summary"), 403)
+        self.assertEqual(self.status(port, "/api/summary", secret="sek"), 200)
+        # The public path works without the secret and checks its own token.
+        self.assertEqual(self.status(port, "/api/ingest", "POST", body=b'{"value": 1}',
+                                     headers={"Authorization": "Bearer tok"}), 201)
+        self.assertEqual(self.status(port, "/api/ingest", "POST", body=b'{"value": 1}',
+                                     headers={"Authorization": "Bearer tök"}), 401)
+
+    def test_node_template(self):
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        port, p = self.start(["node", "server.js"], Path(__file__).resolve().parent / "starters" / "node", {})
+        self.assertEqual(self.status(port, "/api/messages"), 403)
+        self.assertEqual(self.status(port, "/api/messages", secret="sek"), 200)
+        for _ in range(3):  # bad JSON is an answer, not a crash
+            self.assertEqual(self.status(port, "/api/messages", "POST", secret="sek", body=b"{nope"), 400)
+        self.assertIsNone(p.poll())
+        self.assertEqual(self.status(port, "/api/messages", "POST", secret="sek", body=b'{"text": "hi"}'), 201)

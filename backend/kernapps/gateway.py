@@ -15,17 +15,19 @@ import asyncio
 import html
 import json
 import logging
-import mimetypes
+import os
 import re
 import time
+import weakref
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import aiohttp
 from aiohttp import web
+from aiohttp.web_fileresponse import CONTENT_TYPES
 from django.conf import settings
 
-from . import core, dbexplore
+from . import core, dbexplore, safefs
 from .supervisor import Runtime, Supervisor, db
 
 log = logging.getLogger("kern.apps")
@@ -33,6 +35,11 @@ log = logging.getLogger("kern.apps")
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "trailers",
        "transfer-encoding", "upgrade", "proxy-connection"}
 STRIP_IN = {"x-kern-user", "x-kern-user-id", "x-kern-app-secret", "x-forwarded-prefix", "x-kern-control"}
+# Never passed from an app to the browser. Service-Worker-Allowed would let an app's service worker take
+# over every page of Kern (scope "/"); without it the browser keeps it inside /<slug>/.
+STRIP_OUT = HOP | {"service-worker-allowed"}
+# Where an open file can be opened again by its descriptor (the file itself, not its path).
+FD_DIR = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
 SESSION_TTL = 15
 
 
@@ -95,6 +102,44 @@ def _no_app() -> web.Response:
     return web.Response(status=404, text="Not an app.", headers={"X-Kern-Noapp": "1", "Cache-Control": "no-store"})
 
 
+def bad_path(rest: str) -> bool:
+    """True when a segment of the path is "." or "..", as sent or once or twice percent-decoded, with "/" or
+    "\\" between segments. Upstream URL handling (yarl, the app's framework) removes dot segments, so
+    "/api/ingest/../summary" would pass the public-path check and reach "/api/summary"."""
+    once = unquote(rest)
+    for form in (rest, once, unquote(once)):
+        if any(seg in (".", "..") for seg in re.split(r"[/\\]", form)):
+            return True
+    return False
+
+
+def _close_once(holder: list):
+    if holder:
+        try:
+            os.close(holder.pop())
+        except OSError:
+            pass
+
+
+class _OpenFileResponse(web.FileResponse):
+    """A FileResponse for a file Kern has already opened and checked (safefs): it is read through its
+    descriptor, so the app can't swap the path for a link in between. Keeps ranges, ETag and 304s.
+    The descriptor is closed once the response is sent, or when the response is dropped unsent."""
+
+    def __init__(self, f: safefs.StaticFile, headers: dict):
+        super().__init__(f"{FD_DIR}/{f.fd}", headers=headers)
+        self._fd_holder = [f.fd]
+        weakref.finalize(self, _close_once, self._fd_holder)
+
+    async def prepare(self, request):
+        if self.prepared:  # the server prepares a response once more after the handler; nothing to send again
+            return await web.StreamResponse.prepare(self, request)
+        try:
+            return await super().prepare(request)
+        finally:
+            _close_once(self._fd_holder)
+
+
 class Gateway:
     def __init__(self, sup: Supervisor):
         self.sup = sup
@@ -129,7 +174,7 @@ class Gateway:
 
         app_id = int(request.match_info["id"])
         rt = self.sup.apps.get(app_id)
-        if rt is None or not constant_time_compare(request.match_info["secret"], rt.app["hook_secret"]):
+        if rt is None or not rt.app.get("owner_ok", True) or not constant_time_compare(request.match_info["secret"], rt.app["hook_secret"]):
             return web.json_response({"error": "Unknown hook."}, status=404)
 
         def go():
@@ -155,6 +200,11 @@ class Gateway:
         if rest is None:  # "/slug" → "/slug/" so relative links work
             qs = request.query_string
             raise web.HTTPPermanentRedirect(f"/{slug}/" + (f"?{qs}" if qs else ""))
+        if bad_path(rest):
+            return web.Response(status=400, text="Bad path.")
+        if not a.get("owner_ok", True):
+            # The owner was deactivated or may no longer run apps (the supervisor stops it at its next look).
+            return _page(f"{a['name']} is not available", "This app is turned off on this server.", 503, a["icon"])
 
         user = await self.sessions.user(request.cookies.get(self.cookie_name))
         if not self.allowed(a, user, rest):
@@ -164,7 +214,7 @@ class Gateway:
         if inst is None or not inst.alive():
             return self.unavailable(rt, user)
         if inst.static_root is not None:
-            return await self.static(request, inst.static_root, rest)
+            return await self.static(request, inst.app_id, inst.static_root, rest)
         upstream_path = rest if a["strip_prefix"] else path
         if request.headers.get("Upgrade", "").lower() == "websocket":
             return await self.websocket(request, a, inst.port, upstream_path, user)
@@ -172,11 +222,8 @@ class Gateway:
 
     @staticmethod
     def allowed(a: dict, user: dict | None, rest: str) -> bool:
-        if a["access"] == "public":
+        if a["access"] == "public" or core.under_paths(rest, a["public_paths"]):
             return True
-        for p in a["public_paths"]:
-            if rest == p or rest.startswith(p.rstrip("/") + "/"):
-                return True
         if user is None:
             return False
         return a["access"] == "users" or user["id"] == a["owner"]
@@ -214,27 +261,16 @@ class Gateway:
 
     # -------------------------------------------------------------------- static
 
-    async def static(self, request: web.Request, root: Path, rest: str) -> web.StreamResponse:
+    async def static(self, request: web.Request, app_id: int, root: Path, rest: str) -> web.StreamResponse:
         if request.method not in ("GET", "HEAD"):
             return web.Response(status=405, text="Static app: only GET.")
-        from urllib.parse import unquote
-
-        rel = unquote(rest).lstrip("/")
-        base = root.resolve()
-        target = (base / rel).resolve() if rel else base
-        if base not in (target, *target.parents):
+        f = await asyncio.to_thread(safefs.open_static, app_id, root, unquote(rest))
+        if f is None:
             return web.Response(status=404, text="Not found.")
-        if target.is_dir():
-            target = target / "index.html"
-        if not target.is_file():
-            # Single-page apps: unknown paths without a file extension get index.html.
-            if "." not in rel.rsplit("/", 1)[-1] and (base / "index.html").is_file():
-                target = base / "index.html"
-            else:
-                return web.Response(status=404, text="Not found.")
-        ctype, enc = mimetypes.guess_type(target.name)
-        headers = {"Cache-Control": "no-cache" if target.suffix in (".html", ".htm", "") else "public, max-age=300"}
-        return web.FileResponse(target, headers=headers)
+        suffix = os.path.splitext(f.name)[1]
+        headers = {"Cache-Control": "no-cache" if suffix in (".html", ".htm", "") else "public, max-age=300",
+                   "Content-Type": CONTENT_TYPES.guess_type(f.name)[0] or "application/octet-stream"}
+        return _OpenFileResponse(f, headers)
 
     # --------------------------------------------------------------------- proxy
 
@@ -291,6 +327,22 @@ class Gateway:
             return re.sub(r"(;\s*path=)([^;]*)", fix, c, flags=re.I)
         return c + f"; Path={prefix}/"
 
+    def response_headers(self, up_headers, a: dict, port: int) -> list[tuple[str, str]]:
+        """The app's response headers as they go to the browser."""
+        out = []
+        for k, v in up_headers.items():
+            lk = k.lower()
+            if lk in STRIP_OUT:
+                continue
+            if lk == "location":
+                v = self.rewrite_location(v, a, port)
+            elif lk == "set-cookie":
+                v = self.rewrite_cookie(v, a)
+                if v is None:
+                    continue
+            out.append((k, v))
+        return out
+
     async def proxy(self, request: web.Request, a: dict, port: int, upath: str, user: dict | None) -> web.StreamResponse:
         qs = request.query_string
         url = f"http://127.0.0.1:{port}{upath}" + (f"?{qs}" if qs else "")
@@ -305,16 +357,7 @@ class Gateway:
                          502, a["icon"])
         try:
             resp = web.StreamResponse(status=up.status, reason=up.reason)
-            for k, v in up.headers.items():
-                lk = k.lower()
-                if lk in HOP:
-                    continue
-                if lk == "location":
-                    v = self.rewrite_location(v, a, port)
-                elif lk == "set-cookie":
-                    v = self.rewrite_cookie(v, a)
-                    if v is None:
-                        continue
+            for k, v in self.response_headers(up.headers, a, port):
                 resp.headers.add(k, v)
             if "content-length" not in {k.lower() for k in up.headers}:
                 resp.enable_chunked_encoding()
@@ -438,13 +481,15 @@ async def call_app(sup: Supervisor, rt: Runtime | None, method: str, path: str, 
         return {"error": f"The app is not running (state: {rt.app.get('state')}). {rt.app.get('detail', '')}".strip()}
     path = "/" + str(path or "").lstrip("/")
     if inst.static_root is not None:
-        rel = path.split("?")[0].lstrip("/") or "index.html"
-        f = (inst.static_root / rel)
-        if f.is_dir():
-            f = f / "index.html"
-        if not f.is_file():
+        # The same checked opener as the gateway: never outside the static folder, never through a link.
+        f = await asyncio.to_thread(safefs.open_static, inst.app_id, inst.static_root, unquote(path.split("?")[0]))
+        if f is None:
             return {"status": 404, "body": "Not found."}
-        return {"status": 200, "body": f.read_text(errors="replace")[:6000]}
+        try:
+            data = os.read(f.fd, 6000 * 4)
+        finally:
+            os.close(f.fd)
+        return {"status": 200, "body": data.decode("utf-8", errors="replace")[:6000]}
     data = body if isinstance(body, (str, bytes)) or body is None else json.dumps(body)
     h = {str(k): str(v) for k, v in (headers or {}).items()}
     if isinstance(body, (dict, list)):

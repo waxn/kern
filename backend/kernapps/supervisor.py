@@ -121,17 +121,64 @@ class Runtime:
     restarts: int = 0
     last_exit: int | None = None
     starting: bool = False
+    launching: Instance | None = None  # started, not yet answering (not ``current`` yet)
 
 
-def snapshot(a: App) -> dict:
+def snapshot(a: App, owner_ok: bool = True) -> dict:
+    """``owner_ok``: the owner may run apps now (active, and allowed by Settings → Server → Apps)."""
     return {
         "id": a.id, "owner": a.owner, "slug": a.slug, "name": a.name, "icon": a.icon, "access": a.access,
         "public_paths": list(a.public_paths or []), "strip_prefix": a.strip_prefix, "enabled": a.enabled,
         "secret": a.secret, "hook_secret": a.hook_secret, "live": a.live.number if a.live_id and a.live else None,
         # A rollback reuses the files (release folder) of the deployment it went back to.
         "release": (a.live.rollback_of or a.live.number) if a.live_id and a.live else None,
-        "state": a.state,
+        "state": a.state, "owner_ok": owner_ok,
     }
+
+
+def load_snapshots() -> list[dict]:
+    apps = list(App.objects.select_related("live").all())
+    ok = core.allowed_owners({a.owner for a in apps})
+    return [snapshot(a, a.owner in ok) for a in apps]
+
+
+def remove_orphans() -> list[int]:
+    """Delete the folders of apps that no longer exist (deleted while the apps service was down).
+
+    The folders are listed before the rows are read: an app's row is saved before its folder is made, so a
+    folder seen here whose row is missing really has none."""
+    root = core.apps_root()
+    with os.scandir(root) as it:
+        found = [int(e.name) for e in it if e.name.isascii() and e.name.isdigit() and e.is_dir(follow_symlinks=False)]
+    if not found:
+        return []
+    if not App.objects.exists():
+        # Folders but no apps at all: more likely an empty or wrong database than everything deleted. App data
+        # is not in Kern's backups, so these folders may be the only copy: keep them.
+        log.warning("apps: %s app folder(s) but no apps in the database; not removing any", len(found))
+        return []
+    known = set(App.objects.filter(pk__in=found).values_list("pk", flat=True))
+    gone = sorted(i for i in found if i not in known)
+    for app_id in gone:
+        log.info("removing the folder of deleted app %s", app_id)
+        isolation.kill_processes(app_id)
+        isolation.remove_app(app_id)
+    return gone
+
+
+def _members(root: int, table: dict[int, dict]) -> set[int]:
+    """``root`` and every process below it or in its process group (children may leave the group)."""
+    kids: dict[int, list[int]] = {}
+    for pid, p in table.items():
+        kids.setdefault(p["ppid"], []).append(pid)
+    members, todo = set(), [root]
+    while todo:
+        pid = todo.pop()
+        if pid in members or pid not in table:
+            continue
+        members.add(pid)
+        todo.extend(kids.get(pid, []))
+    return members | {pid for pid, p in table.items() if p["pgrp"] == root}
 
 
 class _Row:
@@ -139,6 +186,10 @@ class _Row:
 
     def __init__(self, a: App):
         self.__dict__.update({k: getattr(a, k) for k in ("id", "slug", "name", "secret", "env_enc")})
+
+
+class NoFreePort(RuntimeError):
+    pass
 
 
 def free_port() -> int:
@@ -151,7 +202,7 @@ def free_port() -> int:
                 return p
             except OSError:
                 continue
-    raise RuntimeError("No free port for the app.")
+    raise NoFreePort(f"No free port for the app: every port from {PORTS.start} to {PORTS.stop - 1} is taken.")
 
 
 def _proc_stats(pgid: int) -> tuple[int, float]:
@@ -261,17 +312,7 @@ class Supervisor:
             return []
         root = inst.proc.pid
         table = _scan_proc()
-        kids: dict[int, list[int]] = {}
-        for pid, p in table.items():
-            kids.setdefault(p["ppid"], []).append(pid)
-        members, todo = set(), [root]
-        while todo:  # descendants (they may have left the group)
-            pid = todo.pop()
-            if pid in members or pid not in table:
-                continue
-            members.add(pid)
-            todo.extend(kids.get(pid, []))
-        members |= {pid for pid, p in table.items() if p["pgrp"] == root}
+        members = _members(root, table)
         try:
             with open("/proc/uptime") as f:
                 uptime = float(f.read().split()[0])
@@ -295,6 +336,22 @@ class Supervisor:
                 self._cpu_prev.pop(pid, None)
         return out
 
+    def spare_pids(self, app_id: int) -> set[int]:
+        """The processes of the app that must survive a clean-up of its user's processes: its running release
+        and one being started. Safe to call from any thread."""
+        rt = self.apps.get(app_id)
+        roots = [i.proc.pid for i in ((rt.current, rt.launching) if rt else ())
+                 if i is not None and i.proc is not None and i.proc.returncode is None]
+        if not roots:
+            return set()
+        table = _scan_proc()
+        return set().union(*(_members(r, table) for r in roots))
+
+    async def kill_leftovers(self, rt: Runtime):
+        """Kill every process of the app's user, when nothing of the app should be running (isolated only)."""
+        if rt.current is None and rt.launching is None and rt.deploying is None and not rt.starting:
+            await asyncio.to_thread(isolation.kill_processes, rt.app["id"])
+
     # -------------------------------------------------------------------- state
 
     async def set_state(self, rt: Runtime, state: str, detail: str = ""):
@@ -306,7 +363,7 @@ class Supervisor:
     # --------------------------------------------------------------------- sync
 
     async def sync(self):
-        rows = await db(lambda: [snapshot(a) for a in App.objects.select_related("live").all()])
+        rows = await db(load_snapshots)
         seen = set()
         for snap in rows:
             seen.add(snap["id"])
@@ -323,27 +380,29 @@ class Supervisor:
                 self.deploy_tasks.pop(gone).cancel()
             if rt.current:
                 await self.stop_instance(rt.current)
+            await asyncio.to_thread(isolation.kill_processes, gone)
             await asyncio.to_thread(isolation.remove_app, gone)
         self.by_slug = {rt.app["slug"]: i for i, rt in self.apps.items()}
         now = time.time()
         for rt in list(self.apps.values()):
             a = rt.app
-            want = a["enabled"] and a["live"] is not None
+            want = a["enabled"] and a["live"] is not None and a["owner_ok"]
             if want and rt.current is None and rt.deploying is None and not rt.held and not rt.starting and now >= rt.backoff_until:
                 asyncio.create_task(self.start_live(rt))
             elif not want and rt.current is not None and rt.deploying is None:
                 inst, rt.current = rt.current, None
                 await self.stop_instance(inst)
-                AppLog(a["id"]).kern("Stopped.")
+                await self.kill_leftovers(rt)
+                AppLog(a["id"]).kern("Stopped." if a["owner_ok"] else "Stopped: its owner may not run apps now.")
             if not want and rt.current is None and rt.deploying is None and a["live"] is not None:
-                await self.set_state(rt, "stopped")
+                await self.set_state(rt, "stopped", "" if a["owner_ok"] else "Its owner may not run apps now.")
         await self.pick_deployments()
 
     async def pick_deployments(self):
         queued = await db(lambda: list(Deployment.objects.filter(status="queued").order_by("created").values_list("pk", "app_id")))
         for pk, app_id in queued:
             rt = self.apps.get(app_id)
-            if rt is None or app_id in self.deploy_tasks:
+            if rt is None or app_id in self.deploy_tasks or not rt.app["owner_ok"]:
                 continue
             self.deploy_tasks[app_id] = asyncio.create_task(self.run_deployment(rt, pk))
 
@@ -351,6 +410,7 @@ class Supervisor:
 
     async def run_deployment(self, rt: Runtime, pk: int):
         app_id = rt.app["id"]
+        dep = None
         try:
             async with self.deploy_sem:
                 dep = await db(lambda: Deployment.objects.select_related("app").filter(pk=pk, status="queued").first())
@@ -367,7 +427,7 @@ class Supervisor:
                     return cancel_flag["v"]
 
                 try:
-                    plan, release = await db(deploy.build, dep, cancelled)
+                    plan, release = await db(deploy.build, dep, cancelled, lambda: self.spare_pids(app_id))
                 except deploy.DeployError as e:
                     await db(deploy.finish, dep, False, str(e))
                     if rt.current is None:
@@ -405,12 +465,25 @@ class Supervisor:
                 AppLog(app_id).kern(f"Deployment #{dep.number} is live" + (f" on port {inst.port}." if inst.port else "."))
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as e:
             log.exception("deployment %s crashed", pk)
+            if dep is not None:
+                await self._fail_crashed(rt, dep, e)
         finally:
             rt.deploying = None
             self.deploy_tasks.pop(app_id, None)
             self.wake.set()
+
+    async def _fail_crashed(self, rt: Runtime, dep: Deployment, e: Exception):
+        """A deployment hit a bug of Kern's: end it as failed, so it never stays "building" or "starting"."""
+        try:
+            open_ = await db(lambda: Deployment.objects.filter(pk=dep.pk, status__in=("queued", "building", "starting")).exists())
+            if open_:
+                await db(deploy.finish, dep, False, f"Kern hit an error: {e}")
+            if rt.current is None:
+                await self.set_state(rt, "failed", f"Deployment #{dep.number} failed: Kern hit an error.")
+        except Exception:
+            log.exception("could not mark deployment %s as failed", dep.pk)
 
     # ------------------------------------------------------------------ processes
 
@@ -422,6 +495,10 @@ class Supervisor:
             number = a["live"]
             plan = deploy.load_plan(a["id"], number)
             release = core.release_dir(a["id"], a.get("release") or number)
+            if not isolation.releases_ok(a["id"]):
+                await self.set_state(rt, "failed", deploy.RELEASES_BROKEN)
+                rt.held = True
+                return
             if plan is None or not release.is_dir():
                 await self.set_state(rt, "failed", "The files of the live deployment are missing. Deploy again.")
                 rt.held = True
@@ -456,7 +533,13 @@ class Supervisor:
         if row is None:
             dl.end(False, "the app was deleted")
             return None, "The app was deleted."
-        port = free_port()
+        try:
+            port = free_port()
+        except NoFreePort as e:
+            lg.kern(str(e))
+            dl.phase("Start")
+            dl.end(False, "no free port")
+            return None, str(e)
         env = core.app_env(_Row(row), port, release, plan, core.home_dir(a["id"]))
         cmd = isolation.wrap(["sh", "-c", plan.start], a["id"])
         dl.phase(f"Start on port {port}", plan.start)
@@ -464,7 +547,7 @@ class Supervisor:
         try:
             proc = await asyncio.create_subprocess_exec(*cmd, cwd=str(release), env=env, stdin=asyncio.subprocess.DEVNULL,
                                                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                                                        start_new_session=True)
+                                                        start_new_session=True, preexec_fn=isolation.limits())
         except OSError as e:
             lg.kern(f"Could not start: {e}")
             dl.end(False, f"could not start: {e}")
@@ -475,7 +558,12 @@ class Supervisor:
         dl.end(True, f"process {proc.pid} started")
         dl.phase("Wait for the app to answer", f"port {port}" + (f", GET {plan.health}" if plan.health else "")
                  + f", up to {START_TIMEOUT} s")
-        ok, err = await self.wait_ready(inst, lg)
+        rt.launching = inst
+        try:
+            ok, err = await self.wait_ready(inst, lg)
+        finally:
+            if rt.launching is inst:
+                rt.launching = None
         if not ok:
             await self.stop_instance(inst)
             await asyncio.wait(inst.tasks, timeout=2)  # let the last of its output arrive
@@ -575,6 +663,7 @@ class Supervisor:
                 await self.set_state(rt, "crashed", f"Exited with code {code}. Restarting in {wait} s.")
                 lg.kern(f"Restarting in {wait} s.")
                 asyncio.get_running_loop().call_later(wait + 0.1, self.wake.set)
+            await self.kill_leftovers(rt)
 
     def note_crash(self, rt: Runtime, inst: Instance | None):
         now = time.time()
@@ -616,6 +705,7 @@ class Supervisor:
             inst, rt.current = rt.current, None
             await self.stop_instance(inst)
             AppLog(app_id).kern("Restarting.")
+        await self.kill_leftovers(rt)
         self.wake.set()
 
     # --------------------------------------------------------------------- loops
@@ -637,6 +727,10 @@ class Supervisor:
 
     async def run(self):
         await db(deploy.recover)
+        try:
+            await db(remove_orphans)
+        except Exception:
+            log.exception("could not remove the folders of deleted apps")
         await asyncio.to_thread(isolation.harden_data_dir)
         asyncio.create_task(self.metrics_loop())
         last_harden = time.monotonic()

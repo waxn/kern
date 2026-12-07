@@ -165,12 +165,14 @@ def clean_public_paths(paths) -> list[str]:
     return out[:20]
 
 
+def under_paths(sub: str, prefixes) -> bool:
+    """True when ``sub`` (a path inside the app, "/api/x") is one of ``prefixes`` or below one."""
+    return any(sub == p or sub.startswith(p.rstrip("/") + "/") for p in prefixes or [])
+
+
 def path_is_public(app, sub: str) -> bool:
     """``sub`` is the path inside the app ("/api/x"). True when it falls under one of the public prefixes."""
-    for p in app.public_paths or []:
-        if sub == p or sub.startswith(p.rstrip("/") + "/"):
-            return True
-    return False
+    return under_paths(sub, app.public_paths)
 
 
 # ------------------------------------------------------------------- build and start
@@ -375,18 +377,37 @@ def build_env(app, release: Path, isolated_home: Path) -> dict:
 # ------------------------------------------------------------------------ permissions
 
 
+def _apps_access() -> str:
+    from accounts import site
+
+    return site.get_all().get("apps_access", "admins")
+
+
 def can_use(user) -> bool:
     """May this user create and run apps? (Settings → Server → Apps.)"""
     if not (user and user.is_authenticated and user.is_active):
         return False
-    from accounts import site
-
-    mode = site.get_all().get("apps_access", "admins")
+    mode = _apps_access()
     if mode == "everyone":
         return True
     if mode == "admins":
         return bool(user.is_staff)
     return False
+
+
+def allowed_owners(owner_ids) -> set[int]:
+    """The ids among ``owner_ids`` whose users may run apps now (the rule of :func:`can_use`). A deleted,
+    deactivated or no longer allowed owner is left out: the worker stops their apps and the gateway refuses them."""
+    from django.contrib.auth import get_user_model
+
+    ids = {int(i) for i in owner_ids}
+    mode = _apps_access()
+    if not ids or mode not in ("everyone", "admins"):
+        return set()
+    users = get_user_model().objects.filter(pk__in=ids, is_active=True)
+    if mode == "admins":
+        users = users.filter(is_staff=True)
+    return set(users.values_list("pk", flat=True))
 
 
 # --------------------------------------------------------------------------- control

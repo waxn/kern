@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import functools
 import io
-import os
 import re
+import stat
 import tarfile
 from pathlib import Path
 
@@ -20,7 +20,7 @@ from kern import tenancy
 from notes import gitrepo as g
 from notes import remote_guard
 
-from . import core, dbexplore, deploy, source, starters, tasks as tasks_mod
+from . import core, dbexplore, deploy, safefs, source, starters, tasks as tasks_mod
 from .models import App, BuilderChat, Deployment
 
 MAX_LOG_CHUNK = 256 * 1024
@@ -169,6 +169,13 @@ def check_slug(request):
     return Response({"ok": not problem, "problem": problem, "suggestion": core.suggest_slug(slug) if problem else slug})
 
 
+def _subdir(value) -> str:
+    sub = str(value or "").strip().strip("/")[:200]
+    if ".." in sub.split("/"):
+        raise ApiError("The folder can't contain “..”.")
+    return sub
+
+
 def _free_repo_name(base: str) -> str:
     base = re.sub(r"[^A-Za-z0-9._-]", "-", base)[:56] or "app"
     name, n = base, 2
@@ -217,12 +224,12 @@ def create(request, data: dict) -> dict:
         g.repo_path(repo)  # exists?
         a.source, a.repo = "kern", repo
         a.branch = str(data.get("branch") or "").strip() or g.default_branch(g.repo_path(repo)) or "main"
-        a.subdir = str(data.get("subdir") or "").strip().strip("/")[:200]
+        a.subdir = _subdir(data.get("subdir"))
     else:
         info = remote_guard.check_url(str(data.get("git_url") or ""), http="local")
         a.source, a.git_url = "url", info["url"]
         a.branch = str(data.get("branch") or "").strip() or "main"
-        a.subdir = str(data.get("subdir") or "").strip().strip("/")[:200]
+        a.subdir = _subdir(data.get("subdir"))
         core.set_token(a, str(data.get("git_token") or "").strip())
     if not re.match(r"^[A-Za-z0-9._/@+-]{1,200}$", a.branch):
         raise ApiError("That branch name isn't valid.")
@@ -301,9 +308,7 @@ def app_detail(request, slug):
                 raise ApiError("That branch name isn't valid.")
             a.branch = b
         if "subdir" in data:
-            a.subdir = str(data["subdir"] or "").strip().strip("/")[:200]
-            if ".." in a.subdir.split("/"):
-                raise ApiError("The folder can't contain “..”.")
+            a.subdir = _subdir(data["subdir"])
         if "runtime" in data:
             if data["runtime"] not in ("", *core.RUNTIME_NAMES):
                 raise ApiError("Unknown runtime.")
@@ -324,6 +329,7 @@ def app_detail(request, slug):
             with tenancy.use(a.owner):
                 g.repo_path(str(data["repo"]))
             a.repo = str(data["repo"])
+        renamed = False
         if "slug" in data and data["slug"] != a.slug:
             new = str(data["slug"] or "").strip().lower()
             problem = core.slug_problem(new)
@@ -331,8 +337,16 @@ def app_detail(request, slug):
                 raise ApiError(problem)
             if App.objects.filter(slug=new).exclude(pk=a.pk).exists():
                 raise ApiError(f"“/{new}” is taken by another app.", 409)
+            renamed = new != a.slug
             a.slug = new
-        a.save()
+        try:
+            with transaction.atomic():
+                a.save()
+        except IntegrityError:  # another app took the path between the check and the save
+            raise ApiError(f"“/{a.slug}” is taken by another app.", 409)
+        if renamed and a.enabled:
+            # The running process has KERN_BASE_PATH and KERN_APP_SLUG of the old path.
+            worker_post(f"/restart/{a.id}")
         deploy.kick()
     st = worker_status()
     return Response({**app_json(a, _live_of(st, a), full=True), "worker": st is not None,
@@ -677,25 +691,60 @@ def app_files(request, slug):
 def app_data(request, slug):
     """Download APP_DATA_DIR as a .tar.gz (the app's own data is not part of Kern's backups)."""
     a = _app(request, slug)
-    d = core.data_dir(a.id)
+    # The app owns everything in its data folder and can swap a file for a link to Kern's data at any moment,
+    # so the folder is walked through safefs: links and other users' files are skipped, never followed.
+    present = core.data_dir(a.id).exists() or core.data_dir(a.id).is_symlink()
     if request.query_params.get("download") != "1":
         size = files = 0
-        for root, _dirs, names in os.walk(d):
-            for n in names:
+        for _rel, st, _fd in (safefs.walk_data(a.id) if present else ()):
+            if stat.S_ISREG(st.st_mode):
                 files += 1
-                try:
-                    size += os.lstat(os.path.join(root, n)).st_size
-                except OSError:
-                    pass
+                size += st.st_size
         return Response({"size": size, "files": files})
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        if d.is_dir():
-            tar.add(d, arcname="data")
+        if present:
+            _tar_data(tar, a.id)
     buf.seek(0)
     resp = FileResponse(buf, as_attachment=True, filename=f"{a.slug}-data-{timezone.now():%Y%m%d}.tar.gz",
                         content_type="application/gzip")
     return resp
+
+
+class _Exactly:
+    """Reads exactly ``size`` bytes of ``fh`` (what the archive header says): a file that shrank while it
+    was read is padded with zeros, one that grew is cut. Either way the archive stays well-formed."""
+
+    def __init__(self, fh, size: int):
+        self.fh, self.left = fh, size
+
+    def read(self, n: int = -1) -> bytes:
+        n = self.left if n is None or n < 0 else min(n, self.left)
+        data = b""
+        while len(data) < n:
+            more = self.fh.read(n - len(data))
+            if not more:
+                data += b"\0" * (n - len(data))
+                break
+            data += more
+        self.left -= len(data)
+        return data
+
+
+def _tar_data(tar: tarfile.TarFile, app_id: int) -> None:
+    top = tarfile.TarInfo("data")
+    top.type, top.mode = tarfile.DIRTYPE, 0o755
+    tar.addfile(top)
+    for rel, st, fd in safefs.walk_data(app_id, open_files=True):
+        info = tarfile.TarInfo(f"data/{rel}")
+        info.mode, info.mtime = stat.S_IMODE(st.st_mode), int(st.st_mtime)
+        if fd is None:
+            info.type = tarfile.DIRTYPE
+            tar.addfile(info)
+            continue
+        with open(fd, "rb", closefd=True) as fh:
+            info.size = st.st_size
+            tar.addfile(info, _Exactly(fh, st.st_size))
 
 
 # --------------------------------------------------------------------- builder

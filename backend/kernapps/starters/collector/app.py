@@ -1,4 +1,9 @@
-"""Collector: numbers sent by devices and scripts, added up by day. Standard library only."""
+"""Collector: numbers sent by devices and scripts, added up by day. Standard library only.
+
+Other programs on the server can reach this port directly, without Kern's sign-in. Kern adds
+X-Kern-App-Secret (= KERN_APP_SECRET) to every request it forwards, so every request without it is
+refused, except the health check and /api/ingest (a public path, which checks its own token).
+"""
 import hmac
 import json
 import os
@@ -12,6 +17,8 @@ HERE = Path(__file__).parent
 DATA = Path(os.environ.get("APP_DATA_DIR", HERE / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
 DB = DATA / "collector.db"
+SECRET = os.environ.get("KERN_APP_SECRET", "")  # empty when run outside Kern: then nothing is checked
+OPEN = {"/healthz", "/api/ingest"}  # reachable without the secret
 
 
 def token() -> str:
@@ -54,7 +61,21 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def from_kern(self) -> bool:
+        """True when the request came through Kern (or the app runs outside Kern); else answers 403."""
+        given = self.headers.get("X-Kern-App-Secret", "")
+        if not SECRET or self.path.split("?")[0] in OPEN or hmac.compare_digest(given.encode(), SECRET.encode()):
+            return True
+        self.send_json({"error": "Forbidden"}, 403)
+        return False
+
+    def do_HEAD(self):
+        if self.from_kern():
+            super().do_HEAD()
+
     def do_GET(self):
+        if not self.from_kern():
+            return
         path = self.path.split("?")[0]
         if path == "/healthz":
             return self.send_json({"ok": True})
@@ -70,10 +91,12 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if not self.from_kern():
+            return
         if self.path.split("?")[0] != "/api/ingest":
             return self.send_json({"error": "Not found"}, 404)
         given = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-        if not hmac.compare_digest(given, token()):
+        if not hmac.compare_digest(given.encode(), token().encode()):
             return self.send_json({"error": "Wrong or missing token."}, 401)
         n = int(self.headers.get("Content-Length") or 0)
         try:

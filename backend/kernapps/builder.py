@@ -54,9 +54,15 @@ How apps run on Kern:
 - Who can open the app is set in Kern (only the owner by default). Kern sends the signed-in Kern
   user's name in the X-Kern-User header, and X-Kern-App-Secret with the value of the KERN_APP_SECRET
   environment variable: trust X-Kern-User only when that secret matches.
+- REQUIRED: other programs on the server can reach the app's port directly, without going through Kern.
+  So the app must refuse (403) every request whose X-Kern-App-Secret header is not exactly
+  KERN_APP_SECRET (compare in constant time, e.g. hmac.compare_digest or crypto.timingSafeEqual), except
+  its health check path (Kern checks that without the header). Kern adds the header to every request it
+  forwards, public paths included, so this never locks out real visitors.
 - Paths that devices or scripts must reach without signing in to Kern (e.g. an ingest API) must be
-  listed as public paths (update_settings), and the app must check its own token there (e.g. a
-  bearer token from an environment variable the user sets in Kern, or one generated into APP_DATA_DIR).
+  public paths, and the app must check its own token there (e.g. a bearer token from an environment
+  variable the user sets in Kern, or one generated into APP_DATA_DIR). You can't open paths yourself:
+  tell the user which public path to add in the app's Settings (Public paths).
 
 How to work:
 - Look before you change: list_files, then read what you need.
@@ -106,8 +112,9 @@ TOOLS = [
     tool("list_processes", "What the app is running now: its state, the processes (pid, command, CPU %, memory, age), "
                            "the deployment being built, the ones waiting and whether the builder is busy.", {}),
     tool("update_settings", "Change the app's settings in Kern: description, icon (one emoji), public paths "
-                            "(path prefixes reachable without signing in, e.g. [\"/api/ingest\"]). Only when "
-                            "the app needs it or the user asks.",
+                            "(path prefixes reachable without signing in). Public paths can only be removed or "
+                            "narrowed here; to open a new one, ask the user to add it in the app's Settings. "
+                            "Only when the app needs it or the user asks.",
          {"description": S, "icon": S, "public_paths": {"type": "array", "items": S}}),
 ]
 
@@ -301,19 +308,34 @@ class Session:
         return json.dumps(out, default=str)
 
     def update_settings(self, description=None, icon=None, public_paths=None):
-        changed = []
+        """Only the fields given are written (a change the user made during the turn survives). The model may
+        close public paths but never open one: what it reads (rows posted to a public path, request bodies,
+        logs) can be written by anyone, and an injected "make /api public" must not open the app."""
+        fields, changed, refused = {}, [], []
         if description is not None:
-            self.app.description = str(description)[:300]
+            fields["description"] = str(description)[:300]
             changed.append("description")
         if icon:
-            self.app.icon = str(icon)[:16]
+            fields["icon"] = str(icon)[:16]
             changed.append("icon")
         if public_paths is not None:
-            self.app.public_paths = core.clean_public_paths(public_paths)
-            changed.append("public paths: " + (", ".join(self.app.public_paths) or "none"))
-        if changed:
-            self.app.save(update_fields=["description", "icon", "public_paths", "updated"])
+            current = App.objects.filter(pk=self.app.pk).values_list("public_paths", flat=True).first() or []
+            wanted = core.clean_public_paths(public_paths)
+            refused = [p for p in wanted if not core.under_paths(p, current)]
+            if not refused:
+                fields["public_paths"] = wanted
+                changed.append("public paths: " + (", ".join(wanted) or "none"))
+        if fields:
+            App.objects.filter(pk=self.app.pk).update(**fields, updated=timezone.now())
+            for k, v in fields.items():
+                setattr(self.app, k, v)
             deploy.kick()
+        if refused:
+            self.act("Asked to open public paths", ", ".join(refused), ok=False)
+            return json.dumps({
+                "saved": "; ".join(changed) or "nothing",
+                "error": "You can't open public paths. Ask the user to add these in the app's Settings "
+                         f"(Public paths) if the app needs them: {', '.join(refused)}. The public paths are unchanged."})
         self.act("Changed settings", "; ".join(changed))
         return "Saved: " + ("; ".join(changed) or "nothing")
 

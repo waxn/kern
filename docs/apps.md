@@ -53,6 +53,12 @@ from paths*).
 `X-Kern-User` (the username) and `X-Kern-User-Id`. Trust them only when `X-Kern-App-Secret` equals
 `KERN_APP_SECRET`.
 
+**Check the secret on every request.** Other programs on the server (other apps, build steps) can
+reach your app's port directly, without Kern's sign-in. Kern adds `X-Kern-App-Secret` to every
+request it forwards, public paths included, so an app should answer 403 to any request whose
+`X-Kern-App-Secret` isn't `KERN_APP_SECRET` (compared in constant time), except its health check
+path, which Kern probes without it. The templates do this.
+
 ## Who can open an app
 
 * **Only me** (the default): you, signed in to Kern. Others are sent to Kern's sign-in page and
@@ -121,8 +127,9 @@ Every change is a commit on the app's branch, made by "<you> (AI builder)". Chan
 deploy are committed when the turn ends. *Stop* ends a turn after the current step. The builder
 runs in the apps service, so it keeps going when you close the page.
 
-It can also change the app's description, icon and public paths. It can't change who may open
-the app, environment variables or anything outside the app.
+It can also change the app's description and icon, and remove public paths. It can't open new
+public paths (it reads text anyone can send to a public path, so it asks you to add one in
+Settings instead), change who may open the app, environment variables or anything outside the app.
 
 ## Data and backups
 
@@ -145,7 +152,8 @@ their cascades). Views, BLOB values and the SQL box are read-only.
 those waiting, the builder). The AI builder has the same two views as its `query_db` and `list_processes` tools.
 
 Deleting an app stops it and deletes its data and releases; tick the box to delete its repository
-too. Deleting a user deletes their apps.
+too (an app deleted while the apps service is down is cleaned up when it starts). Deleting a user
+deletes their apps.
 
 ## Security
 
@@ -162,6 +170,20 @@ Apps share Kern's address, so they share its origin in the browser. Kern limits 
 * **In the browser**, an app's own JavaScript runs on Kern's origin and could call Kern's API as
   whoever has it open. Only run apps whose code you trust, which is why apps are for administrators
   by default. Opening another person's "signed-in users" app is like opening a page they wrote.
+* **Other programs on the server can reach an app's port** (`127.0.0.1:<port>`) without going
+  through Kern, so "Only me" and "Signed-in users" are only as strong as the app's own check of
+  `X-Kern-App-Secret` (see *What an app gets*). The templates refuse every request without it.
+* **Kern never follows an app's links.** The files of a static app, the builder's test requests and
+  the data download are opened one folder at a time without following symbolic links, and (when
+  isolated) only files owned by the app's user are read. Old releases are deleted by the app's own
+  user. A path with `.` or `..` segments (also percent-encoded) is refused with 400.
+* **An app can't take over Kern's pages**: the `Service-Worker-Allowed` header is removed from app
+  responses, so an app's service worker stays inside `/<path>/`.
+* **Nothing of an app outlives it.** Stopping, restarting or deleting an app, and the end of every
+  build step, kill every leftover process of the app's user. Each app's user may run at most
+  `KERN_APPS_MAX_PROCS` processes and each process open `KERN_APPS_MAX_FILES` files.
+* **Apps stop with their owner.** When the owner is deactivated, or may no longer run apps (Settings
+  → Server → Apps), Kern stops their apps and the gateway answers 503 for them.
 * An app's environment is built from nothing (no Kern secrets), and its variables are stored
   encrypted like mail passwords.
 
@@ -172,6 +194,8 @@ Apps share Kern's address, so they share its origin in the browser. Kern limits 
 | `KERN_APPS_BUILD_TIMEOUT` | `900` | Seconds one build step may take. |
 | `KERN_APPS_START_TIMEOUT` | `60` | Seconds a new version has to answer. |
 | `KERN_APPS_CONCURRENT_DEPLOYS` | `2` | Deployments built at the same time. |
+| `KERN_APPS_MAX_PROCS` | `512` | Processes the user of one app may run (only with per-app users). `0`: no limit. |
+| `KERN_APPS_MAX_FILES` | `4096` | Files one app process may have open. `0`: no limit. |
 | `KERN_APPS_ISOLATION` | `auto` | `require`: refuse to start without per-app users; `off`: never switch users. |
 | `KERN_APPS_PORT`, `KERN_APPS_CONTROL_PORT` | `8100`, `8101` | The gateway and the backend's control port. |
 | `KERN_APPS_CONTROL` | `http://127.0.0.1:8101` | Where the backend reaches the apps service (`http://apps:8101` in Docker). |

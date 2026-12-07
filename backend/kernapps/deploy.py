@@ -24,6 +24,8 @@ log = logging.getLogger("kern.apps")
 BUILD_TIMEOUT = int(os.environ.get("KERN_APPS_BUILD_TIMEOUT", 15 * 60))
 KEEP_RELEASES = 3
 KEEP_DEPLOYS = 40
+RELEASES_BROKEN = ("The app's releases folder (home/releases) is not a plain folder of the app's own user, "
+                   "so Kern won't use it. Remove it on the server and deploy again.")
 
 
 class DeployError(Exception):
@@ -219,12 +221,21 @@ def _mark(dep: Deployment, status: str, **kw):
         setattr(dep, k, v)
 
 
-def _run_step(app: App, cmd: str, cwd: Path, env: dict, lg: Log, cancelled, label: str = "") -> None:
-    """One build command: its own phase, its output merged (stdout and stderr), then exit code and duration."""
+def _run_step(app: App, cmd: str, cwd: Path, env: dict, lg: Log, cancelled, label: str = "", spare=lambda: ()) -> None:
+    """One build command: its own phase, its output merged (stdout and stderr), then exit code and duration.
+    Afterwards every process of the app's user is killed except ``spare()`` (its running release): nothing a
+    build step started keeps running behind Kern's back."""
+    try:
+        _run_step_process(app, cmd, cwd, env, lg, cancelled, label)
+    finally:
+        isolation.kill_processes(app.id, spare)
+
+
+def _run_step_process(app: App, cmd: str, cwd: Path, env: dict, lg: Log, cancelled, label: str) -> None:
     lg.phase(f"Build{label}: {cmd if len(cmd) <= 70 else cmd[:67] + '…'}")
     lg.line(f"$ {cmd}")
     p = subprocess.Popen(isolation.wrap(["sh", "-c", cmd], app.id), cwd=cwd, env=env, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, start_new_session=True)
+                         stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=isolation.limits())
     start = time.monotonic()
     assert p.stdout
     for raw in p.stdout:
@@ -253,8 +264,9 @@ def _run_step(app: App, cmd: str, cwd: Path, env: dict, lg: Log, cancelled, labe
     lg.end(True, "exit 0")
 
 
-def build(dep: Deployment, cancelled=lambda: False) -> tuple[core.Plan, Path]:
-    """Prepare the release folder of ``dep``. Returns (plan, release). Raises DeployError."""
+def build(dep: Deployment, cancelled=lambda: False, spare=lambda: ()) -> tuple[core.Plan, Path]:
+    """Prepare the release folder of ``dep``. Returns (plan, release). Raises DeployError.
+    ``spare()``: the pids of the app's running release, which the clean-up after each build step leaves alone."""
     app = dep.app
     lg = Log(core.deploy_log(app.id, dep.number))
     _mark(dep, "building", started=timezone.now())
@@ -264,6 +276,8 @@ def build(dep: Deployment, cancelled=lambda: False) -> tuple[core.Plan, Path]:
             isolation.prepare(app.id)
         except isolation.IsolationError as e:
             raise DeployError(str(e))
+        if not isolation.releases_ok(app.id):
+            raise DeployError(RELEASES_BROKEN)
         if dep.rollback_of:
             lg.phase(f"Roll back to deployment #{dep.rollback_of}", dep.sha[:10])
             release = core.release_dir(app.id, dep.rollback_of)
@@ -315,7 +329,7 @@ def build(dep: Deployment, cancelled=lambda: False) -> tuple[core.Plan, Path]:
         for i, cmd in enumerate(steps, 1):
             # The environment is made again for each step, so a fresh .venv or node_modules is on PATH.
             env = core.build_env(app, release, home)
-            _run_step(app, cmd, release, env, lg, cancelled, f" {i}/{len(steps)}" if len(steps) > 1 else "")
+            _run_step(app, cmd, release, env, lg, cancelled, f" {i}/{len(steps)}" if len(steps) > 1 else "", spare)
         if plan.runtime == "static":
             lg.phase("Check the static files")
             root = core.static_root(release, plan)
@@ -374,13 +388,19 @@ def prune(app_id: int) -> None:
         keep_numbers.add(app.live.number)
     busy = set(app.deployments.filter(status__in=("queued", "building", "starting")).values_list("number", flat=True))
     rel = core.releases_dir(app_id)
-    if rel.is_dir():
-        for d in rel.iterdir():
-            if d.name.isdigit() and int(d.name) not in keep_numbers | busy:
-                # A rollback reuses the folder of the deployment it goes back to.
-                if app.deployments.filter(rollback_of=int(d.name), status__in=("live", "starting")).exists():
-                    continue
-                isolation.remove_tree(app_id, d)
+    if isolation.releases_ok(app_id):
+        with os.scandir(rel) as it:
+            entries = [e for e in it if e.name.isascii() and e.name.isdigit()
+                       and (e.is_symlink() or e.is_dir(follow_symlinks=False))]
+        for e in entries:
+            if int(e.name) in keep_numbers | busy:
+                continue
+            # A rollback reuses the folder of the deployment it goes back to.
+            if app.deployments.filter(rollback_of=int(e.name), status__in=("live", "starting")).exists():
+                continue
+            isolation.remove_tree(app_id, rel / e.name)  # a link is removed itself, never followed
+    elif os.path.lexists(rel):
+        log.warning("app %s: not pruning releases: %s is not a plain folder of the app's", app_id, rel)
     old = list(app.deployments.values_list("number", flat=True)[KEEP_DEPLOYS:])
     if old:
         app.deployments.filter(number__in=old).exclude(status__in=("live", "queued", "building", "starting")).delete()
