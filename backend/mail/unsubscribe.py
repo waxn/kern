@@ -21,8 +21,8 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from .imgproxy import ProxyError, _PinnedHTTPSConnection, resolve_public
-from .risk.domains import org_domain
+from . import imgproxy
+from .imgproxy import Deadline, ProxyError, _PinnedHTTPSConnection, resolve_public
 
 _ANGLE = re.compile(r"<([^>]+)>")
 
@@ -53,14 +53,9 @@ def options(message) -> Options | None:
 
 
 def _dkim_ok(message) -> bool:
-    auth = message.auth_results or {}
-    if not auth.get("trusted"):
-        return False
-    sender_org = org_domain(message.from_addr.rpartition("@")[2])
-    for d in auth.get("dkim", []):
-        if d.get("result") == "pass" and d.get("domain") and org_domain(d["domain"]) == sender_org:
-            return True
-    return False
+    from .risk.auth import aligned_dkim_pass
+
+    return aligned_dkim_pass(message.auth_results, message.from_addr)
 
 
 def one_click(url: str, *, resolver=resolve_public) -> int:
@@ -71,6 +66,7 @@ def one_click(url: str, *, resolver=resolve_public) -> int:
     ip = resolver(parts.hostname, port)
     conn = _PinnedHTTPSConnection(parts.hostname, ip, port)
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    dog = Deadline(conn, imgproxy.TOTAL_DEADLINE)  # a server dripping its answer can't hold the request
     try:
         conn.request("POST", path, body=b"List-Unsubscribe=One-Click", headers={
             "Content-Type": "application/x-www-form-urlencoded",
@@ -78,10 +74,15 @@ def one_click(url: str, *, resolver=resolve_public) -> int:
         })
         resp = conn.getresponse()
         resp.read(65536)
+        if dog.fired:
+            raise ProxyError("the server took too long")
         if not 200 <= resp.status < 300:
             raise ProxyError(f"server answered {resp.status}")
         return resp.status
     except (OSError, http.client.HTTPException) as exc:
+        if dog.fired:
+            raise ProxyError("the server took too long") from exc
         raise ProxyError(f"request failed: {exc.__class__.__name__}") from exc
     finally:
+        dog.cancel()
         conn.close()

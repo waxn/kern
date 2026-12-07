@@ -51,7 +51,9 @@ function handle(data) {
     }
     if (kind === 'folder_synced' && data.folder) delete syncProgress[data.folder];
     if (kind === 'op_failed') {
-      toast("A change couldn't be saved to your mail server, so it was undone.", {
+      // A send that failed is not "undone": the draft is kept (marked failed) to check and send again.
+      const send = data.op === 'send';
+      toast(send ? (data.error || "A message couldn't be sent. It is kept in Drafts.") : "A change couldn't be saved to your mail server, so it was undone.", {
         kind: 'error',
         timeout: 12000,
         action: { label: 'Review', run: () => navigate({ page: 'settings' }) },

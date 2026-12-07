@@ -54,7 +54,7 @@ CHARSET_ALIASES = {
 
 KEPT_HEADERS = (
     "list-id", "list-unsubscribe", "list-unsubscribe-post", "list-post",
-    "return-path", "sender", "precedence", "auto-submitted",
+    "return-path", "sender", "precedence", "auto-submitted", "x-autoreply", "x-autorespond",
     "x-mailer", "user-agent", "received-spf",
     "delivered-to", "x-forwarded-to", "x-original-to",
     "x-spam-flag", "x-spam", "x-spam-status", "x-rspamd-action",  # your provider's spam verdict
@@ -71,15 +71,24 @@ _SUBJECT_PREFIX = re.compile(
 
 # --- Text decoding -----------------------------------------------------------
 
+# Text codecs that still aren't charsets: they raise on ordinary bytes or reinterpret backslashes.
+_NOT_CHARSETS = {"idna", "punycode", "undefined", "unicode-escape", "raw-unicode-escape"}
+
+
 def _codec(charset: str | None) -> str | None:
     if not charset:
         return None
     cs = charset.strip().strip('"').strip("'").lower()
     cs = CHARSET_ALIASES.get(cs, cs)
     try:
-        return codecs.lookup(cs).name
+        info = codecs.lookup(cs)
     except LookupError:
         return None
+    # Only real text encodings: a sender may name any codec Python has, and "rot13", "hex", "base64" or
+    # "zlib" aren't charsets (decoding with them raises, or reads the bytes as something else entirely).
+    if not getattr(info, "_is_text_encoding", True) or info.name in _NOT_CHARSETS:
+        return None
+    return info.name
 
 
 def decode_bytes(data: bytes, charset: str | None = None) -> tuple[str, bool]:
@@ -99,9 +108,14 @@ def decode_bytes(data: bytes, charset: str | None = None) -> tuple[str, bool]:
             tried.append(cs)
             try:
                 return data.decode(cs), cs == declared
-            except (UnicodeDecodeError, LookupError):
+            except (UnicodeError, LookupError):
                 continue
-    return data.decode(declared or "latin-1", errors="replace"), False
+    if declared:
+        try:
+            return data.decode(declared, errors="replace"), False
+        except (UnicodeError, LookupError):
+            pass
+    return data.decode("latin-1"), False  # every byte is a latin-1 character: never raises
 
 
 def _unsurrogate(value: str) -> str:

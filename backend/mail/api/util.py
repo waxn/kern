@@ -71,8 +71,11 @@ def ids_of(value, limit: int = 500) -> list[int]:
         return []
     if not isinstance(value, list):
         raise ApiError("Expected a list of ids.")
+    if len(value) > limit:
+        # Never act on only the first `limit` and report success: say so instead.
+        raise ApiError(f"At most {limit} at a time. Select fewer and try again.")
     out = []
-    for v in value[:limit]:
+    for v in value:
         if isinstance(v, bool) or int_or_none(v) is None:
             raise ApiError("Expected a list of ids.")
         out.append(int(v))

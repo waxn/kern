@@ -126,6 +126,14 @@ def _b64(value: str) -> bytes | None:
 
 
 def from_email(message, parsed) -> None:
+    """A picture from the sender's own card or Face header, only when your provider verified that the
+    mail really comes from the From address's domain (DMARC pass, or a DKIM signature of that domain):
+    otherwise anyone could set a lasting fake face on a colleague's address."""
+    from .brand import authenticated
+    from .risk.auth import aligned_dkim_pass
+
+    if not (authenticated(message) or aligned_dkim_pass(message.auth_results, message.from_addr)):
+        return
     for a in parsed.attachments:
         if a.content_type not in CARD_TYPES \
                 and not (a.filename or "").lower().endswith(".vcf"):

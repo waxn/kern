@@ -81,8 +81,13 @@ def smtpd(settings, monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     settings.MAIL = {**settings.MAIL, "SMTP_HOST": "127.0.0.1", "SMTP_PORT": srv.server_address[1],
                      "SMTP_SECURITY": "ssl", "USERNAME": "me@manifest.test"}
-    # The test server is plain TCP; production code path is otherwise unchanged.
-    monkeypatch.setattr(smtplib, "SMTP_SSL", lambda host, port, timeout=None, context=None: smtplib.SMTP(host, port, timeout=timeout))
+    # The test server is plain TCP on 127.0.0.1; production code path (lookup, check, pinned
+    # connection) is otherwise unchanged.
+    from mail import hosts, smtp
+
+    monkeypatch.setattr(hosts, "local_allowed", lambda: True)
+    monkeypatch.setattr(smtp, "_PinnedSMTP_SSL",
+                        lambda host, port, addresses, timeout=None, context=None: smtp._PinnedSMTP(host, port, addresses, timeout=timeout))
     yield srv
     srv.shutdown()
     srv.server_close()
@@ -108,3 +113,51 @@ def test_bad_password_raises(smtpd):
     smtpd.password = "something-else"
     with pytest.raises(smtplib.SMTPAuthenticationError):
         SmtpSender().send("me@manifest.test", ["a@x.test"], RAW)
+
+
+def test_connects_to_the_address_it_checked(smtpd, settings, monkeypatch):
+    """DNS rebinding: the name is looked up once; the connection goes to that answer, never to a
+    second lookup that could point somewhere private."""
+    import socket
+
+    from mail import hosts
+
+    real = socket.getaddrinfo
+    lookups = []
+
+    def fake(host, port, *a, **k):
+        if host == "smtp.rebind.test":
+            lookups.append(host)
+            if len(lookups) > 1:
+                raise AssertionError("looked the name up a second time")
+            return real("127.0.0.1", port, *a, **k)
+        return real(host, port, *a, **k)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    settings.MAIL = {**settings.MAIL, "SMTP_HOST": "smtp.rebind.test"}
+    assert SmtpSender().send("me@manifest.test", ["a@x.test"], RAW) == {}
+    assert lookups == ["smtp.rebind.test"] and len(smtpd.delivered) == 1
+
+    monkeypatch.setattr(hosts, "local_allowed", lambda: False)  # 127.0.0.1 is private: refused, nothing sent
+    lookups.clear()
+    with pytest.raises(hosts.HostNotAllowed):
+        SmtpSender().send("me@manifest.test", ["a@x.test"], RAW)
+    assert len(smtpd.delivered) == 1
+
+
+def test_implicit_tls_keeps_the_name_for_sni_and_verification(monkeypatch):
+    import ssl
+
+    from mail import hosts, smtp
+
+    seen = {}
+
+    class Ctx:
+        def wrap_socket(self, sock, server_hostname=None):
+            seen["sni"] = server_hostname
+            raise ssl.SSLError("stop here")
+
+    monkeypatch.setattr(hosts, "connect_pinned", lambda addresses, timeout: seen.setdefault("to", addresses) and object())
+    with pytest.raises(ssl.SSLError):
+        smtp._PinnedSMTP_SSL("smtp.example.test", 465, [(2, ("203.0.113.5", 465))], timeout=5, context=Ctx())
+    assert seen == {"to": [(2, ("203.0.113.5", 465))], "sni": "smtp.example.test"}

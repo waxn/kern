@@ -5,7 +5,48 @@ from __future__ import annotations
 import smtplib
 import ssl
 
-from . import account
+from . import account, hosts
+
+
+class _PinnedSMTP(smtplib.SMTP):
+    """smtplib.SMTP that connects to addresses vetted by hosts.resolve, never to a fresh lookup of
+    the name. The name stays the connection's host, so STARTTLS still sends it as SNI and verifies
+    the certificate against it."""
+
+    def __init__(self, host: str, port: int, addresses: list[tuple], **kw):
+        self._addresses = addresses
+        super().__init__(host, port, **kw)
+
+    def _get_socket(self, host, port, timeout):
+        return hosts.connect_pinned(self._addresses, timeout)
+
+
+class _PinnedSMTP_SSL(smtplib.SMTP_SSL):
+    """The same for implicit TLS (port 465): TLS over the pinned socket, SNI and certificate check
+    against the name."""
+
+    def __init__(self, host: str, port: int, addresses: list[tuple], **kw):
+        self._addresses = addresses
+        super().__init__(host, port, **kw)
+
+    def _get_socket(self, host, port, timeout):
+        sock = hosts.connect_pinned(self._addresses, timeout)
+        return self.context.wrap_socket(sock, server_hostname=self._host)
+
+
+def open_client(host: str, port: int, security: str, context: ssl.SSLContext, timeout: float) -> smtplib.SMTP:
+    """A connected, TLS-protected SMTP client for a user-entered server: the host is looked up once,
+    every address checked (mail/hosts.py), and the connection goes to the checked address."""
+    addresses = hosts.resolve(host, port)
+    if security == "starttls":
+        client = _PinnedSMTP(host, port, addresses, timeout=timeout)
+        try:
+            client.starttls(context=context)
+        except BaseException:
+            client.close()
+            raise
+        return client
+    return _PinnedSMTP_SSL(host, port, addresses, timeout=timeout, context=context)
 
 
 class SmtpSender:
@@ -31,15 +72,10 @@ class SmtpSender:
         ident = identities.own_server(envelope_from)
         if ident is not None:
             return identities.send(ident, envelope_from, recipients, raw)
-        host, port = self.cfg["SMTP_HOST"], self.cfg["SMTP_PORT"]
-        password = self.password
-        if self.cfg["SMTP_SECURITY"] == "starttls":
-            client = smtplib.SMTP(host, port, timeout=60)
-            client.starttls(context=self._context())
-        else:
-            client = smtplib.SMTP_SSL(host, port, timeout=60, context=self._context())
+        client = open_client(self.cfg["SMTP_HOST"], self.cfg["SMTP_PORT"], self.cfg["SMTP_SECURITY"],
+                             self._context(), timeout=60)
         try:
-            client.login(self.cfg["LOGIN"], password)
+            client.login(self.cfg["LOGIN"], self.password)
             refused = client.sendmail(envelope_from, recipients, raw)
             return {k: (v[0], v[1].decode("utf-8", "replace") if isinstance(v[1], bytes) else str(v[1]))
                     for k, v in (refused or {}).items()}

@@ -77,3 +77,41 @@ def parse(values: list[str]) -> dict:
             elif method == "arc" and not out["arc"]:
                 out["arc"] = result
     return out
+
+
+def of_parsed(parsed) -> dict:
+    """parse() of the trusted Authentication-Results in a parsed message (mail/parsing.py)."""
+    from ..account import cfg
+
+    items = []
+    if getattr(parsed, "msg", None) is not None:
+        try:
+            items = list(parsed.msg.items())
+        except Exception:  # noqa: BLE001 - a header block email can't read is one with no results
+            items = []
+    return parse(trusted_headers(items, cfg()["AUTHSERV_ID"]))
+
+
+def aligned_dkim_pass(auth: dict | None, from_addr: str) -> bool:
+    """Your provider verified a DKIM signature from the From address's own organisation."""
+    from .domains import org_domain
+
+    auth = auth or {}
+    dom = (from_addr or "").rpartition("@")[2].lower().rstrip(".")
+    if not auth.get("trusted") or not dom:
+        return False
+    sender_org = org_domain(dom)
+    return any(d.get("result") == "pass" and d.get("domain") and org_domain(d["domain"].lower().rstrip(".")) == sender_org
+               for d in auth.get("dkim", []))
+
+
+def spoofed(auth: dict | None, from_addr: str) -> bool:
+    """Your provider's own Authentication-Results show the From address was forged: DMARC failed, or
+    SPF failed with no DKIM signature of the From domain to vouch for it. No results (or none from your
+    provider) is not proof of anything, so it is never "spoofed"."""
+    auth = auth or {}
+    if not auth.get("trusted"):
+        return False
+    if auth.get("dmarc") == "fail":
+        return True
+    return auth.get("spf") == "fail" and not aligned_dkim_pass(auth, from_addr)

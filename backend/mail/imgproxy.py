@@ -24,6 +24,8 @@ import http.client
 import ipaddress
 import socket
 import ssl
+import threading
+import time
 from dataclasses import dataclass
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -34,7 +36,10 @@ ALLOWED_TYPES = {
     "image/bmp", "image/x-icon", "image/vnd.microsoft.icon",
 }
 MAX_REDIRECTS = 3
-TIMEOUT = 8
+TIMEOUT = 8  # per socket operation
+# For a whole fetch, redirects included: TIMEOUT alone lets a server that sends a byte every few
+# seconds hold a request thread for days.
+TOTAL_DEADLINE = 20
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
@@ -109,9 +114,11 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     def __init__(self, host, ip, port, **kw):
         super().__init__(host, port, timeout=TIMEOUT, context=ssl.create_default_context(), **kw)
         self._ip = ip
+        self.raw_fd = None  # the TCP socket's descriptor, also during the TLS handshake (for Deadline)
 
     def connect(self):
         sock = socket.create_connection((self._ip, self.port), self.timeout)
+        self.raw_fd = sock.fileno()  # (wrap_socket detaches ``sock``: the descriptor is what stays)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
@@ -119,9 +126,49 @@ class _PinnedHTTPConnection(http.client.HTTPConnection):
     def __init__(self, host, ip, port, **kw):
         super().__init__(host, port, timeout=TIMEOUT, **kw)
         self._ip = ip
+        self.raw_fd = None
 
     def connect(self):
         self.sock = socket.create_connection((self._ip, self.port), self.timeout)
+        self.raw_fd = self.sock.fileno()
+
+
+class Deadline:
+    """Ends a connection that is still busy at a deadline: shuts its socket down from a timer thread,
+    which wakes a read (or TLS handshake) blocked on a server that drips its answer. ``fired`` tells
+    the caller that what it read, or the error it got, came from the cut. Call cancel() before closing
+    the connection: after it returns the timer can no longer touch the descriptor (which the system
+    may then reuse for something else)."""
+
+    def __init__(self, conn, seconds: float):
+        self.conn = conn
+        self.fired = False
+        self._done = False
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(max(0.0, seconds), self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _fire(self) -> None:
+        with self._lock:
+            if self._done:
+                return
+            self.fired = True
+            fd = getattr(self.conn, "raw_fd", None)
+            if fd is None or fd < 0:
+                return  # not connected yet: the connect itself has its own timeout
+            sock = socket.socket(fileno=fd)
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            finally:
+                sock.detach()  # the connection still owns (and closes) the descriptor
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._done = True
+        self._timer.cancel()
 
 
 @dataclass
@@ -135,6 +182,7 @@ def fetch(url: str, *, resolver=resolve_public, types=None, limit: int | None = 
     """`types`, `limit`, `https_only`, `accept`: for callers that are not the browser's proxy
     (mail/brand.py fetches SVG logos to render them itself; the proxy never serves SVG)."""
     allowed = ALLOWED_TYPES if types is None else types
+    deadline = time.monotonic() + TOTAL_DEADLINE
     for _ in range(MAX_REDIRECTS + 1):
         parts = urlsplit(url)
         if parts.scheme not in (("https",) if https_only else ("http", "https")) or not parts.hostname:
@@ -148,6 +196,10 @@ def fetch(url: str, *, resolver=resolve_public, types=None, limit: int | None = 
         path = parts.path or "/"
         if parts.query:
             path += "?" + parts.query
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise ProxyError("too slow")
+        dog = Deadline(conn, left)
         try:
             conn.request("GET", path, headers={
                 "User-Agent": "Mozilla/5.0 (compatible; image-proxy)",
@@ -171,6 +223,8 @@ def fetch(url: str, *, resolver=resolve_public, types=None, limit: int | None = 
             if declared and declared.isdigit() and int(declared) > limit:
                 raise ProxyError("too large")
             body = resp.read(limit + 1)
+            if dog.fired:
+                raise ProxyError("too slow")  # cut off: what was read is only part of it
             if len(body) > limit:
                 raise ProxyError("too large")
             if ctype in GENERIC_TYPES and types is None:
@@ -179,7 +233,10 @@ def fetch(url: str, *, resolver=resolve_public, types=None, limit: int | None = 
                     raise ProxyError("not a picture")
             return Fetched(ctype, body)
         except (OSError, http.client.HTTPException) as exc:
+            if dog.fired:
+                raise ProxyError("too slow") from exc
             raise ProxyError(f"fetch failed: {exc.__class__.__name__}") from exc
         finally:
+            dog.cancel()
             conn.close()
     raise ProxyError("too many redirects")

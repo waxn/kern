@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.utils import timezone
 
@@ -36,6 +37,14 @@ MAX_DEFERS = 120
 
 class Defer(Exception):
     """Not ready yet (e.g. waiting for a moved message's new UID)."""
+
+
+class Gone(Exception):
+    """The op can never succeed (its folder or draft is gone, or it was cut off mid-send): fail it
+    at once, without retries, so it never holds up the ops behind it."""
+
+
+INTERRUPTED_SEND = "Sending was interrupted — check Sent before sending again"
 
 
 def enqueue(kind: str, *, delay: float = 0, **payload) -> OutboxOp:
@@ -53,6 +62,14 @@ def pending_message_ids() -> set[int]:
 def has_pending() -> bool:
     now = timezone.now()
     return OutboxOp.objects.filter(status=OpStatus.PENDING).exclude(not_before__gt=now).exists()
+
+
+def claim_for_sending(draft_pk: int) -> bool:
+    """QUEUED/SCHEDULED -> SENDING in one conditional UPDATE: True when this caller won. Undo and
+    unschedule change the status the same way (sending.py), so exactly one of them wins a race and a
+    message you took back can never go out."""
+    return Draft.objects.filter(pk=draft_pk, status__in=(DraftStatus.QUEUED, DraftStatus.SCHEDULED)).update(
+        status=DraftStatus.SENDING) == 1
 
 
 class Executor:
@@ -86,6 +103,13 @@ class Executor:
                 else:
                     op.not_before = timezone.now() + timedelta(seconds=3)
                     op.save(update_fields=["attempts", "not_before"])
+                continue
+            except (Gone, ObjectDoesNotExist, KeyError, AttributeError) as exc:
+                # Permanent: a deleted folder, a malformed payload, an unknown kind. Retrying can't
+                # help, and an exception escaping here would crash the worker on the same op forever.
+                op.attempts += 1
+                self._fail(op, str(exc) if isinstance(exc, Gone) else f"{exc.__class__.__name__}: {exc}")
+                log.warning("op %s %s failed for good: %s", op.pk, op.kind, exc)
                 continue
             except (ServerError, OSError, ValueError) as exc:
                 blocked |= ids
@@ -170,7 +194,9 @@ class Executor:
             self.touched_folders.add(folder_id)
 
     def op_move(self, op):
-        dest = Folder.objects.get(pk=op.payload["dest"])
+        dest = Folder.objects.filter(pk=op.payload["dest"]).first()
+        if dest is None:
+            raise Gone("The folder these messages were moved to no longer exists.")
         self._ensure_folder(dest)
         for folder_id, msgs in self._grouped(op.payload["message_ids"]).items():
             if folder_id == dest.pk:
@@ -221,7 +247,9 @@ class Executor:
             self.touched_folders.add(folder_id)
 
     def op_append(self, op):
-        folder = Folder.objects.get(pk=op.payload["folder"])
+        folder = Folder.objects.filter(pk=op.payload["folder"]).first()
+        if folder is None:
+            raise Gone("The folder to save this message in no longer exists.")
         self._ensure_folder(folder)
         raw = store.get(op.payload["blob"])
         uid = self.server.append(folder.name, raw, op.payload.get("flags", []))
@@ -237,13 +265,22 @@ class Executor:
         from . import sending
 
         draft = Draft.objects.filter(pk=op.payload["draft"]).first()
+        if draft is not None and draft.status == DraftStatus.SENDING:
+            # An earlier run set SENDING and never finished (the worker stopped mid-send). The server
+            # may or may not have accepted it, so never send again on our own: the draft goes back to
+            # you, editable, saying so.
+            Draft.objects.filter(pk=draft.pk, status=DraftStatus.SENDING).update(
+                status=DraftStatus.FAILED, error=INTERRUPTED_SEND)
+            events.emit("draft", draft=draft.pk, status=DraftStatus.FAILED)
+            raise Gone(INTERRUPTED_SEND)
         if draft is None or draft.status not in (DraftStatus.QUEUED, DraftStatus.SCHEDULED):
             return  # cancelled (undo) or already handled
         was_scheduled = draft.status == DraftStatus.SCHEDULED
         if self.sender is None:
             raise ServerError("no SMTP sender configured")
+        if not claim_for_sending(draft.pk):
+            return  # cancelled (undo, unschedule) since it was read
         draft.status = DraftStatus.SENDING
-        draft.save(update_fields=["status"])
         try:
             raw, envelope_from, rcpts = sending.build_for_send(draft)
             refused = self.sender.send(envelope_from, rcpts, raw) or {}
@@ -260,7 +297,9 @@ class Executor:
         events.emit("draft", draft=draft.pk, status="sent", scheduled=was_scheduled)
 
     def revert_send(self, op):
-        Draft.objects.filter(pk=op.payload["draft"]).update(status=DraftStatus.FAILED)
+        # Only a draft this op was sending: never one the user took back to edit in the meantime.
+        Draft.objects.filter(pk=op.payload["draft"], status__in=(
+            DraftStatus.QUEUED, DraftStatus.SCHEDULED, DraftStatus.SENDING)).update(status=DraftStatus.FAILED)
 
     def op_save_draft(self, op):
         from . import sending

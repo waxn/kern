@@ -112,3 +112,88 @@ def test_email_cannot_smuggle_our_own_relative_urls():
     out = clean('<img src="/api/mail/messages/9/attachments/1?inline=1"><a href="/api/mail/img?u=x&s=y">a</a>'
                 '<img src="//api/mail/img?u=x"><img src="/api/messages/9/attachments/1">').html
     assert "/api/" not in out
+
+
+# --- hostile CSS: slow inputs and disguised remote loads ---------------------------------
+
+import time
+
+import pytest
+
+SLOW_INPUTS = [
+    "<style>" + "a" * 200_000 + "</style>",                    # no braces: quadratic rule regex
+    "<style>" + "url(" * 50_000 + "</style>",                  # unterminated url( after url(
+    "<style>" + "url()" * 40_000 + "</style>",
+    "<style>" + "@import" * 28_000 + "</style>",
+    "<style>" + "/*" * 100_000 + "</style>",
+    "<style>" + "\\" * 200_000 + "</style>",
+    "<style>.a{x:image-set(" + "(" * 200_000 + "</style>",
+    "<style>" + "java" * 20_000 + "javascript:" + "script:" * 20_000 + "</style>",
+    "<body" * 40_000,
+    '<p style="' + "url(" * 50_000 + '">x</p>',
+]
+
+
+@pytest.mark.parametrize("markup", SLOW_INPUTS, ids=range(len(SLOW_INPUTS)))
+@pytest.mark.parametrize("theme", ["", "dark", "light"])
+def test_hostile_css_sanitizes_in_linear_time(markup, theme):
+    start = time.perf_counter()
+    clean(markup, theme=theme)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_huge_stylesheet_is_dropped():
+    out = clean("<style>p{color:red}" + "x" * 300_000 + "</style><p>x</p>").html
+    assert "color:red" not in out and "<p>x</p>" in out
+
+
+@pytest.mark.parametrize("markup", [
+    '<div style="background:url(https://evil.example/x.png">x</div>',          # EOF closes a url(
+    '<div style="background:\\75rl(https://evil.example/t.png)">x</div>',     # CSS escape in the name
+    '<div style="background:url(\\68ttps://evil.example/t.png)">x</div>',     # ... and in the URL
+    '<div style="background-image:image-set(&quot;https://evil.example/t.png&quot; 1x)">x</div>',
+    "<style>.a{background:-webkit-image-set('https://evil.example/t.png' 1x)}</style>",
+    "<style>.a{background:cross-fade('https://evil.example/t.png', red)}</style>",
+    "<style>.a{background:image-set(/*\"*/\"https://evil.example/c.png\" 1x)}</style>",  # comment hides a quote
+    '<style>@\\69mport "https://evil.example/x.css";</style>',              # escaped at-rule
+    '<style>@import url(https://evil.example/x.css);</style>',
+])
+def test_disguised_remote_loads_are_blocked_and_counted(markup):
+    res = clean(markup)
+    assert "evil.example" not in res.html, res.html
+    assert res.remote_images == 1, res.html
+    loaded = clean(markup, load_images=True)
+    assert "evil.example" not in loaded.html.replace("evil.example%2F", ""), loaded.html  # only proxied
+
+
+@pytest.mark.parametrize("markup", [
+    '<div style="background:url(javajavascript:script:alert(1))">x</div>',
+    "<style>.a{b:javajavascript:script:alert(1)}</style>",
+    "<style>.a{width:expressexpression(ion(alert(1))}</style>",
+    '<div style="-moz--moz-bindingbinding:url(x.xml)">x</div>',
+])
+def test_dangerous_css_removal_reaches_a_fixpoint(markup):
+    css = " ".join(re.findall(r'style="([^"]*)"|<style>(.*?)</style>', clean(markup).html, re.S)[0])
+    low = css.lower()
+    assert "javascript:" not in low and "expression(" not in low and "-moz-binding" not in low, css
+
+
+def test_ordinary_css_survives_canonicalisation():
+    out = clean('<style>p{font-family:"\\5FAE\\8F6F\\96C5\\9ED1";color:#123456}'
+                '.q:after{content:"\\201C"}</style><p>x</p>').html
+    assert "微软雅黑" in out and "color:#123456" in out and "“" in out
+    data = clean('<div style="background:url(data:image/png;base64,iVBOR)">x</div>').html
+    assert "data:image/png;base64,iVBOR" in data
+    assert "svg" not in clean('<div style="background:url(data:image/svg+xml;base64,PHN2Zz4=)">x</div>').html
+
+
+def test_attachment_head_styles_are_lifted_in_linear_time():
+    from mail.api.views import _lift_head_styles
+
+    page = "<html><head><title>t</title><style>p{color:red}</style></head><body><p>x</p></body></html>"
+    out = _lift_head_styles(page)
+    assert out.startswith("<style>p{color:red}</style>") and "<title>" not in out and "<p>x</p>" in out
+    for hostile in ("<head>" + "<style>" * 100_000 + "</head>", "<head" * 100_000, "<head>" * 100_000):
+        start = time.perf_counter()
+        _lift_head_styles(hostile)
+        assert time.perf_counter() - start < 1.0

@@ -45,10 +45,23 @@ class Context:
     parsed: object
     initial: bool = False
     me: set[str] = field(default_factory=my_addresses)
+    _auth: dict | None = field(default=None, repr=False)
+
+    @property
+    def auth(self) -> dict:
+        """Your provider's Authentication-Results for this message (mail/risk/auth.py), read once."""
+        if self._auth is None:
+            from ..risk.auth import of_parsed
+
+            self._auth = of_parsed(self.parsed)
+        return self._auth
 
     @property
     def from_me(self) -> bool:
-        return self.message.from_addr in self.me
+        from ..identity import is_from_me
+
+        return is_from_me(self.message.from_addr, self.auth, me=self.me,
+                          folder_role=getattr(self.message.folder, "role", ""))
 
 
 class Stage:

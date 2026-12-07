@@ -7,10 +7,8 @@ from django.utils import timezone
 
 from .. import contacts, risk, spam
 from ..models import Correspondent, FolderRole, Message
-from ..risk import auth as auth_mod
 from ..risk.domains import org_domain
 from . import PENDING, Context, Stage
-from mail.account import cfg as _mail_cfg
 
 
 class RiskStage(Stage):
@@ -25,13 +23,7 @@ class RiskStage(Stage):
 
     def run(self, ctx: Context) -> None:
         m, pm = ctx.message, ctx.parsed
-        items = []
-        if pm.msg is not None:
-            try:
-                items = list(pm.msg.items())
-            except Exception:
-                items = []
-        auth = auth_mod.parse(auth_mod.trusted_headers(items, _authserv_id()))
+        auth = ctx.auth
 
         corr = Correspondent.objects.filter(address=m.from_addr).first()
         known = bool(corr and corr.received_count > 0 and corr.first_seen and corr.first_seen < m.sort_date)
@@ -89,12 +81,6 @@ def _contacts() -> tuple[dict[str, set[str]], set[str]]:
     return entry["names"], entry["domains"]
 
 
-def _authserv_id() -> str:
-    from django.conf import settings
-
-    return _mail_cfg()["AUTHSERV_ID"]
-
-
 class ContactsStage(Stage):
     """Keeps the Correspondent table (who you talk to) up to date."""
 
@@ -118,7 +104,7 @@ class ContactsStage(Stage):
             for a in (m.to_addrs or []) + (m.cc_addrs or []) + (m.bcc_addrs or []):
                 if a.get("addr") and a["addr"] not in ctx.me:
                     _bump(a["addr"], a.get("name", ""), when, sent=True)
-        elif m.from_addr:
+        elif m.from_addr and m.from_addr not in ctx.me:  # (forged mail from your address: not a contact)
             from .. import brand
 
             _bump(m.from_addr, m.from_name, when, sent=False,

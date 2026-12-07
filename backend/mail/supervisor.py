@@ -68,6 +68,7 @@ class UserThread(threading.Thread):
         super().__init__(daemon=True, name=f"mail-u{uid}")
         self.uid, self.version, self.factory = uid, version, factory
         self.worker = None
+        self.stop_requested = threading.Event()
 
     def run(self):
         from .smtp import SmtpSender
@@ -79,6 +80,8 @@ class UserThread(threading.Thread):
                     self.worker = self.factory()
                 else:
                     self.worker = Worker(make_connect(), SmtpSender())
+                if self.stop_requested.is_set():
+                    return  # stopped while starting up: stop() may have run before the worker existed
                 self.worker.run_forever()
         except Exception:  # noqa: BLE001
             log.exception("mail worker for user %s stopped", self.uid)
@@ -86,13 +89,22 @@ class UserThread(threading.Thread):
             connections.close_all()
 
     def stop(self):
+        self.stop_requested.set()  # first, so run() sees it if the worker doesn't exist yet
         if self.worker is not None:
             self.worker.shutdown()
+
+
+# How long a scan waits for a stopped worker to finish (mid-sync, mid-op, mid-SMTP) before
+# leaving it to the next scan.
+RETIRE_WAIT = 2.0
 
 
 class Supervisor:
     def __init__(self, factory=None):
         self.threads: dict[int, UserThread] = {}
+        # Stopped workers still finishing what they were doing. A user's new worker starts only once
+        # the old one has ended: two would run the same outbox ops (a double send or move) at once.
+        self.retiring: dict[int, UserThread] = {}
         self.stopping = threading.Event()
         self.factory = factory  # tests/demo: uid -> Worker
         self.dns_restart_after = int(os.environ.get(DNS_RESTART_ENV) or 0)
@@ -115,10 +127,9 @@ class Supervisor:
             seen.add(user.id)
             t = self.threads.get(user.id)
             if t and (want is None or t.version != want or not t.is_alive()):
-                t.stop()
-                self.threads.pop(user.id, None)
+                self._retire(user.id)
                 t = None
-            if want is not None and t is None:
+            if want is not None and t is None and self._retired(user.id):
                 f = (lambda uid=user.id: self.factory(uid)) if self.factory else None
                 t = UserThread(user.id, want, f)
                 self.threads[user.id] = t
@@ -126,8 +137,24 @@ class Supervisor:
                 log.info("mail worker started for user %s", user.id)
         for uid in list(self.threads):
             if uid not in seen:  # deleted or disabled account
-                self.threads.pop(uid).stop()
+                self._retire(uid)
         connections.close_all()
+
+    def _retire(self, uid: int) -> None:
+        t = self.threads.pop(uid)
+        t.stop()
+        t.join(timeout=RETIRE_WAIT)
+        if t.is_alive():
+            log.info("mail worker for user %s is still finishing; its replacement waits", uid)
+            self.retiring[uid] = t
+
+    def _retired(self, uid: int) -> bool:
+        """True once no old worker of this user is still running."""
+        old = self.retiring.get(uid)
+        if old is not None and old.is_alive():
+            return False
+        self.retiring.pop(uid, None)
+        return True
 
     def run_forever(self) -> None:
         while not self.stopping.is_set():
@@ -142,8 +169,10 @@ class Supervisor:
         self.stop_all()
 
     def stop_all(self) -> None:
-        for t in self.threads.values():
+        everyone = [*self.threads.values(), *self.retiring.values()]
+        for t in everyone:
             t.stop()
-        for t in self.threads.values():
+        for t in everyone:
             t.join(timeout=10)
         self.threads.clear()
+        self.retiring.clear()

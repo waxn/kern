@@ -18,7 +18,7 @@ from .. import mute as mute_mod
 from .. import preferences as prefs_mod
 from .. import brand, contact_photos, contacts as contact_book
 from .. import actions, categorize, followups, imgproxy, labels as labels_mod, parsing, private_ai, risk, sanitize, search, sending, snooze, spam, store
-from ..identity import my_addresses
+from ..identity import is_from_me, my_addresses
 from ..models import (
     Attachment, BlockRule, ContactPhoto, Correspondent, Draft, DraftStatus, Folder, FolderRole, Label, Message,
     MailIdentity, OpStatus, OutboxOp, Thread, ThreadFolder, TrustedImageSender, Upload, WorkerStatus,
@@ -113,7 +113,7 @@ def message_json(m: Message, drafts_by_key: dict[str, int], teach: bool | None =
         "blockedBy": ({"kind": m.routed_by_block.kind, "value": m.routed_by_block.value}
                       if m.routed_by_block_id and m.routed_by_block else None),
         "pending": m.folder_id != m.server_folder_id or m.uid is None,
-        "fromMe": m.from_addr in my_addresses(),
+        "fromMe": is_from_me(m.from_addr, m.auth_results, folder_role=m.folder.role),  # a forged From isn't you
         "defects": bool(m.parse_defects),
         "code": m.otp_code or None,
     }
@@ -860,8 +860,29 @@ def attachment(request, pk: int, aid: int):
     return resp
 
 
-_HEAD = re.compile(r"<head\b[^>]*>(.*?)</head\s*>", re.IGNORECASE | re.DOTALL)
-_STYLE_TAG = re.compile(r"<style\b[^>]*>.*?</style\s*>", re.IGNORECASE | re.DOTALL)
+# Start and end tags looked for one at a time (never "<head>(.*?)</head>"): an unclosed tag repeated
+# many times would make a lazy match scan to the end from each one, quadratic in the attachment's size.
+_HEAD_OPEN = re.compile(r"<head\b[^<>]{0,2000}>", re.IGNORECASE)
+_HEAD_CLOSE = re.compile(r"</head\s*>", re.IGNORECASE)
+_STYLE_OPEN = re.compile(r"<style\b[^<>]{0,2000}>", re.IGNORECASE)
+_STYLE_CLOSE = re.compile(r"</style\s*>", re.IGNORECASE)
+
+
+def _lift_head_styles(markup: str) -> str:
+    """The page without its <head>, with the <style> elements that were in it moved to the front."""
+    head = _HEAD_OPEN.search(markup)
+    end = _HEAD_CLOSE.search(markup, head.end()) if head else None
+    if head is None or end is None:
+        return markup
+    inner, styles, pos = markup[head.end():end.start()], [], 0
+    while (st := _STYLE_OPEN.search(inner, pos)) is not None:
+        close = _STYLE_CLOSE.search(inner, st.end())
+        if close is None:
+            break
+        styles.append(inner[st.start():close.end()])
+        pos = close.end()
+    return "".join(styles) + markup[:head.start()] + markup[end.end():]
+
 _META_CHARSET = re.compile(rb"""<meta[^>]+charset=["']?([\w-]+)""", re.IGNORECASE)
 
 
@@ -878,17 +899,10 @@ def attachment_html(request, pk: int, aid: int):
     if not charset:
         hit = _META_CHARSET.search(data[:4096])
         charset = hit.group(1).decode("ascii", "ignore") if hit else "utf-8"
-    try:
-        markup = data.decode(charset, "replace")
-    except LookupError:
-        markup = data.decode("utf-8", "replace")
+    markup = parsing.decode_bytes(data, charset)[0]  # never raises, whatever charset the file names
     # A standalone page keeps its look in <head><style>, which the email
     # sanitizer drops with the rest of <head>: move those styles into the body.
-    head = _HEAD.search(markup)
-    if head:
-        styles = "".join(_STYLE_TAG.findall(head.group(1)))
-        markup = markup[:head.start()] + markup[head.end():]
-        markup = styles + markup
+    markup = _lift_head_styles(markup)
     load = request.GET.get("images") == "1"
     res = sanitize.sanitize_html(markup, message_pk=m.pk, load_images=load)
     return {"html": res.html, "remoteImages": res.remote_images, "imagesLoaded": load and res.remote_images > 0}
@@ -1716,7 +1730,13 @@ def draft_for_message(request, pk: int):
 # the request is held until something happens, so new mail shows up within a
 # fraction of a second of reaching the server without frequent polling.
 
-LONG_POLL = 290.0  # Kern Mail on Android holds up to ~4.5 min; the web app asks for 20 s
+# The longest hold, whatever a client asks for. Every held request occupies one of the web server's
+# request threads (gunicorn: 2 workers x 12 threads for all users and all of Kern), so a hold is cut
+# at 55 s: the web app asks for 20 s, and Kern Mail on Android, which may ask for minutes, gets an
+# empty answer after 55 s and asks again at once (MailPush.kt treats a short empty answer as normal).
+# This doesn't lower how many threads open tabs and phones occupy at once, only how long any one
+# request may hold its thread; a busy household may need more --threads (entrypoint.sh).
+LONG_POLL = 55.0
 LONG_POLL_TICK = 0.25  # first 20 s: answer within a quarter second
 LONG_POLL_SLOW_TICK = 0.5  # after that (a phone's long hold): within half a second, so a read on
 # the web clears the phone's notification right away

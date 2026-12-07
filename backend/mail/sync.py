@@ -36,6 +36,7 @@ class SyncEngine:
     # -- folders --------------------------------------------------------
     def sync_folder_list(self) -> list[Folder]:
         infos = self.server.list_folders()
+        known = set(Folder.objects.filter(needs_create=False).values_list("pk", flat=True))
         seen = set()
         for info in infos:
             role = detect_role(info)
@@ -57,8 +58,19 @@ class SyncEngine:
                     changed.append("role")
             if changed:
                 folder.save(update_fields=changed)
-        # Folders gone from the server (and not waiting to be created there).
+        # Folders gone from the server (and not waiting to be created there). Deleting one deletes its
+        # mail here, so an answer that looks broken (a server or proxy that answered LIST with a few
+        # lines, or none, and OK) removes nothing: every mailbox has an INBOX, and a real change never
+        # takes more than half of your folders at once.
         gone = Folder.objects.exclude(pk__in=seen).filter(needs_create=False)
+        gone_known = len(known - seen)
+        if gone_known and not any(i.name.upper() == "INBOX" for i in infos):
+            log.warning("the server's folder list has no INBOX (%s folders); not removing any folder", len(infos))
+            gone = Folder.objects.none()
+        elif gone_known * 2 > len(known):
+            log.warning("%s of %s folders vanished from the server's folder list at once; not removing any",
+                        gone_known, len(known))
+            gone = Folder.objects.none()
         for folder in gone:
             log.info("folder %s disappeared from server", folder.name)
             thread_ids = set(Message.objects.filter(server_folder=folder).values_list("thread_id", flat=True))

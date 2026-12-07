@@ -64,12 +64,79 @@ TAG_ATTRS = {
 }
 URL_SCHEMES = {"http", "https", "mailto", "cid"}
 
-_CSS_URL = re.compile(r"url\(\s*(['\"]?)(.*?)\1\s*\)", re.IGNORECASE | re.DOTALL)
+# Sizes a hostile email could use to make the regexes and loops below slow (one email must never
+# hold up the web server): a stylesheet or style attribute longer than this is dropped whole, and one
+# message gets at most this many CSS tokens (strings, parentheses, url( heads) across all of its CSS.
+MAX_CSS_CHARS = 256 * 1024
+MAX_CSS_TOKENS = 200_000
+
+# A CSS escape: up to six hex digits and one optional whitespace, an escaped newline, any other
+# escaped character, or a lone backslash at the very end.
+_CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\r\n\f])|(.)|\Z)", re.DOTALL)
+# What _canonical_css leaves of an escape: hex digits and exactly one space.
+_CANON_ESCAPE = re.compile(r"\\([0-9a-f]{1,6}) ")
 _CSS_DANGER = re.compile(
-    r"(@import[^;]*;?|expression\s*\(|behaviou?r\s*:|-moz-binding|javascript:|vbscript:)",
+    r"@import[^;{}]*;?|expression\s*\(|behaviou?r\s*:|-moz-binding|(?:java|vb)script\s*:",
     re.IGNORECASE,
 )
+_REMOTE_REF = re.compile(r"https?:|//", re.IGNORECASE)
+# CSS tokens that matter for remote loads: strings (a newline or the end closes them, as in CSS), the
+# functions that take a picture (url() and src() take one argument; image-set(), image() and
+# cross-fade() take strings as pictures too), and parentheses, to know which function a string is in.
+_CSS_TOKEN = re.compile(
+    r"""(?P<str>"[^"\n]*"?|'[^'\n]*'?)"""
+    r"|(?P<head>(?:url|src|image-set|cross-fade|image)\()"
+    r"|(?P<open>\()|(?P<close>\))",
+    re.IGNORECASE,
+)
+_CSS_WS = re.compile(r"[ \t\r\n\f]*")
+_URL_UNQUOTED = re.compile(r"""(?:[^\s"'()\\]|\\[0-9a-f]{1,6} )*""")
+_DATA_IMAGE = re.compile(r"data:image/(?![a-z0-9.+-]*svg)[a-z0-9.+-]{1,40};base64,[a-z0-9+/=]*", re.IGNORECASE)
 _STYLE_BLOCK = re.compile(r"(<style[^>]*>)(.*?)(</style>)", re.IGNORECASE | re.DOTALL)
+
+
+def _canonical_css(css: str) -> str:
+    """CSS with every escape decoded where that changes nothing about how it parses: escaped letters,
+    digits, "-" and "_" (and non-ASCII) become the characters themselves, so "\\75rl(" reads as the
+    url( it is and "@\\69mport" as @import; every other escaped character becomes the canonical
+    "\\<hex> " form, which can't open or close anything. Idempotent."""
+
+    def repl(m: re.Match) -> str:
+        if m.group(1):
+            cp = int(m.group(1), 16)
+            ch = "\ufffd" if cp == 0 or cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF else chr(cp)
+        elif m.group(3) is not None:
+            ch = m.group(3)
+        else:
+            return ""  # an escaped newline, or a backslash at the end: nothing
+        if not ch.isascii() or ch.isalnum() or ch in "-_":
+            return ch
+        return f"\\{ord(ch):x} "
+
+    return _CSS_ESCAPE.sub(repl, css)
+
+
+def _decode_canonical(value: str) -> str:
+    """The text a canonical CSS string or url() stands for (every escape decoded)."""
+    return _CANON_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), value)
+
+
+def _strip_css_comments(css: str) -> str:
+    """Comments out (each becomes a space, so its two sides can't join into a new word); one left
+    open runs to the end, as in CSS."""
+    out, i = [], 0
+    while True:
+        j = css.find("/*", i)
+        if j < 0:
+            out.append(css[i:])
+            break
+        out.append(css[i:j])
+        out.append(" ")
+        k = css.find("*/", j + 2)
+        if k < 0:
+            break
+        i = k + 2
+    return "".join(out)
 
 
 @dataclass
@@ -85,6 +152,7 @@ class _Ctx:
         self.load_images = load_images
         self.cid_map = {k.lower(): v for k, v in cid_map.items()}
         self.remote = 0
+        self.tokens_left = MAX_CSS_TOKENS
 
     def remote_url(self, url: str) -> str | None:
         self.remote += 1
@@ -99,24 +167,105 @@ class _Ctx:
         return f"/api/mail/messages/{self.message_pk}/attachments/{att}?inline=1"
 
     def css(self, css: str) -> str:
-        css = _CSS_DANGER.sub("", css)
+        """Safe CSS: no script, no binding, no @import, and every picture it names is a remote one
+        (counted; proxied with "load images", else none), an attachment of this email, or an inline
+        raster data: image. Anything too large or too deeply disguised to be sure of: dropped."""
+        if len(css) > MAX_CSS_CHARS or self.tokens_left <= 0:
+            return ""
+        css = _strip_css_comments(_canonical_css(css))
 
-        def repl(m):
-            url = m.group(2).strip()
-            low = url.lower()
-            if low.startswith(("http://", "https://", "//")):
-                if low.startswith("//"):
-                    url = "https:" + url
-                new = self.remote_url(url)
-                return f"url('{new}')" if new else "none"
-            if low.startswith("cid:"):
-                new = self.cid_url(url[4:])
-                return f"url('{new}')" if new else "none"
-            if low.startswith("data:image/") and ";base64," in low and "svg" not in low[:20]:
-                return m.group(0)
-            return "none"
+        def danger(m: re.Match) -> str:
+            if m.group(0)[:1] == "@" and _REMOTE_REF.search(m.group(0)):
+                self.remote += 1  # a remote stylesheet: never loaded, but it was there
+            return " "  # a space, not nothing: the two sides can't join into something new
 
-        return _CSS_URL.sub(repl, css)
+        for _ in range(5):
+            new = _CSS_DANGER.sub(danger, css)
+            if new == css:
+                break
+            css = new
+        else:
+            return ""  # still finding more after five passes: built to dodge the filter
+        return self._pictures(css)
+
+    def _picture(self, value: str) -> str:
+        """What one picture reference (a url() or a string in image-set()) becomes."""
+        url = _decode_canonical(value).strip()
+        low = url.lower()
+        if low.startswith(("http://", "https://", "//")):
+            new = self.remote_url("https:" + url if low.startswith("//") else url)
+            return f"url('{new}')" if new else "none"
+        if low.startswith("cid:"):
+            new = self.cid_url(url[4:])
+            return f"url('{new}')" if new else "none"
+        data = re.sub(r"\s+", "", url)
+        if _DATA_IMAGE.fullmatch(data):
+            return f"url({data})"
+        return "none"
+
+    def _url_end(self, css: str, i: int) -> tuple[int, str | None]:
+        """Read a url( argument starting at i: (end, value) where end is just past its ")" (or the
+        end of the CSS, which also closes it), and value is None for a malformed one."""
+        n = len(css)
+        j = _CSS_WS.match(css, i).end()
+        if j < n and css[j] in "\"'":
+            q = css[j]
+            k = j + 1
+            while k < n and css[k] != q and css[k] != "\n":
+                k += 1
+            value = css[j + 1:k]
+            if k < n and css[k] == "\n":
+                value = None  # a string broken by a newline: a bad url, the browser loads nothing
+            elif k < n:
+                k += 1
+        else:
+            k = _URL_UNQUOTED.match(css, j).end()
+            value = css[j:k]
+        k = _CSS_WS.match(css, k).end()
+        if k >= n:
+            return n, value
+        if css[k] == ")" and value is not None:
+            return k + 1, value
+        close = css.find(")", k)  # a bad url: the browser skips to the next ")"
+        return (n if close < 0 else close + 1), None
+
+    def _pictures(self, css: str) -> str:
+        out: list[str] = []
+        stack: list[bool] = []  # open parentheses: True for a function whose strings are pictures
+        pos = 0
+        while True:
+            m = _CSS_TOKEN.search(css, pos)
+            if m is None:
+                out.append(css[pos:])
+                break
+            self.tokens_left -= 1
+            if self.tokens_left <= 0:
+                return ""
+            out.append(css[pos:m.start()])
+            pos = m.end()
+            if m.group("head"):
+                name = m.group("head")[:-1].lower()
+                if name in ("url", "src"):
+                    pos, value = self._url_end(css, pos)
+                    out.append("none" if value is None else self._picture(value))
+                else:
+                    stack.append(True)
+                    out.append(m.group("head"))
+            elif m.group("str"):
+                s = m.group("str")
+                if stack and stack[-1]:
+                    closed = len(s) > 1 and s[-1] == s[0]
+                    out.append(self._picture(s[1:-1] if closed else s[1:]))
+                else:
+                    out.append(s)
+            elif m.group("open"):
+                stack.append(False)
+                out.append("(")
+            else:
+                if stack:
+                    stack.pop()
+                out.append(")")
+        return "".join(out)
 
     def attribute_filter(self, tag: str, attr: str, value: str):
         if attr == "style":
@@ -166,7 +315,7 @@ def sanitize_html(markup: str, *, message_pk: int = 0, load_images: bool = False
     )
 
     def style_repl(m):
-        body = ctx.css(m.group(2))
+        body = ctx.css(m.group(2))  # (ctx.css drops a stylesheet larger than MAX_CSS_CHARS)
         # Never let a style block close itself early or open markup.
         body = body.replace("<", "\\3c ")
         return m.group(1) + body + m.group(3)

@@ -6,13 +6,15 @@ import email.utils
 import html as _html
 import mimetypes
 import re
-from datetime import timedelta
+from datetime import UTC, timedelta, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from email.message import EmailMessage
 from email.policy import SMTP
 
 import nh3
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from . import actions, events, outbox, parsing, store
@@ -185,32 +187,42 @@ def queue_send(draft: Draft, at=None) -> Draft:
 
 
 def unschedule(draft: Draft) -> bool:
-    """Cancel a scheduled send; the draft goes back to editing."""
+    """Cancel a scheduled send; the draft goes back to editing. The status changes in one conditional
+    UPDATE, as the worker's claim does (outbox.claim_for_sending), so only one of them can win."""
     with transaction.atomic():
-        d = Draft.objects.select_for_update().get(pk=draft.pk)
-        if d.status != DraftStatus.SCHEDULED:
+        if not Draft.objects.filter(pk=draft.pk, status=DraftStatus.SCHEDULED).update(
+                status=DraftStatus.EDITING, send_at=None):
             return False
-        OutboxOp.objects.filter(kind="send", status=OpStatus.PENDING, payload__draft=d.pk).update(
+        OutboxOp.objects.filter(kind="send", status=OpStatus.PENDING, payload__draft=draft.pk).update(
             status=OpStatus.CANCELLED)
-        d.status, d.send_at = DraftStatus.EDITING, None
-        d.save(update_fields=["status", "send_at"])
         # Put a copy back in the server's Drafts folder.
-        outbox.enqueue("save_draft", delay=2, draft=d.pk)
+        outbox.enqueue("save_draft", delay=2, draft=draft.pk)
+    draft.status, draft.send_at = DraftStatus.EDITING, None
     return True
 
 
 def undo_send(draft: Draft) -> bool:
     with transaction.atomic():
-        d = Draft.objects.select_for_update().get(pk=draft.pk)
-        if d.status != DraftStatus.QUEUED or (d.send_at and d.send_at <= timezone.now()):
+        in_window = Q(send_at__isnull=True) | Q(send_at__gt=timezone.now())
+        if not Draft.objects.filter(in_window, pk=draft.pk, status=DraftStatus.QUEUED).update(status=DraftStatus.EDITING):
             return False
-        n = OutboxOp.objects.filter(kind="send", status=OpStatus.PENDING, payload__draft=d.pk).update(
+        n = OutboxOp.objects.filter(kind="send", status=OpStatus.PENDING, payload__draft=draft.pk).update(
             status=OpStatus.CANCELLED)
         if not n:
+            transaction.set_rollback(True)  # no send waiting to cancel: leave everything as it was
             return False
-        d.status = DraftStatus.EDITING
-        d.save(update_fields=["status"])
+    draft.status = DraftStatus.EDITING
     return True
+
+
+def with_bcc(raw: bytes, bcc: list[dict]) -> bytes:
+    """Your own Sent copy of a message: what went out plus a Bcc header, so you can see whom you
+    Bcc'd (the copy the recipients got never carries it). The rest is byte for byte what was sent."""
+    if not bcc:
+        return raw
+    head = EmailMessage(policy=SMTP)
+    head["Bcc"] = _fmt(bcc)  # encoded and folded like every other header we write
+    return head.as_bytes().split(b"\r\n\r\n", 1)[0] + b"\r\n" + raw
 
 
 def after_send(draft: Draft, raw: bytes) -> None:
@@ -223,7 +235,7 @@ def after_send(draft: Draft, raw: bytes) -> None:
         # The account's server keeps its own copy only of mail that went through it.
         through_other = identities.own_server(_sender(draft)[0]) is not None
         if through_other or not _mail_cfg()["SERVER_SAVES_SENT"]:
-            blob = store.put(raw)
+            blob = store.put(with_bcc(raw, draft.bcc_addrs))
             outbox.enqueue("append", folder=actions.role_folder(FolderRole.SENT).pk,
                            blob=blob.sha256, flags=["\\Seen"])
         if draft.server_uid and draft.server_folder_id:
@@ -252,9 +264,40 @@ def _prefixed(subject: str, prefix: str) -> str:
     return f"{prefix}: {s}".strip()
 
 
+TIMEZONE_SETTING = "timezone"  # the user's IANA time zone, which the browser saves (notes/clock.py)
+
+
+def user_timezone() -> tzinfo | None:
+    """The time zone you set in Kern (the "timezone" setting), or None when there is none (or the
+    name isn't one this server knows)."""
+    from django.db import DatabaseError
+
+    try:
+        from notes.models import Setting
+
+        name = Setting.objects.filter(key=TIMEZONE_SETTING).values_list("value", flat=True).first()
+        if isinstance(name, str) and 0 < len(name) <= 64:
+            return ZoneInfo(name)
+    except (ImportError, DatabaseError, ZoneInfoNotFoundError, ValueError, OSError):
+        pass
+    return None
+
+
+def _when(m: Message, fmt: str) -> str:
+    """When a message was sent, in your own time zone (a quote's "On ..., X wrote:" goes to the
+    recipient too, so it must not show the server's UTC as if it were yours). Without a time zone,
+    UTC, saying so."""
+    if not m.sort_date:
+        return ""
+    tz = user_timezone()
+    if tz is None:
+        return m.sort_date.astimezone(UTC).strftime(fmt) + " UTC"
+    return m.sort_date.astimezone(tz).strftime(fmt)
+
+
 def quote_html(m: Message, body_html: str) -> str:
     who = _html.escape(f"{m.from_name} <{m.from_addr}>" if m.from_name else m.from_addr)
-    when = m.sort_date.strftime("%a, %d %b %Y at %H:%M") if m.sort_date else ""
+    when = _when(m, "%a, %d %b %Y at %H:%M")
     return (f"<p><br></p><div>On {when}, {who} wrote:</div>"
             f"<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:2px solid #ccc;padding-left:1ex\">"
             f"{body_html}</blockquote>")
@@ -266,7 +309,7 @@ def forward_header_html(m: Message) -> str:
     to = ", ".join(a["addr"] for a in m.to_addrs or [])
     return ("<p><br></p><div>---------- Forwarded message ----------<br>"
             f"From: {esc(m.from_name)} &lt;{esc(m.from_addr)}&gt;<br>"
-            f"Date: {esc(m.sort_date.strftime('%a, %d %b %Y %H:%M') if m.sort_date else '')}<br>"
+            f"Date: {esc(_when(m, '%a, %d %b %Y %H:%M'))}<br>"
             f"Subject: {esc(m.subject)}<br>To: {esc(to)}</div><br>")
 
 

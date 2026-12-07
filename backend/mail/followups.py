@@ -35,12 +35,33 @@ def _thread_id(f: FollowUp) -> int | None:
     return tid
 
 
+_AUTO_PRECEDENCE = {"bulk", "junk", "list", "auto_reply", "auto-reply"}
+_BOUNCERS = {"mailer-daemon", "postmaster"}
+
+
+def is_automatic(message) -> bool:
+    """Written by a machine, not a person: an out-of-office or other auto-reply (RFC 3834
+    Auto-Submitted, the older Precedence and X-Autoreply headers) or a bounce. Not a reply anyone is
+    waiting for. (Precedence: list also covers a person answering on a mailing list; for a nudge,
+    waiting on a list is rare and an auto-reply sent there is not.)"""
+    h = message.headers or {}
+    auto = (h.get("auto-submitted") or "").split(";")[0].strip().lower()
+    if auto and auto != "no":
+        return True
+    if (h.get("precedence") or "").strip().lower() in _AUTO_PRECEDENCE:
+        return True
+    if any((h.get(k) or "").strip().lower() not in ("", "no") for k in ("x-autoreply", "x-autorespond")):
+        return True
+    return (message.from_addr or "").partition("@")[0].lower() in _BOUNCERS
+
+
 def has_reply(f: FollowUp) -> bool:
     tid = _thread_id(f)
     if not tid:
         return False
     me = my_addresses()
-    return Message.objects.filter(thread_id=tid, sort_date__gt=f.sent_at).exclude(from_addr__in=me).exists()
+    others = Message.objects.filter(thread_id=tid, sort_date__gt=f.sent_at).exclude(from_addr__in=me)
+    return any(not is_automatic(m) for m in others.only("from_addr", "headers"))
 
 
 def create_for_thread(thread: Thread, until) -> FollowUp:
@@ -104,7 +125,7 @@ def check_due(now=None) -> int:
 
 def on_new_message(message: Message) -> None:
     """Someone wrote in a conversation you were waiting on: close the nudge."""
-    if message.thread_id is None or message.from_addr in my_addresses():
+    if message.thread_id is None or message.from_addr in my_addresses() or is_automatic(message):
         return
     keys = set(Message.objects.filter(thread_id=message.thread_id).values_list("message_key", flat=True))
     closed = list(FollowUp.objects.filter(status__in=OPEN).filter(

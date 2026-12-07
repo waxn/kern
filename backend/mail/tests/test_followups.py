@@ -70,3 +70,35 @@ def test_sender_info(loaded, api):
     assert info["domainBlockAllowed"] is True
     idn = api.get("/api/senders", addr="id@аpple.com").json()
     assert idn["domainAscii"].startswith("xn--")
+
+
+@pytest.mark.parametrize("auto_header", [
+    ("Auto-Submitted", "auto-replied; owner-email=bob@friends.test"),
+    ("Precedence", "auto_reply"),
+    ("Precedence", "bulk"),
+    ("X-Autoreply", "yes"),
+])
+def test_auto_replies_do_not_count_as_a_reply(loaded, engine, server, auto_header):
+    t = Message.objects.get(message_id="trip0@manifest.test").thread
+    mine = Message.objects.filter(thread=t, from_addr=corpus.ME).order_by("-sort_date").first()
+    later = timezone.now()
+    Message.objects.filter(thread=t).exclude(pk=mine.pk).update(sort_date=later - timedelta(days=30))
+    Message.objects.filter(pk=mine.pk).update(sort_date=later - timedelta(days=1))
+    f = followups.create_for_thread(t, later + timedelta(days=1))
+    server.deliver("INBOX", corpus.msg(
+        [("From", "Alice <alice@friends.test>"), ("To", corpus.ME), ("Subject", "Out of office: " + t.subject),
+         ("Message-ID", "<ooo@friends.test>"), ("In-Reply-To", f"<{mine.message_id}>"), auto_header,
+         ("Date", later.strftime("%a, %d %b %Y %H:%M:%S +0000"))], "I am away until Monday."))
+    engine.sync_folder(Folder.objects.get(role=FolderRole.INBOX))
+    assert Message.objects.get(message_id="ooo@friends.test").thread_id == t.pk
+    f.refresh_from_db()
+    assert f.status == "waiting"                                     # the auto-reply didn't close it
+    assert followups.check_due(now=later + timedelta(days=2)) == 1   # and it still nudges
+
+
+def test_a_person_answering_still_closes_it():
+    from types import SimpleNamespace
+
+    person = SimpleNamespace(from_addr="bob@friends.test", headers={"auto-submitted": "no"})
+    assert not followups.is_automatic(person)
+    assert followups.is_automatic(SimpleNamespace(from_addr="MAILER-DAEMON@mx.test", headers={}))

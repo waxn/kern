@@ -25,6 +25,30 @@ _OTP_MAIL = re.compile(
     re.I,
 )
 
+# Words only a sign-in or verification email uses (unlike "valid for", "confirm your" or a bare "code",
+# which marketing uses too). Promotions and meeting invitations need one of these to be read at all.
+_STRONG = re.compile(
+    r"verif|one[- ]?time|\botp\b|\b2fa\b|two[- ](?:factor|step)|multi[- ]factor|security code|"
+    r"(?:log|sign)[- ]?in code|authenticat|to (?:log|sign)[- ]?in\b|"
+    r"bestätigung|sicherheitscode|anmeldecode|einmal|verificatie|inlogcode|"
+    r"code de (?:v[ée]rification|s[ée]curit[ée]|connexion|confirmation)|"
+    r"engångskod|verifieringskod|säkerhetskod|inloggningskod|bekræftelseskode|engangskode",
+    re.I,
+)
+# A sale or offer: its "code" is a promo code.
+_PROMO_MAIL = re.compile(
+    r"promo|coupon|discount|voucher|checkout|% ?off\b|\bsale\b|\buse code\b|"
+    r"rabatt|gutschein|rabais|descuento|sconto|kampanj",
+    re.I,
+)
+# A meeting invitation: its "passcode" is for joining the call, not for signing in.
+_MEETING_MAIL = re.compile(
+    r"meeting (?:id|passcode|password|link)|zoom meeting|zoom\.us/|microsoft teams|teams meeting|"
+    r"google meet|meet\.google\.com|webex|gotomeeting|join (?:the |our |this )?(?:meeting|call|webinar)|"
+    r"dial[- ]in|conference (?:id|call)|webinar",
+    re.I,
+)
+
 # A word for the code itself, which has to stand right before it (or in a line just above it).
 _CODE_WORD = re.compile(
     r"\bcodes?\b|passcode|\botp\b|\bpin\b|token|c[oó]digo|codice|\w*code\b|\w*kod(?:en)?\b|\w*kode(?:n)?\b|\w*koodi\b",
@@ -41,7 +65,9 @@ _NOT_OTP = re.compile(
     r"©|copyright|unsubscribe|bestell|rechnung|kunden|"
     # Codes for things rather than accounts: parcel lockers, doors and gates, Wi-Fi, parking.
     r"pick[- ]?up|uthämt|hämt|locker|\bbox\b|paketbox|door|\bportkod\w*|\bport code|\bgate\b|wi-?fi|parking|parkering|"
-    r"ordernummer|order(?:n|nr)|faktura|kvitto|bokning|referens",
+    r"ordernummer|order(?:n|nr)|faktura|kvitto|bokning|referens|"
+    # Shops, customer numbers, entry codes and meetings.
+    r"checkout|% ?off\b|\bsale\b|customer code|entry (?:code|pin)|entrance|meeting|webinar",
     re.I,
 )
 
@@ -66,6 +92,9 @@ def find_code(subject: str, text: str) -> str | None:
     body = _clean((text or "")[:MAX_CHARS])
     if not _OTP_MAIL.search(subject) and not _OTP_MAIL.search(body):
         return None
+    strong = _STRONG.search(subject) or _STRONG.search(body)
+    if not strong and any(p.search(subject) or p.search(body) for p in (_PROMO_MAIL, _MEETING_MAIL)):
+        return None  # a sale's promo code or a meeting's passcode
     got = _from_lines([subject]) if subject else None
     if got:
         return got

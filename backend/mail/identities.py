@@ -136,13 +136,15 @@ def _context(verify: bool):
 
 
 def _connect(i: MailIdentity, timeout: int = 60):
-    hosts.check(i.smtp_host, i.smtp_port)  # again: DNS may have changed since it was saved
-    if i.smtp_security == "starttls":
-        client = smtplib.SMTP(i.smtp_host, i.smtp_port, timeout=timeout)
-        client.starttls(context=_context(i.tls_verify))
-    else:
-        client = smtplib.SMTP_SSL(i.smtp_host, i.smtp_port, timeout=timeout, context=_context(i.tls_verify))
-    client.login(i.login or i.address, secretbox.decrypt(i.password_enc))
+    from .smtp import open_client
+
+    # Checked again, and pinned (mail/smtp.py): DNS may have changed since it was saved.
+    client = open_client(i.smtp_host, i.smtp_port, i.smtp_security, _context(i.tls_verify), timeout)
+    try:
+        client.login(i.login or i.address, secretbox.decrypt(i.password_enc))
+    except BaseException:
+        client.close()
+        raise
     return client
 
 

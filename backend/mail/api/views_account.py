@@ -19,6 +19,7 @@ from .. import account, events, hosts
 from ..imap.client import ImapClient
 from ..imap.base import ServerError
 from ..models import MailAccount, WorkerStatus
+from ..smtp import open_client
 from .util import ApiError, api, body, iso
 
 FIELDS = ("address", "login", "from_name", "imap_host", "imap_port", "smtp_host", "smtp_port",
@@ -103,11 +104,7 @@ def _try_connect(a: MailAccount, pw: str) -> None:
     if not a.tls_verify:
         ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
     try:
-        if a.smtp_security == "starttls":
-            c = smtplib.SMTP(a.smtp_host, a.smtp_port, timeout=20)
-            c.starttls(context=ctx)
-        else:
-            c = smtplib.SMTP_SSL(a.smtp_host, a.smtp_port, timeout=20, context=ctx)
+        c = open_client(a.smtp_host, a.smtp_port, a.smtp_security, ctx, timeout=20)  # checked and pinned
         try:
             c.login(login, pw)
         finally:

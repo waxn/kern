@@ -112,8 +112,19 @@ def test_card_photo_only_for_the_senders_own_address():
     assert contact_photos.card_photo(link, "a@b.test") is None
 
 
+def verified(raw: bytes, domain: str) -> bytes:
+    """The mail as your provider stamps it when DKIM verified a signature of ``domain``."""
+    return f"Authentication-Results: {corpus.AUTHSERV}; spf=none; dkim=pass header.d={domain}; dmarc=none\r\n".encode() + raw
+
+
 def test_picture_from_a_face_header(loaded, server, engine, api):
-    server.deliver("INBOX", mail(6, "faced@acme.test", extra=[("Face", base64.b64encode(PNG).decode())]))
+    face = [("Face", base64.b64encode(PNG).decode())]
+    server.deliver("INBOX", corpus.msg([("From", "Pat Person <forged@acme.test>"), ("To", corpus.ME),
+                                        ("Subject", "Hi"), ("Message-ID", "<con7@x.test>"),
+                                        ("Date", "Mon, 16 Nov 2026 10:07:00 +0000"), *face], "Body", auth=None))
+    engine.sync_all()
+    assert not ContactPhoto.objects.filter(address="forged@acme.test").exists()  # nobody vouched for the sender
+    server.deliver("INBOX", verified(mail(6, "faced@acme.test", extra=face), "acme.test"))
     engine.sync_all()
     p = ContactPhoto.objects.get(address="faced@acme.test")
     assert p.source == "email" and bytes(p.data) == PNG

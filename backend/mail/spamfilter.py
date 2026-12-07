@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 
 from . import spam
+from .identity import is_from_me
 from .models import Correspondent, FolderRole, Message
 
 log = logging.getLogger("kern.mail.spamfilter")
@@ -82,7 +83,8 @@ def judge(message, headers: dict, me: set[str], *, model_decides: bool | None = 
     """("provider" | "phishing" | "learned", reason) when this new Inbox message should go to Junk.
     ``model_decides``: the private model reads this message too, so phishing the rules aren't sure of is left
     to it (default: whenever private sorting is on; a sweep over old mail passes False)."""
-    if not message.from_addr or message.from_addr in me:
+    if not message.from_addr or is_from_me(message.from_addr, message.auth_results, me=me,
+                                           folder_role=getattr(message.folder, "role", "")):
         return None
     if protected(message, me):
         return None

@@ -264,3 +264,40 @@ def test_after_restore_resyncs_and_drops_foreign_password(loaded, engine, server
     assert Snooze.objects.count() == 1  # user data kept
     engine.sync_all()
     assert Message.objects.exists()  # downloaded again
+
+
+def test_supervisor_never_runs_two_workers_for_one_user(user, monkeypatch):
+    """A restart waits for the old worker to finish what it is doing (a sync, an op, an SMTP send)."""
+    from mail import supervisor
+    from mail.supervisor import Supervisor
+
+    monkeypatch.setattr(supervisor, "RETIRE_WAIT", 0.05)
+    made, release = [], threading.Event()
+
+    class Busy(_FakeWorker):
+        def run_forever(self):
+            self.started.set()
+            self.stop.wait(10)
+            release.wait(10)  # still sending when told to stop
+
+    def factory(uid):
+        made.append(Busy())
+        return made[-1]
+
+    sup = Supervisor(factory=factory)
+    sup.scan()
+    for _ in range(200):
+        if made and made[0].started.is_set():
+            break
+        time.sleep(0.01)
+    MailAccount.objects.filter(pk=1).update(version=7)
+    sup.scan()
+    assert made[0].stop.is_set() and len(made) == 1 and 1 in sup.retiring  # the old one is still busy
+    sup.scan()
+    assert len(made) == 1
+    release.set()
+    sup.retiring[1].join(timeout=5)
+    sup.scan()
+    assert len(made) == 2 and not sup.retiring
+    release.set()
+    sup.stop_all()

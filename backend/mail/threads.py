@@ -76,7 +76,13 @@ def assign_thread(message: Message, reply_subject: bool) -> Thread:
         thread = Thread.objects.get(pk=ordered[0])
         others = ordered[1:]
         if others:
+            from .models import FollowUp, Mute, Shipment, Snooze
+
             Message.objects.filter(thread_id__in=others).update(thread=thread)
+            # What hangs on the merged conversations moves with them (deleting a thread would only
+            # null these links, and the list badges and package links would go missing).
+            for model in (Snooze, FollowUp, Mute, Shipment):
+                model.objects.filter(thread_id__in=others).update(thread=thread)
             Thread.objects.filter(pk__in=others).delete()
     message.thread = thread
     message.save(update_fields=["thread"])

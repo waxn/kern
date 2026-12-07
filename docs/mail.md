@@ -64,9 +64,12 @@ on the local network** (off by default, see Security).
   (`prefers-color-scheme`) uses it. The sun button on a message shows its original colors.
   Settings → Mail → Fit emails to the theme turns it off. Web and Android get the same result.
 - **Kern Mail for Android** (`android/`, the `mail` flavor) is a mail-only app with instant
-  notifications: a foreground service long-polls the same feed (holds of 50 s growing to about
-  4.5 min when nothing on the way cuts them short), so there's no Firebase. Notifications show
-  sender and subject (only "New mail" on the lock screen) with Archive and Mark read.
+  notifications: a foreground service long-polls the same feed, so there's no Firebase. The
+  server holds any one request for at most 55 s (`LONG_POLL` in `backend/mail/api/views.py`) and
+  the phone asks again at once. Each open tab and each phone keeps one of the web server's request
+  threads (2 × 12 by default) busy most of the time; for many users, raise `--threads`.
+  Notifications show sender and subject (only "New mail" on the lock screen) with Archive and
+  Mark read.
 - **Search** (the sidebar's Search row, Ctrl+K or `/`, in the same place as Notes' search) shows
   results while you type: people (Tab completes `from:`), labels, folders and the best
   conversations with the words that matched. Enter shows every result, newest first or best
@@ -217,10 +220,13 @@ Mail makes Kern a much more valuable target, so these are deliberate:
   dangerous CSS) and then shown in a sandboxed iframe that may never run scripts, with its own
   Content-Security-Policy (`frontend/src/lib/mail/emailFrame.js`). The Android app shows it in
   a WebView with JavaScript off and all network and file access blocked.
-- **Remote images and trackers are blocked** until you click "Load images" (or trust the
-  sender). They then load through Kern's image proxy, which signs each URL, refuses private
-  and local addresses and pins the address it checked, so senders never see your IP address or
-  browser and can't use Kern to reach your network.
+- **Remote images and trackers are blocked** in the web app until you click "Load images", trust
+  the sender, or turn on "Load images" in Settings → Mail. The Android app shows pictures by
+  default, as Gmail does (whatever that setting says), except in high-risk mail, where they wait
+  for "Load images". Either way they load only through Kern's image proxy, which signs each URL,
+  refuses private and local addresses and pins the address it checked, so senders never see your
+  IP address or browser and can't use Kern to reach your network. A tracking pixel still tells
+  the sender that the mail was opened, and when, from your server's address.
 - **Company logos** (BIMI) need DMARC at quarantine or reject for the domain; the logo address must
   be https. The SVG is fetched through the image proxy's public-address check, capped at 64 KB,
   refused if it refers to anything outside itself (any link but `#...`, images, scripts, entities),
@@ -239,8 +245,10 @@ Mail makes Kern a much more valuable target, so these are deliberate:
   only plain raster images (PNG, JPEG, GIF, WebP) are ever shown inline.
 - **Mail servers must be public.** Users type in IMAP/SMTP hosts and the server connects to
   them, so hosts that resolve to private, loopback or link-local addresses are refused
-  (`backend/mail/hosts.py`), at save time and again at every connect. An administrator can
-  allow local mail servers in Settings → Server.
+  (`backend/mail/hosts.py`), at save time and again at every connect. Sending connects to the
+  very address that was checked (no second lookup a changed DNS answer could redirect), with TLS
+  still checked against the server's name. An administrator can allow local mail servers in
+  Settings → Server.
 - **Per-user isolation** is Kern's: mail tables live only in each user's own database. The few
   in-memory caches the mail engine keeps (contacts for the phishing rules, worker status) are
   keyed by user.

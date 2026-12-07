@@ -23,6 +23,10 @@ from mail.codes import find_code
     ("Engångskod", "Din engångskod: 482913. Dela den inte med någon.", "482913"),
     ("Bekræft", "Din bekræftelseskode er 482913", "482913"),
     ("Code", "Your code\n\n​6​0​1​2​3​4​\n\nexpires in 5 minutes", "601234"),
+    # Sign-in mail from shops and meeting services is still sign-in mail.
+    ("Your Zoom verification code", "Your verification code is 482913. It expires in 10 minutes.", "482913"),
+    ("Sign in to Shop", "Your verification code is 482913.\n\nThis week's sale: 20% off everything.", "482913"),
+    ("Verify your email", "Use code 482913 to verify your email address.", "482913"),
 ])
 def test_finds_codes(subject, body, code):
     assert find_code(subject, body) == code
@@ -54,6 +58,20 @@ FOOT = "\n\nLog in to your account to manage notifications."
     ("Parking", "Your parking code is 482913" + FOOT),
     ("Your account", "Log in to your account to see order 482913." + FOOT),
     ("Security alert", "We noticed a new sign-in to your account on Dec 4, 2026 at 10:42 from 192.168.1.20"),
+    # Promotions: the code is a promo code.
+    ("Our biggest sale is here!", "Use code SAVE2026 at checkout.\nOffer valid for 48 hours."),
+    ("Spring promo", "Valid for 7 days. Code: SPRING24"),
+    ("Just for you", "Your coupon code is 482913. Valid for 7 days."),
+    ("20% off", "Your code is WINTER25. Don't share it, it's 20% off everything."),
+    ("Welcome", "Confirm your subscription to get 10% off: use code 482913 at checkout."),
+    # Customer numbers and entry codes.
+    ("Invoice", "Please verify the invoice.\nCustomer code 55821"),
+    ("Your account", "Confirm your details. Customer number: 4821933"),
+    ("Visit", "Confirm your visit. The entry code is 4821."),
+    # Meeting passcodes.
+    ("Zoom meeting invitation", "Join Zoom Meeting\nhttps://zoom.us/j/84567219034\n\nMeeting ID: 845 6721 9034\nPasscode: 482913"),
+    ("Project sync", "Microsoft Teams meeting\nJoin on your computer\nMeeting ID: 123 456 789 012\nPasscode: 482913"),
+    ("Invitation: Standup", "Join with Google Meet: meet.google.com/abc-defg-hij\nJoin by phone: +1 555 0100 PIN: 482913"),
 ])
 def test_leaves_other_numbers_alone(subject, body):
     assert find_code(subject, body) is None

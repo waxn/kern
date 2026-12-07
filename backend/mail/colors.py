@@ -293,7 +293,26 @@ class _Scan(HTMLParser):
             self.depth = max(0, self.depth - 1)
 
 
-_RULE = re.compile(r"([^{}@]+)\{([^{}]*)\}")
+_BRACE = re.compile(r"[{}]")
+
+
+def _rules(css: str):
+    """(selector, declarations) of every innermost CSS rule. A linear scan over the braces (a regex
+    that looks for "selector{...}" from every position takes quadratic time on brace-less text, and
+    an email decides what the text is). Like the selector of a rule inside @media, a selector is the
+    text after the last "@" before its "{" (so "@media screen{" is never one)."""
+    sel_start = 0
+    body_start = -1  # just after the last "{", while no brace has come since
+    selector = ""
+    for m in _BRACE.finditer(css):
+        if m.group() == "{":
+            selector = css[sel_start:m.start()].rpartition("@")[2]
+            body_start = m.end()
+        else:
+            if body_start >= 0 and selector.strip():
+                yield selector, css[body_start:m.start()]
+            body_start = -1
+        sel_start = m.end()
 
 
 def _style_rules(html: str) -> tuple[dict[str, tuple], tuple | None, tuple | None]:
@@ -301,9 +320,9 @@ def _style_rules(html: str) -> tuple[dict[str, tuple], tuple | None, tuple | Non
     classes: dict[str, tuple] = {}
     page_bg = page_fg = None
     for sm in _STYLE_BLOCK.finditer(html):
-        for rm in _RULE.finditer(sm.group(2)):
+        for selector, declarations in _rules(sm.group(2)):
             bg = fg = None
-            for d in _DECL.finditer(rm.group(2)):
+            for d in _DECL.finditer(declarations):
                 first = _COLOR.search(d.group("val"))
                 c = parse(first.group(0)) if first else None
                 if c and d.group("prop").lower().startswith("background"):
@@ -312,7 +331,7 @@ def _style_rules(html: str) -> tuple[dict[str, tuple], tuple | None, tuple | Non
                     fg = c
             if not (bg or fg):
                 continue
-            for sel in rm.group(1).split(","):
+            for sel in selector.split(","):
                 sel = sel.strip().lower()
                 if sel in ("body", "html", "html body", ".body", "#body", "body > table", ".wrapper", "#wrapper"):
                     page_bg, page_fg = bg or page_bg, fg or page_fg
@@ -375,7 +394,8 @@ def adapt(html: str, theme: str) -> tuple[str, str]:
     return _rewrite(html, _Plan(bg=bg_light)), "light"
 
 
-_BODY = re.compile(r"<body\b([^>]*)>", re.IGNORECASE)
+# [^<>]: an attempt stops at the next "<", so "<body<body<body..." can't make each one scan to the end.
+_BODY = re.compile(r"<body\b([^<>]{0,4000})>", re.IGNORECASE)
 _BODY_BG = re.compile(r"""bgcolor\s*=\s*["']?\s*([#\w(),.%\s]+?)\s*["'\s>]""", re.IGNORECASE)
 _BODY_TEXT = re.compile(r"""\btext\s*=\s*["']?\s*([#\w(),.%\s]+?)\s*["'\s>]""", re.IGNORECASE)
 

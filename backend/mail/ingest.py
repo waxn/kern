@@ -9,10 +9,11 @@ from types import SimpleNamespace
 from django.db import transaction
 
 from . import events, labels, store, threads
-from .identity import my_addresses
+from .identity import is_from_me
 from .models import Attachment, Folder, Message, MessageReference
 from .parsing import is_reply_subject, normalize_subject, parse_message
 from .pipeline import run_pipeline
+from .risk.auth import of_parsed as auth_of_parsed
 
 log = logging.getLogger("kern.mail.ingest")
 
@@ -83,7 +84,8 @@ def ingest_raw(folder: Folder, uid: int | None, uidvalidity: int | None, flags: 
     # New mail in the Inbox is judged by the private model before its row exists, so nothing can see it
     # in the Inbox before the verdict (mail/private_ai.py). None when the model is off or busy.
     early = None
-    if not initial and folder.role == "inbox" and pm.from_addr not in my_addresses() and not _already_handled(pm, flags):
+    if (not initial and folder.role == "inbox" and not is_from_me(pm.from_addr, auth_of_parsed(pm), folder_role=folder.role)
+            and not _already_handled(pm, flags)):
         from . import private_ai
 
         early = private_ai.decide_before_delivery(
