@@ -1683,7 +1683,8 @@ class SnapshotTests(TestCase):
         self.assertIn('href="https://shop.test/about"', out)
         self.assertIn("<p>Enable JS</p>", out)
         self.assertIn("café &lt;ok&gt;", out)
-        self.assertEqual(len(saved), 6)  # font, hero, dot, bg, lazy, a-1200; the SVG is inline, not a file
+        # font, bg, lazy and one PNG: hero, dot and a-1200 are the same bytes, so one file; the SVG is inline
+        self.assertEqual(len(saved), 4)
         self.assertFalse([n for n in saved if n.endswith(".svg")])
 
     def test_non_asset_types_are_refused(self):

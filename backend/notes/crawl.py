@@ -9,6 +9,7 @@ Limits keep a crawl small: at most MAX_DEPTH layers and MAX_PAGES pages, and a f
 below the first layer. Before the last layer only links on the bookmark's own site are followed.
 On the last layer pages on other sites are saved too, but their links are not followed.
 """
+import hashlib
 import html as htmllib
 import os
 import re
@@ -30,8 +31,10 @@ MAX_PAGES = 100
 # Links taken from each page, by the layer they lead to: the bookmark's own links are most of the point.
 LINKS_PER_PAGE = {1: 60, 2: 15, 3: 8}
 PAGE_SECONDS = 15  # for a crawled page's stylesheets and assets (a bookmark gets snapshot.TIME_BUDGET)
-PAGE_BYTES = 15_000_000
-MAX_CRAWL_BYTES = 400_000_000
+PAGE_BYTES = 5_000_000  # new files one page may add (a bookmark gets snapshot.MAX_TOTAL)
+MAX_CRAWL_ASSET = 2_000_000  # one image, font or stylesheet of a linked page (a bookmark gets snapshot.MAX_ASSET)
+MAX_CRAWL_BYTES = 100_000_000  # the crawl's folder plus its pages' html; the crawl stops before going over
+DUPLICATE_MIN_TEXT = 300  # pages with at least this much text, identical html, are saved once
 HOST_DELAY = 0.5  # seconds between requests to one site
 STALE = 30 * 60  # a run that has not reported for this long died with its process
 
@@ -179,14 +182,23 @@ def crawl(a: WebArchive, depth: int) -> None:
     own = site(urlparse(root_url).hostname or "")
     seen = {normalize(root_url)}
     pacer = _Pacer()
-    total_bytes = 0
-    done = failed = 0
+    store = snapshot.Store()  # the pages share their stylesheets, images and fonts: each is fetched and kept once
+    html_bytes = 0  # the pages' html, stored in the database
+    saved_digests: set[str] = set()
+    done = failed = duplicates = 0
+    stopped = ""
     # (url, parent page or None for the bookmark, layer)
     frontier: list[tuple[str, WebPage | None, int]] = [
         (u, None, 1) for u in links(a.html_content, root_url, own, depth > 1, LINKS_PER_PAGE[1])
     ]
     seen.update(u for u, _p, _d in frontier)
-    while frontier and done + failed < MAX_PAGES and total_bytes < MAX_CRAWL_BYTES:
+    while frontier:
+        if done + failed >= MAX_PAGES:
+            stopped = "pages"
+            break
+        if html_bytes + _folder_size(a) >= MAX_CRAWL_BYTES:
+            stopped = "bytes"
+            break
         url, parent, layer = frontier.pop(0)
         _report(a, done=done, failed=failed, queued=len(frontier) + 1, depth=layer, current=url)
         pacer.wait(url)
@@ -203,7 +215,9 @@ def crawl(a: WebArchive, depth: int) -> None:
         if nfinal != url and nfinal in seen:
             continue  # redirected to a page already saved
         seen.add(nfinal)
-        snap = snapshot.Snapshot(key(a.id), final, keep=True, seconds=PAGE_SECONDS, max_bytes=PAGE_BYTES)
+        # The last layer keeps stylesheets and small images only (see snapshot.LEAN_IMAGE_BYTES).
+        snap = snapshot.Snapshot(key(a.id), final, keep=True, seconds=PAGE_SECONDS, max_bytes=PAGE_BYTES,
+                                 max_asset=MAX_CRAWL_ASSET, lean=layer >= 2, store=store)
         try:
             html = snap.build(page)
         except Exception as e:
@@ -211,12 +225,22 @@ def crawl(a: WebArchive, depth: int) -> None:
                                    status="error", error=str(e)[:500])
             failed += 1
             continue
+        text = page_text(html)[:200_000]
+        if len(text) >= DUPLICATE_MIN_TEXT:
+            # The same page under another address: one copy is kept. (Only pages with real text: empty
+            # JavaScript shells are all alike, and each of them is worth its own row.) Snapshot html
+            # has absolute links, so identical html means identical content.
+            digest = hashlib.sha256(html.encode("utf-8", "replace")).hexdigest()
+            if digest in saved_digests:
+                duplicates += 1
+                continue
+            saved_digests.add(digest)
         size = len(html.encode("utf-8", "replace"))
-        total_bytes += size + snap.budget.bytes  # the page, and the images and fonts it added
+        html_bytes += size
         p = WebPage.objects.create(
             archive=a, parent=parent, depth=layer, url=url[:2048], final_url=final[:2048],
             title=(meta_content(page, "og:title", "twitter:title") or page_title(page))[:500],
-            html=html, text=page_text(html)[:200_000], size=size,
+            html=html, text=text, size=size,
         )
         done += 1
         if layer < depth:
@@ -226,8 +250,8 @@ def crawl(a: WebArchive, depth: int) -> None:
                 if u not in seen:
                     seen.add(u)
                     frontier.append((u, p, nxt))
-    a.crawl_progress = {"done": done, "failed": failed, "skipped": len(frontier), "bytes": _folder_size(a) + sum(
-        len(h.encode("utf-8", "replace")) for h in a.pages.values_list("html", flat=True))}
+    a.crawl_progress = {"done": done, "failed": failed, "duplicates": duplicates, "skipped": len(frontier),
+                        "stopped": stopped, "bytes": _folder_size(a) + html_bytes}
 
 
 def _folder_size(a: WebArchive) -> int:

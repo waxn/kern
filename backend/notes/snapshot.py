@@ -14,6 +14,7 @@ import html as htmllib
 import os
 import re
 import shutil
+import threading
 import time
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
@@ -27,6 +28,7 @@ FOLDER = "web-pages"
 MAX_HTML = 5_000_000
 MAX_CSS = 2_000_000
 MAX_ASSET = 10_000_000
+LEAN_IMAGE_BYTES = 300_000  # a crawl's last layers: no fonts, and no image larger than this
 MAX_TOTAL = 60_000_000
 MAX_ASSETS = 300
 TIME_BUDGET = 40  # seconds for all stylesheets and assets
@@ -51,6 +53,7 @@ VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "met
 URL_ATTRS = {"href", "src", "action", "poster", "cite", "background", "xlink:href", "data"}
 LAZY_SRC = ("data-src", "data-lazy-src", "data-original", "data-lazy", "data-url")
 LAZY_SRCSET = ("data-srcset", "data-lazy-srcset")
+LAZY_BG = ("data-bg", "data-background", "data-background-image", "data-bg-src")  # any element's background image
 
 CSS_URL = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s][^)]*?))\s*\)""", re.I)
 CSS_IMPORT = re.compile(r"""@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?\s*([^;]*);""", re.I)
@@ -122,8 +125,8 @@ def safe_href(url: str, base: str) -> str:
     return full if urlparse(full).scheme in ("http", "https") else "#"
 
 
-def best_from_srcset(srcset: str, base: str) -> str | None:
-    """One good candidate from a srcset: the largest width up to 1600px, else the smallest above."""
+def srcset_candidates(srcset: str, base: str) -> list[str]:
+    """A srcset's candidates in order of preference: the largest up to 1600px, then the smallest above."""
     cands = []
     for part in srcset.split(","):
         bits = part.strip().split()
@@ -139,29 +142,60 @@ def best_from_srcset(srcset: str, base: str) -> str | None:
         u = absolute(bits[0], base)
         if u:
             cands.append((w, u))
-    if not cands:
-        return None
-    under = [c for c in cands if c[0] <= 1600]
-    return (max(under) if under else min(cands))[1]
+    under = sorted((c for c in cands if c[0] <= 1600), reverse=True)
+    over = sorted(c for c in cands if c[0] > 1600)
+    return [u for _w, u in under + over]
+
+
+def best_from_srcset(srcset: str, base: str) -> str | None:
+    """One good candidate from a srcset (see srcset_candidates)."""
+    cands = srcset_candidates(srcset, base)
+    return cands[0] if cands else None
+
+
+class Store:
+    """What the pages of one crawl share. Each asset and stylesheet is fetched once, and a file is kept
+    once per content: two URLs that serve the same bytes (a logo with a cache-busting query) share one file."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.urls: dict[str, str] = {}  # asset url -> local url (or a data: uri)
+        self.css: dict[str, str] = {}  # stylesheet url -> its text as fetched
+        self.files: set[str] = set()  # file names written to the folder
+
+    def save(self, folder: str, data: bytes, ext: str) -> str:
+        name = hashlib.sha1(data).hexdigest()[:20] + "." + ext
+        with self.lock:
+            if name not in self.files:
+                with open(os.path.join(folder, name), "wb") as f:
+                    f.write(data)
+                self.files.add(name)
+        return name
 
 
 class Snapshot:
-    """keep=True adds to the folder instead of starting it afresh, and reuses assets already in it:
-    the pages of one crawl share a folder, so a site's stylesheets' fonts and images are saved once.
-    seconds and max_bytes bound this one capture (crawled pages get less than a bookmark)."""
+    """keep=True adds to the folder instead of starting it afresh, and stylesheets go in it as files: the
+    pages of one crawl share a folder and a Store, so each asset and stylesheet is fetched and kept once.
+    seconds and max_bytes bound this one capture; max_asset caps one file; lean (a crawl's last layers)
+    skips fonts and large images. Crawled pages get less than a bookmark."""
 
     def __init__(self, archive_id, page_url: str, keep: bool = False, seconds: float = TIME_BUDGET,
-                 max_bytes: int = MAX_TOTAL):
+                 max_bytes: int = MAX_TOTAL, max_asset: int = MAX_ASSET, lean: bool = False,
+                 store: Store | None = None):
         self.dir = os.path.join(str(tenancy.media_root()), FOLDER, str(archive_id))
         self.url_prefix = f"{settings.MEDIA_URL}{FOLDER}/{archive_id}/"
+        self.page_url = page_url
         self.base = page_url
         self.keep = keep
         self.max_bytes = max_bytes
+        self.max_asset = max_asset
+        self.lean = lean  # no fonts, and only small images (a crawl's last layers)
         self.budget = Budget(seconds)
-        self.have: dict[str, str] = {}  # asset files already in the folder, by name stem
-        self.assets: dict[str, str] = {}  # remote url -> local url (or data: uri)
+        self.store = store or Store()
+        self.assets = self.store.urls  # remote url -> local url (or data: uri); shared by a crawl's pages
         self.wanted: set[str] = set()
         self.styles: dict[str, str] = {}  # stylesheet url -> rewritten css (filled later)
+        self.fallbacks: dict[str, str] = {}  # a srcset's best candidate -> the next one, fetched only if it fails
 
     # ------------------------------------------------------------- css
     def collect_css(self, css: str, base: str, depth: int = 0) -> list[str]:
@@ -221,61 +255,90 @@ class Snapshot:
         return fetch(url, accept, limit, self.budget)
 
     def _get_css(self, url):
+        with self.store.lock:
+            cached = self.store.css.get(url)
+        if cached is not None:  # an earlier page of the same crawl already has it
+            return cached
         try:
             _final, ctype, data, _h = self.fetch(url, "text/css,*/*;q=0.1", MAX_CSS)
         except Exception:
             return None
         if ctype not in ("text/css", "text/plain", ""):
             return None
-        return data.decode("utf-8", errors="replace")
+        text = data.decode("utf-8", errors="replace")
+        with self.store.lock:
+            self.store.css[url] = text
+        return text
 
     def fetch_assets(self):
         urls = list(self.wanted)[:MAX_ASSETS]
         os.makedirs(self.dir, exist_ok=True)
-        self.have = {n.split(".", 1)[0]: n for n in os.listdir(self.dir)} if self.keep else {}
         with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
-            futures = {pool.submit(self._get_asset, u): u for u in urls}
-            for f in concurrent.futures.as_completed(futures):
-                local = f.result()
-                if local:
-                    self.assets[futures[f]] = local
+            for f in concurrent.futures.as_completed([pool.submit(self._get_asset, u) for u in urls]):
+                f.result()  # _get_asset records what it saved in self.assets
 
     def _get_asset(self, url):
-        stem = hashlib.sha1(url.encode()).hexdigest()[:20]
-        if stem in self.have:  # saved by an earlier page of the same crawl
-            return self.url_prefix + self.have[stem]
+        with self.store.lock:
+            done = self.assets.get(url)
+        if done:  # saved already (by this page or an earlier page of the same crawl)
+            return done
+        limit = self.max_asset
+        if self.lean:
+            if FONT_EXT.search(urlparse(url).path):
+                return None
+            limit = min(limit, LEAN_IMAGE_BYTES)
         if self.budget.left() <= 0 or self.budget.bytes > self.max_bytes:
             return None
         try:
-            final, ctype, data, _h = self.fetch(url, "image/*,font/*,*/*;q=0.1", MAX_ASSET)
+            final, ctype, data, _h = self.fetch(url, "image/*,font/*,*/*;q=0.1", limit)
         except Exception:
             return None
         self.budget.bytes += len(data)
         if self.budget.bytes > self.max_bytes:
             return None
+        if self.lean and ctype in FONT_TYPES:
+            return None
         if ctype == "image/svg+xml":
             # Inline: an SVG file served from Kern's own address could run scripts if opened directly.
-            return "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
-        ext = IMAGE_TYPES.get(ctype) or FONT_TYPES.get(ctype)
-        if not ext and ctype in ("application/octet-stream", "binary/octet-stream", ""):
-            m = FONT_EXT.search(urlparse(final).path)
-            ext = m.group(1).lower() if m else None
-        if not ext:
-            return None
-        name = stem + "." + ext
-        with open(os.path.join(self.dir, name), "wb") as f:
-            f.write(data)
-        return self.url_prefix + name
+            local = "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
+        else:
+            ext = IMAGE_TYPES.get(ctype) or FONT_TYPES.get(ctype)
+            if not ext and ctype in ("application/octet-stream", "binary/octet-stream", ""):
+                m = FONT_EXT.search(urlparse(final).path)
+                ext = m.group(1).lower() if m else None
+            if not ext:
+                return None
+            try:
+                local = self.url_prefix + self.store.save(self.dir, data, ext)
+            except OSError:
+                return None
+        with self.store.lock:
+            self.assets[url] = local
+        return local
+
+    def stylesheet_tag(self, css: str, media: str | None) -> str:
+        """A stylesheet as the page holds it. In a crawl (keep) it is a file in the shared folder, so the
+        pages that use it store it once; self_contained puts it back inline when the page is served."""
+        m = f' media="{htmllib.escape(media)}"' if media else ""
+        if self.keep:
+            name = self.store.save(self.dir, css.encode("utf-8", "replace"), "css")
+            return f'<link rel="stylesheet" href="{self.url_prefix}{name}"{m}>'
+        return f"<style{m}>{css}</style>"
 
     # ------------------------------------------------------------- run
     def build(self, page: str) -> str:
         if not self.keep:
             shutil.rmtree(self.dir, ignore_errors=True)
+        self.base = self.page_url
         collector = _Pass(self, collect=True)
         collector.feed(page)
         collector.close()
         self.fetch_styles(collector.stylesheets)
         self.fetch_assets()
+        # A srcset's best candidate that could not be saved: its next candidate is tried now.
+        self.wanted = {nxt for best, nxt in self.fallbacks.items() if not self.assets.get(best)}
+        self.fetch_assets()
+        self.base = self.page_url  # the collecting pass moved it on a <base href>; the writing pass starts again
         writer = _Pass(self, collect=False)
         writer.feed(page)
         writer.close()
@@ -346,22 +409,33 @@ class _Pass(HTMLParser):
                     a["srcset"] = a[lk]
                     break
         if a.get("srcset"):
-            best = best_from_srcset(a["srcset"], self.s.base)
-            if best:
-                if self.collect:
-                    self.s.wanted.add(best)
-                else:
-                    local = self.s.assets.get(best)
-                    if local:
-                        if tag == "img":
-                            if "src" not in a:
-                                order.append("src")
-                            a["src"] = local
-                            a.pop("srcset", None)
-                            a.pop("sizes", None)
-                        else:
-                            a["srcset"] = local
-                            a.pop("sizes", None)
+            # The two best candidates: the second is fetched (see Snapshot.build) only if the first cannot be saved.
+            cands = srcset_candidates(a["srcset"], self.s.base)[:2]
+            if self.collect:
+                if cands:
+                    self.s.wanted.add(cands[0])
+                if len(cands) > 1:
+                    self.s.fallbacks[cands[0]] = cands[1]
+            else:
+                local = next((self.s.assets[c] for c in cands if self.s.assets.get(c)), None)
+                if local:
+                    if tag == "img":
+                        if "src" not in a:
+                            order.append("src")
+                        a["src"] = local
+                        a.pop("srcset", None)
+                        a.pop("sizes", None)
+                    else:
+                        a["srcset"] = local
+                        a.pop("sizes", None)
+        # A background image kept in a data attribute (lazy-loaders): give it to the element's style.
+        for lk in LAZY_BG:
+            v = a.pop(lk, None)
+            if v and not (set(v) & set("\"'")) and "url(" not in (a.get("style") or ""):
+                if "style" not in a:
+                    order.append("style")
+                a["style"] = (a.get("style") or "") + f";background-image:url('{v}')"
+                break
         for k in list(a):
             v = a[k]
             if v is None:
@@ -371,7 +445,8 @@ class _Pass(HTMLParser):
                     self.s.collect_css(v, self.s.base)
                 else:
                     a[k] = self.s.rewrite_css(v, self.s.base)
-            elif k in ("src", "poster", "background") and tag in ("img", "source", "video", "input", "image", "td", "table", "body"):
+            elif (k in ("src", "poster", "background") and tag in ("img", "source", "video", "input", "image", "td", "table", "body")) \
+                    or (tag == "image" and k in ("href", "xlink:href")):  # SVG <image>: its picture
                 if tag == "source" and k == "src":  # <video>/<audio> media: not downloaded
                     a.pop(k)
                     continue
@@ -428,9 +503,7 @@ class _Pass(HTMLParser):
                 if self.collect:
                     self.stylesheets.append(u)
                 elif u in self.s.styles:
-                    media = d.get("media")
-                    css = self.s.rewrite_css(self.s.styles[u], u)
-                    self.out.append(f'<style{" media=" + chr(34) + htmllib.escape(media) + chr(34) if media else ""}>{css}</style>')
+                    self.out.append(self.s.stylesheet_tag(self.s.rewrite_css(self.s.styles[u], u), d.get("media")))
                 return
             if not ({"icon", "shortcut", "apple-touch-icon"} & set(rel)):
                 return  # preload, prefetch, manifest, alternate, ...: nothing to keep offline
@@ -517,6 +590,7 @@ def self_contained(archive_id, html: str) -> str:
     prefix = f"{settings.MEDIA_URL}{FOLDER}/{archive_id}/"
     folder = os.path.join(str(tenancy.media_root()), FOLDER, str(archive_id))
     cache: dict[str, str] = {}
+    asset = re.escape(prefix) + r"([0-9a-f]{20}\.[a-z0-9]{2,5})"
 
     def inline(m):
         name = m.group(1)
@@ -531,4 +605,14 @@ def self_contained(archive_id, html: str) -> str:
                 cache[name] = ""
         return cache[name]
 
-    return re.sub(re.escape(prefix) + r"([0-9a-f]{20}\.[a-z0-9]{2,5})", inline, html)
+    def css(m):
+        # A stylesheet file of the crawl (see Snapshot.stylesheet_tag): its text, with its assets inlined.
+        try:
+            with open(os.path.join(folder, m.group(1)), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            return ""
+        return f"<style{m.group(2)}>{re.sub(asset, inline, text)}</style>"
+
+    html = re.sub(r'<link\b[^>]*?\shref="' + re.escape(prefix) + r'([0-9a-f]{20}\.css)"([^>]*)>', css, html)
+    return re.sub(asset, inline, html)
