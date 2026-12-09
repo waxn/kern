@@ -287,7 +287,7 @@
 {/snippet}
 
 <div class="page-scroll">
-	<div class="page">
+	<div class="page settings">
 		<h1>Settings</h1>
 		<nav class="tabs">
 			{#each sections as [s, label] (s)}<button class:on={section === s} onclick={() => goto(`/settings?s=${s}`, { replace: true })}>{label}</button>{/each}
@@ -295,7 +295,7 @@
 
 		{#if section === 'appearance'}
 			<p class="lede">Appearance and editor settings follow you to every browser that opens this workspace.</p>
-			<div class="group">
+			<div class="grid">
 				<div class="item"><div><b>Theme</b><span>Match your system or pick one.</span></div>{@render seg('theme', [['dark', 'Dark'], ['light', 'Light'], ['system', 'System']])}</div>
 				<div class="item">
 					<div><b>Accent color</b><span>Used for links, selection and highlights.</span></div>
@@ -311,13 +311,13 @@
 				<div class="item"><div><b>Density</b><span>Compact fits more on screen.</span></div>{@render seg('density', [['comfortable', 'Comfortable'], ['compact', 'Compact']])}</div>
 			</div>
 		{:else if section === 'editor'}
-			<div class="group">
+			<div class="grid">
 				<div class="item"><div><b>New lines start as</b><span>Block type when you press Enter after text or a heading. Lists always continue as lists.</span></div>{@render seg('defaultBlock', [['paragraph', 'Text'], ['bullet', 'Bullets']])}</div>
 				<div class="item"><div><b>Autosave</b><span>How soon after you stop typing changes are saved. Everything is also saved when you leave a page.</span></div>{@render seg('autosaveDelay', [[300, 'Instant'], [600, 'Normal'], [2000, 'Relaxed']])}</div>
-				<div class="item"><div><b>Formatting while typing</b><span>Markdown shortcuts like <code># </code>, <code>- </code>, <code>[] </code>, <code>```</code> and <code>---</code> turn into blocks as you type.</span></div><span class="faint">Always on</span></div>
+				<div class="item full"><div><b>Formatting while typing</b><span>Markdown shortcuts like <code># </code>, <code>- </code>, <code>[] </code>, <code>```</code> and <code>---</code> turn into blocks as you type.</span></div><span class="faint">Always on</span></div>
 			</div>
 		{:else if section === 'workspace'}
-			<div class="group">
+			<div class="grid">
 				<div class="item"><div><b>Open pages in</b><span>Where a click on a page link opens. {modKey}+click does the opposite.</span></div>{@render seg('openIn', [['current', 'Current tab'], ['tab', 'New tab']])}</div>
 				<div class="item"><div><b>Sidebar sections</b><span>Which shortcut sections appear above your pages.</span></div>
 					<div class="checks">
@@ -326,7 +326,7 @@
 						{/each}
 					</div>
 				</div>
-				<div class="item col"><div><b>Favorites</b><span>Pages pinned in the sidebar.</span></div>
+				<div class="item col full"><div><b>Favorites</b><span>Pages pinned in the sidebar.</span></div>
 					<div class="favs">
 						{#each ws.favorites as d (d.id)}
 							<span class="chip">{d.icon} {d.title || 'Untitled'}<button title="Remove from favorites" onclick={() => ws.updateDoc(d.id, { is_favorite: false })}><X size={11} /></button></span>
@@ -339,10 +339,10 @@
 					<div class="row"><a class="btn" href="/archive">Archive · {ws.archived.length}</a><a class="btn" href="/trash">Trash</a></div></div>
 			</div>
 		{:else if section === 'flashcards'}
-			<div class="group">
+			<div class="grid">
 				<div class="item"><div><b>New cards per day</b><span>How many unseen cards to introduce each day.</span></div><input class="input num" type="number" min="0" bind:value={fc.new_per_day} onchange={saveFc} /></div>
 				<div class="item"><div><b>Reviews per day</b><span>Upper limit on review cards shown per day.</span></div><input class="input num" type="number" min="0" bind:value={fc.reviews_per_day} onchange={saveFc} /></div>
-				<div class="item"><div><b>Desired retention</b><span>FSRS schedules reviews so you recall this share of cards. Higher means more reviews.</span></div>
+				<div class="item full"><div><b>Desired retention</b><span>FSRS schedules reviews so you recall this share of cards. Higher means more reviews.</span></div>
 					<span class="ret"><input type="range" min="0.7" max="0.99" step="0.01" bind:value={fc.retention} onchange={saveFc} /><b>{Math.round(fc.retention * 100)}%</b></span></div>
 				<div class="item"><div><b>Show next intervals</b><span>Label answer buttons with when the card comes back.</span></div><input type="checkbox" bind:checked={fc.show_intervals} onchange={saveFc} /></div>
 				<div class="item"><div><b>Export cards</b><span>All cards, for spreadsheets or Anki.</span></div>
@@ -423,7 +423,7 @@
 			{/if}
 		{:else if section === 'shortcuts'}
 			<div class="section-title">App shortcuts · click to change</div>
-			<div class="group">
+			<div class="grid">
 				{#each SHORTCUT_ACTIONS as [action, label, def] (action)}
 					<div class="item tight">
 						<div><b>{label}</b></div>
@@ -446,8 +446,8 @@
 			<ServerSettings />
 		{:else if section === 'data'}
 			<div class="section-title">Import</div>
-			<div class="group">
-				<div class="item"><div><b>Import files</b><span>Markdown, HTML, OPML, CSV (becomes a database), Kern JSON, Anki decks (.apkg) or a .zip of any of these. Pages link up by title; images come along.</span></div>
+			<div class="grid">
+				<div class="item full"><div><b>Import files</b><span>Markdown, HTML, OPML, CSV (becomes a database), Kern JSON, Anki decks (.apkg) or a .zip of any of these. Pages link up by title; images come along.</span></div>
 					<div class="row">
 						<input type="file" multiple hidden bind:this={fileInput} accept=".md,.markdown,.txt,.html,.htm,.opml,.csv,.json,.zip,.apkg" onchange={(e) => doImport(e.currentTarget.files)} />
 						<input type="file" hidden bind:this={folderInput} webkitdirectory onchange={(e) => doImport(e.currentTarget.files)} />
@@ -457,7 +457,7 @@
 				</div>
 			</div>
 			<div class="section-title">Export</div>
-			<div class="group">
+			<div class="grid">
 				<div class="item"><div><b>Whole workspace</b><span>Every page as Markdown or HTML in folders, databases as CSV, with attachments — readable without Kern. JSON keeps everything for re-importing.</span></div>
 					<div class="row">
 						<button class="btn" onclick={() => download('/export/workspace?as=md')}><Download size={14} />Markdown</button>
@@ -468,18 +468,20 @@
 				<div class="item"><div><b>Single pages, databases and decks</b><span>Use “Export…” in a page's ⋯ menu, or the export buttons under Flashcards.</span></div></div>
 			</div>
 			<div class="section-title">Backups</div>
-			<div class="group">
+			<div class="grid">
 				<div class="item"><div><b>Automatic daily backup</b><span>Keeps the last 7, inside the data volume. Copy them elsewhere for safety.</span></div>
 					<input type="checkbox" bind:checked={data.auto_backup} onchange={saveData} /></div>
 				<div class="item"><div><b>Include downloaded videos</b><span>Videos saved from bookmarks{storage ? ` (${fileSize(storage.downloads_bytes)} now)` : ''}. They can be downloaded again, so they're left out unless this is on.</span></div>
 					<input type="checkbox" bind:checked={data.backup_downloads} onchange={saveData} /></div>
-				<div class="item"><div><b>Back up now</b><span>Pages, databases, cards, tasks, files and their versions, bookmarks, git repositories and settings in one .zip.</span></div>
+				<div class="item full"><div><b>Back up now</b><span>Pages, databases, cards, tasks, files and their versions, bookmarks, git repositories and settings in one .zip.</span></div>
 					<div class="row">
 						<button class="btn primary" disabled={!!busy} onclick={backupNow}><HardDrive size={14} />{busy === 'backup' ? 'Backing up…' : 'Create backup'}</button>
 						<input type="file" hidden accept=".zip" bind:this={restoreInput} onchange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) restore(null, f); }} />
 						<button class="btn" disabled={!!busy} onclick={() => restoreInput?.click()}><Upload size={14} />Restore from file…</button>
 					</div>
 				</div>
+			</div>
+			<div class="group">
 				{#each backups as b (b.name)}
 					<div class="item tight">
 						<div><b>{fullDate(b.created_at)}</b><span>{b.kind === 'auto' ? 'Automatic' : b.kind === 'prerestore' ? 'Safety copy before a restore' : 'Manual'} · {fileSize(b.size)}{b.contents ? (b.contents.git ? '' : ' · no git repositories (older backup)') + (b.contents.downloads ? ' · with videos' : '') : ''} · {b.name}</span></div>
@@ -508,11 +510,20 @@
 </div>
 
 <style>
-	.tabs { display: flex; gap: 2px; margin: 8px 0 16px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+	.settings { max-width: 1040px; }
+	.tabs { display: flex; position: sticky; top: 0; z-index: 3; gap: 2px; margin: 8px 0 16px; padding-top: 4px; background: var(--bg); border-bottom: 1px solid var(--border); overflow-x: auto; }
 	.tabs button { padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
 	.tabs button:hover { color: var(--text-2); }
 	.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
-	.group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+	.group { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin-bottom: 8px; }
+	/* Tiled cards: each .item in a .grid is one card; .full cards span the row. auto-fit collapses empty tracks, so a lone card fills the width. */
+	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: start; margin-bottom: 8px; }
+	.grid > .item, .grid > .item:first-child { flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+	.grid > .item > div:first-child { flex: none; width: 100%; min-width: 0; }
+	.grid > .item.col { align-items: stretch; }
+	.grid > .item.tight { flex-direction: row; align-items: center; justify-content: space-between; padding: 9px 14px; }
+	.grid > .item.tight > div:first-child { width: auto; flex: 1; }
+	.grid > .item.full { grid-column: 1 / -1; }
 	.item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 	.item.tight { padding: 7px 14px; }
 	.item.col { flex-direction: column; align-items: stretch; }
