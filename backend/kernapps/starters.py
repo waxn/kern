@@ -12,7 +12,7 @@ def all_starters() -> list[dict]:
         if d.is_dir() and meta.is_file():
             m = json.loads(meta.read_text())
             out.append({"key": d.name, "name": m["name"], "icon": m.get("icon", ""), "description": m.get("description", ""),
-                        "public_paths": m.get("public_paths", []), "order": m.get("order", 99)})
+                        "public_paths": m.get("public_paths", []), "blog": bool(m.get("blog")), "order": m.get("order", 99)})
     return sorted(out, key=lambda s: s["order"])
 
 

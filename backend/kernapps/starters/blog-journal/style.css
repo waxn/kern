@@ -1,0 +1,20 @@
+:root { --bg: #faf6ee; --fg: #2b2620; --mute: #8a7f70; --accent: #b4532a; --card: #fffdf8; --line: #e6dccb; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1d1a16; --fg: #ece4d6; --mute: #9c917f; --accent: #e08a5b; --card: #25211c; --line: #38322a; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 18px/1.7 Georgia, 'Iowan Old Style', serif; }
+header, main, footer { max-width: 680px; margin: 0 auto; padding: 0 22px; }
+header { padding-top: 56px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+#home { font-size: 30px; font-weight: 700; color: var(--fg); text-decoration: none; }
+#tag { margin: 4px 0 0; color: var(--mute); font-style: italic; }
+main { padding-top: 28px; padding-bottom: 56px; }
+a { color: var(--accent); }
+.card { padding: 18px 0; border-bottom: 1px solid var(--line); }
+.card h2 { margin: 2px 0 4px; font-size: 24px; line-height: 1.25; } .card h2 a { color: var(--fg); text-decoration: none; } .card h2 a:hover { color: var(--accent); }
+.card p { margin: 0; color: var(--mute); }
+time { color: var(--mute); font: 13px/1 system-ui, sans-serif; text-transform: uppercase; letter-spacing: .08em; }
+.post h1 { font-size: 38px; line-height: 1.15; margin: 10px 0 20px; }
+.back { font: 14px system-ui, sans-serif; display: inline-block; margin-bottom: 18px; text-decoration: none; }
+.post img { max-width: 100%; border-radius: 6px; } blockquote { margin: 1em 0; padding-left: 16px; border-left: 3px solid var(--accent); color: var(--mute); font-style: italic; }
+pre { background: var(--card); border: 1px solid var(--line); padding: 14px; overflow-x: auto; border-radius: 6px; font-size: 14px; } code { font-size: .88em; background: var(--card); padding: 1px 5px; border-radius: 4px; } pre code { padding: 0; background: none; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; } .empty { color: var(--mute); font-style: italic; }
+footer { padding-bottom: 40px; color: var(--mute); font: 13px system-ui, sans-serif; }

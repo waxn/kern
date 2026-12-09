@@ -21,6 +21,7 @@
 	let slugTouched = $state(false);
 	let slugProblem = $state('');
 	let prompt = $state('');
+	let tweak = $state('');
 	let repo = $state('');
 	let branch = $state('');
 	let subdir = $state('');
@@ -110,7 +111,7 @@
 		try {
 			const body: Record<string, unknown> = { kind, name: name.trim(), slug };
 			if (kind === 'ai') body.prompt = prompt.trim();
-			if (kind === 'template') body.template = template;
+			if (kind === 'template') { body.template = template; if (tweak.trim()) body.ai_prompt = tweak.trim(); }
 			if (kind === 'repo') Object.assign(body, { repo, branch: branch.trim(), subdir: subdir.trim() });
 			if (kind === 'url') Object.assign(body, { git_url: gitUrl.trim(), git_token: gitToken.trim(), branch: branch.trim(), subdir: subdir.trim() });
 			const a = await api.post<App>('/apps', body);
@@ -171,6 +172,9 @@
 							</button>
 						{/each}
 					</div>
+					<label class="field"><span>Change it with AI <em>optional: leave empty to use the template as it is. You can always edit the files or use the Blog tab later.</em></span>
+						<textarea class="input" rows="2" bind:value={tweak} maxlength="20000" placeholder="e.g. Make the colours green and add an About page"></textarea>
+					</label>
 				{:else if kind === 'repo'}
 					<div class="row2">
 						<label class="field"><span>Repository</span>

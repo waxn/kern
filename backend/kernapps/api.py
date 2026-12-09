@@ -20,7 +20,7 @@ from kern import tenancy
 from notes import gitrepo as g
 from notes import remote_guard
 
-from . import core, dbexplore, deploy, safefs, source, starters, tasks as tasks_mod
+from . import blog as blog_mod, core, dbexplore, deploy, safefs, source, starters, tasks as tasks_mod
 from .models import App, BuilderChat, Deployment
 
 MAX_LOG_CHUNK = 256 * 1024
@@ -244,6 +244,13 @@ def create(request, data: dict) -> dict:
         deploy.queue(a, "create", request.user.username, sha=sha)
     elif kind in ("repo", "url"):
         deploy.queue(a, "create", request.user.username)
+    ai_edit = str(data.get("ai_prompt") or "").strip() if kind == "template" else ""
+    if ai_edit:  # "edit this template with AI": the builder starts from the template's files
+        from notes import ai
+
+        if not ai.public_config()["configured"]:
+            raise ApiError("The AI assistant is not set up yet. Choose a provider in Settings → AI.", 409)
+        _builder_send(a, ai_edit, request.user)
     if kind == "ai":
         a.state = "new"
         a.save(update_fields=["state"])
@@ -684,6 +691,31 @@ def app_files(request, slug):
         return Response({"path": rel, "size": len(blob), "binary": binary,
                          "content": None if binary or len(blob) > source.MAX_FILE else blob.decode("utf-8", errors="replace")})
     return Response({"sha": sha, "files": source.list_files(a, gd, sha), "editable": a.source == "kern"})
+
+
+@api_view(["GET", "PUT", "DELETE"])
+@handle
+def app_blog(request, slug):
+    """The blog CMS: list/read posts (GET, ?slug= for one), save (PUT), delete (DELETE). Commits to the app's repo."""
+    a = _app(request, slug)
+    gd, sha = _head(a)
+    if sha is None:
+        return Response({"enabled": False, "posts": []})
+    if request.method == "GET":
+        items = blog_mod.posts(a, gd, sha)
+        if items is None:
+            return Response({"enabled": False, "posts": []})
+        return Response({"enabled": True, "editable": a.source == "kern",
+                         "posts": [{**p, "body": p["body"]} for p in items]})
+    data = _body(request)
+    user = request.user.username
+    if request.method == "PUT":
+        new, post_slug = blog_mod.save(a, gd, sha, data, user)
+    else:
+        new, post_slug = blog_mod.delete(a, gd, sha, str(data.get("slug") or request.query_params.get("slug") or ""), user), ""
+    if not a.auto_deploy:
+        deploy.queue(a, "edit", user, sha=new)
+    return Response({"sha": new, "slug": post_slug})
 
 
 @api_view(["GET"])

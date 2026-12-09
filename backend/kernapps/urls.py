@@ -12,6 +12,7 @@ urlpatterns = [
     path("<str:slug>/ai/models", v.app_ai_models),
     path("<str:slug>/ai", v.app_ai),
     path("<str:slug>/files", v.app_files),
+    path("<str:slug>/blog", v.app_blog),
     path("<str:slug>/data", v.app_data),
     path("<str:slug>/deploys", v.deploys),
     path("<str:slug>/deploys/<int:number>/log", v.deploy_log),

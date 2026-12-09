@@ -1,0 +1,3 @@
+{"name": "Blog · Journal", "icon": "✍️", "order": 0,
+ "description": "A warm, serif blog. Write posts in the Blog tab: every save is committed to the app's git repo.",
+ "blog": true}

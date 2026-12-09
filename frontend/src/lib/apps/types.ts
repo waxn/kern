@@ -74,7 +74,11 @@ export interface App {
 	isolated?: boolean;
 }
 
+export interface BlogPost { slug: string; title: string; date: string; summary: string; draft: boolean; body: string }
+export interface BlogInfo { enabled: boolean; editable?: boolean; posts: BlogPost[] }
+
 export interface Starter {
+	blog?: boolean;
 	key: string;
 	name: string;
 	icon: string;
@@ -183,5 +187,8 @@ export const appsApi = {
 	dbCell: (slug: string, p: { file: string; table: string; key: string; column: string }) =>
 		api.get<{ value: string | number | null }>(`/apps/${slug}/db/cell${qs(p)}`),
 	dbWrite: (slug: string, change: DbChange) => api.post<{ ok: true }>(`/apps/${slug}/db/write`, change),
-	tasks: (slug: string) => api.get<TasksInfo>(`/apps/${slug}/tasks`)
+	tasks: (slug: string) => api.get<TasksInfo>(`/apps/${slug}/tasks`),
+	blog: (slug: string) => api.get<BlogInfo>(`/apps/${slug}/blog`),
+	blogSave: (slug: string, post: Partial<BlogPost> & { new_slug?: string }) => api.put<{ sha: string; slug: string }>(`/apps/${slug}/blog`, post),
+	blogDelete: (slug: string, post: string) => api.del<{ sha: string }>(`/apps/${slug}/blog?slug=${encodeURIComponent(post)}`)
 };

@@ -6,6 +6,7 @@
 	import { ApiError } from '#lib/api.ts';
 	import Sparkle from '#lib/ai/Sparkle.svelte';
 	import BuilderView from '#lib/apps/BuilderView.svelte';
+	import BlogView from '#lib/apps/BlogView.svelte';
 	import DatabaseView from '#lib/apps/DatabaseView.svelte';
 	import DeploysView from '#lib/apps/DeploysView.svelte';
 	import FilesView from '#lib/apps/FilesView.svelte';
@@ -17,13 +18,16 @@
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { fileSize, relTime } from '#lib/util.ts';
 
-	type Tab = 'preview' | 'build' | 'logs' | 'deploys' | 'tasks' | 'files' | 'database' | 'settings';
+	type Tab = 'preview' | 'build' | 'logs' | 'deploys' | 'tasks' | 'blog' | 'files' | 'database' | 'settings';
 	const TABS: { k: Tab; label: string }[] = [
 		{ k: 'preview', label: 'Preview' }, { k: 'build', label: 'Build with AI' }, { k: 'logs', label: 'Logs' },
-		{ k: 'deploys', label: 'Deploys' }, { k: 'tasks', label: 'Tasks' }, { k: 'files', label: 'Files' },
+		{ k: 'deploys', label: 'Deploys' }, { k: 'tasks', label: 'Tasks' }, { k: 'blog', label: 'Blog' }, { k: 'files', label: 'Files' },
 		{ k: 'database', label: 'Database' }, { k: 'settings', label: 'Settings' }
 	];
 
+	let isBlog = $state(false);
+	$effect(() => { const s = page.params.slug ?? ''; isBlog = false; if (s) appsApi.blog(s).then((b) => { if ((page.params.slug ?? '') === s) isBlog = b.enabled; }).catch(() => {}); });
+	let tabs = $derived(TABS.filter((t) => t.k !== 'blog' || isBlog));
 	let slug = $derived(page.params.slug ?? '');
 	let app = $state<App | null>(null);
 	let missing = $state(false);
@@ -134,7 +138,7 @@
 			{/if}
 
 			<div class="tabs" role="tablist">
-				{#each TABS as t (t.k)}
+				{#each tabs as t (t.k)}
 					<button role="tab" aria-selected={tab === t.k} class:on={tab === t.k} onclick={() => setTab(t.k)}>
 						{#if t.k === 'build'}<Sparkle size={13} />{/if}{t.label}
 					</button>
@@ -178,6 +182,8 @@
 					<DeploysView {app} onchange={load} />
 				{:else if tab === 'tasks'}
 					<TasksView {app} ontab={setTab} />
+				{:else if tab === 'blog'}
+					<BlogView {app} />
 				{:else if tab === 'files'}
 					<FilesView {app} onchange={load} />
 				{:else if tab === 'database'}
