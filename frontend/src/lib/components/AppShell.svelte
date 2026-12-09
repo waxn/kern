@@ -14,11 +14,8 @@
 	import { openMailSearch, ui as mailUi } from '#lib/mail/state.svelte.js';
 	import { modeFor, switchMode, trackMode } from '#lib/state/mode.ts';
 	import Toasts from '#lib/components/Toasts.svelte';
-	import CardEditor from '#lib/learn/CardEditor.svelte';
 	import { ai } from '#lib/ai/ai.svelte.ts';
-	import IntelPopup from '#lib/ai/IntelPopup.svelte';
 	import MediaPlayer from '#lib/files/MediaPlayer.svelte';
-	import FilePreview from '#lib/components/FilePreview.svelte';
 	import { flushAll, syncPending } from '#lib/editor/doc.svelte.ts';
 	import { CloudOff } from '@lucide/svelte';
 	import { counts } from '#lib/learn/util.svelte.ts';
@@ -163,10 +160,11 @@
 <MailSearch />
 <ContextMenu />
 <ConfirmDialog />
-{#if ui.cardEditor}<CardEditor />{/if}
-{#if ai.popupOpen}<IntelPopup />{/if}
+<!-- These open on demand, so their code loads the first time they open, not with the app. -->
+{#if ui.cardEditor}{#await import('#lib/learn/CardEditor.svelte') then { default: CardEditor }}<CardEditor />{/await}{/if}
+{#if ai.popupOpen}{#await import('#lib/ai/IntelPopup.svelte') then { default: IntelPopup }}<IntelPopup />{/await}{/if}
 {#if ui.preview}
-	{#key ui.preview}<FilePreview file={ui.preview.file} onchange={ui.preview.onchange} onclose={() => (ui.preview = ui.preview?.back ?? null)} />{/key}
+	{#key ui.preview}{#await import('#lib/components/FilePreview.svelte') then { default: FilePreview }}<FilePreview file={ui.preview.file} onchange={ui.preview.onchange} onclose={() => (ui.preview = ui.preview?.back ?? null)} />{/await}{/key}
 {/if}
 <MediaPlayer />
 <Toasts />
