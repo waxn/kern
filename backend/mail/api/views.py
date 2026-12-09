@@ -576,6 +576,11 @@ def thread_detail(request, pk: int):
         .prefetch_related("attachments", "labels")
         .order_by("sort_date", "id")
     )
+    # A returned copy of my own sent mail is not shown a second time (the Sent copy stands for it).
+    from ..threads import hidden_pks
+
+    hidden = hidden_pks(msgs)
+    msgs = [m for m in msgs if m.pk not in hidden]
     # Collapse identical copies (same Message-ID and same bytes) in several
     # folders; different bytes under a duplicate Message-ID are kept.
     priority = {FolderRole.TRASH: 3, FolderRole.JUNK: 2}

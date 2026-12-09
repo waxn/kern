@@ -23,8 +23,12 @@ def thread_context(thread_id: int) -> tuple[str, str] | None:
     t = Thread.objects.filter(pk=thread_id).first()
     if t is None:
         return None
-    msgs = list(Message.objects.filter(thread=t).exclude(folder__role__in=[FolderRole.TRASH, FolderRole.JUNK])
-                .order_by("sort_date", "id")) or list(Message.objects.filter(thread=t).order_by("sort_date", "id"))
+    from .threads import hidden_pks
+
+    everything = list(Message.objects.filter(thread=t).select_related("folder").order_by("sort_date", "id"))
+    hidden = hidden_pks(everything)  # a returned copy of my own mail is the same text twice
+    everything = [m for m in everything if m.pk not in hidden]
+    msgs = [m for m in everything if m.folder.role not in (FolderRole.TRASH, FolderRole.JUNK)] or everything
     seen, parts = set(), []
     for m in msgs:
         key = (m.message_key, m.blob_id)

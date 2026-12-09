@@ -163,6 +163,9 @@ def ingest_raw(folder: Folder, uid: int | None, uidvalidity: int | None, flags: 
     touch(message.thread_id)
     if not initial:
         # Judged on where the mail ended up: junk, muted or archived mail by a stage is not new mail.
-        events.emit("message", folder=message.folder_id, thread=thread.pk,
-                    new=not message.seen and message.folder.role == "inbox")
+        new = not message.seen and message.folder.role == "inbox"
+        if new:  # a returned copy of my own sent mail is not new mail (threads.hidden_pks)
+            convo = list(Message.objects.filter(thread_id=message.thread_id).select_related("folder"))
+            new = message.pk not in threads.hidden_pks(convo)
+        events.emit("message", folder=message.folder_id, thread=thread.pk, new=new)
     return message

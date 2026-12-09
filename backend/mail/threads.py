@@ -6,20 +6,28 @@ arrived first), or that holds another copy of it (same Message-ID). Several
 matches mean the message bridges two threads, which are merged. With no
 links, a reply-looking subject ("Re: ...") joins a recent thread with the
 same normalized subject and a shared participant.
+
+Returned copies: when I write to someone whose mail forwards back to me, the
+copy that comes back is the same conversation twice. Such a copy is not shown
+again (hidden_pks); the Sent copy stands for it. It is not deleted, and it is
+not counted as unread or as new mail.
 """
 
 from __future__ import annotations
 
+import hashlib
 from datetime import timedelta
 
 from django.db import transaction
 from django.db.models import Q
 
+from .identity import is_from_me, my_addresses
 from .models import FolderRole, Message, MessageReference, Thread, ThreadFolder
 from .parsing import is_reply_subject
 
 SUBJECT_WINDOW = timedelta(days=45)
 MIN_SUBJECT_LEN = 4
+COPY_WINDOW = timedelta(minutes=10)
 
 
 def _participants(m: Message) -> set[str]:
@@ -28,6 +36,61 @@ def _participants(m: Message) -> set[str]:
         addrs.update(a.get("addr", "") for a in field or [])
     addrs.discard("")
     return addrs
+
+
+def _addr(m: Message) -> str:
+    return (m.from_addr or "").strip().lower()
+
+
+def _to_addrs(m: Message) -> set[str]:
+    return {a.get("addr", "").strip().lower() for a in (m.to_addrs or []) + (m.cc_addrs or []) if a.get("addr")}
+
+
+def _body_hash(m: Message) -> str:
+    text = " ".join((m.body_text or m.snippet or "").split()).casefold()
+    return hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
+
+
+def _copy_of(copy: Message, original: Message, me: set[str]) -> bool:
+    """Whether `copy` is a returned copy of `original`, one of my Sent messages.
+
+    The copy must sit outside Sent and Drafts, come from me (and pass the spoof check), and not be
+    addressed to me (a note to self is never a copy). It must have the original's sender, normalized
+    subject and non-empty normalized body. Then either the Message-ID matches (a forwarder added
+    headers), or the Message-ID was rewritten and the recipients match and the Dates are within
+    COPY_WINDOW."""
+    if original.pk == copy.pk or original.folder.role != FolderRole.SENT:
+        return False
+    if copy.folder.role in (FolderRole.SENT, FolderRole.DRAFTS):
+        return False
+    if _addr(copy) != _addr(original) or copy.subject_norm != original.subject_norm:
+        return False
+    if _to_addrs(copy) & me:
+        return False
+    body = _body_hash(copy)
+    if not body or body != _body_hash(original):
+        return False
+    if not is_from_me(copy.from_addr, copy.auth_results, me=me, folder_role=copy.folder.role):
+        return False
+    if copy.message_key == original.message_key:
+        return True
+    return _to_addrs(copy) == _to_addrs(original) and abs(copy.sort_date - original.sort_date) <= COPY_WINDOW
+
+
+def _forwarded_pair(a: Message, b: Message, me: set[str]) -> bool:
+    return _copy_of(a, b, me) or _copy_of(b, a, me)
+
+
+def hidden_pks(msgs: list[Message], me: set[str] | None = None) -> set[int]:
+    """The pks of the messages in one conversation that are returned copies of my own sent mail.
+
+    They are not displayed, not counted as unread and not summarized. The data stays: the copy keeps
+    its row and its IMAP message."""
+    me = my_addresses() if me is None else me
+    anchors = [m for m in msgs if m.folder.role == FolderRole.SENT and _addr(m) in me]
+    if not anchors:
+        return set()
+    return {m.pk for m in msgs if any(_copy_of(m, a, me) for a in anchors)}
 
 
 @transaction.atomic
@@ -51,6 +114,20 @@ def assign_thread(message: Message, reply_subject: bool) -> Thread:
         Message.objects.filter(message_key=message.message_key, thread__isnull=False)
         .exclude(pk=message.pk).values_list("thread_id", flat=True)
     )
+
+    # A returned copy whose forwarder rewrote the Message-ID has no links to its original. It joins the
+    # thread of the Sent message it copies, whichever arrives first (Inbox syncs before Sent).
+    if not thread_ids and message.subject_norm and message.from_addr:
+        me = my_addresses()
+        near = Q(sort_date__gte=message.sort_date - COPY_WINDOW) & Q(sort_date__lte=message.sort_date + COPY_WINDOW)
+        for cand in (
+            Message.objects.filter(near, thread__isnull=False, subject_norm=message.subject_norm,
+                                   from_addr__iexact=message.from_addr)
+            .exclude(pk=message.pk).select_related("folder").order_by("-sort_date")[:20]
+        ):
+            if _forwarded_pair(message, cand, me):
+                thread_ids.add(cand.thread_id)
+                break
 
     # Subject fallback: either this message or the candidate must look like a
     # reply ("Re: ..."), they must share a participant and be close in time.
@@ -101,14 +178,15 @@ def refresh_thread(thread_id: int | None) -> None:
     if not msgs:
         Thread.objects.filter(pk=thread_id).delete()
         return
-    visible = [m for m in msgs if m.folder.role not in (FolderRole.TRASH, FolderRole.JUNK)] or msgs
+    me = my_addresses()
+    # Returned copies of my own mail are left out of everything the thread shows or counts.
+    hidden = hidden_pks(msgs, me)
+    shown = [m for m in msgs if m.pk not in hidden]
+    visible = [m for m in shown if m.folder.role not in (FolderRole.TRASH, FolderRole.JUNK)] or shown
     keys = {}
     for m in visible:
         keys.setdefault((m.message_key, m.blob_id), m)
     unique = list(keys.values())
-    from .identity import my_addresses
-
-    me = my_addresses()
     participants, seen = [], set()
     for m in unique:
         if m.from_addr and m.from_addr not in seen:
@@ -126,7 +204,7 @@ def refresh_thread(thread_id: int | None) -> None:
     risk = max((m.risk_level for m in unique), key=lambda r: order.get(r, 0), default="")
     label_ids = sorted(
         set(
-            Message.labels.through.objects.filter(message_id__in=[m.pk for m in msgs])
+            Message.labels.through.objects.filter(message_id__in=[m.pk for m in shown])
             .values_list("label_id", flat=True)
         )
     )
@@ -143,7 +221,7 @@ def refresh_thread(thread_id: int | None) -> None:
         risk_level=risk,
         label_ids=label_ids,
     )
-    _index_folders(thread_id, msgs, latest.sort_date)
+    _index_folders(thread_id, shown, latest.sort_date)
 
 
 def _index_folders(thread_id: int, msgs: list[Message], last_date) -> None:
@@ -170,16 +248,28 @@ def _index_folders(thread_id: int, msgs: list[Message], last_date) -> None:
 
 def rebuild_thread_index() -> int:
     """Recreate every ThreadFolder row from the messages (repair tool; the
-    reprocess command and tests use it)."""
+    reprocess command and tests use it). Returned copies are left out, as in
+    refresh_thread. Threads are read in chunks to keep memory bounded."""
+    me = my_addresses()
     with transaction.atomic():
         ThreadFolder.objects.all().delete()
         dates = dict(Thread.objects.values_list("id", "last_date"))
         rows: dict[tuple[int, int], bool] = {}
         cats: dict[tuple[int, int], str] = {}
-        for tid, fid, seen, cat in (Message.objects.filter(thread__isnull=False).order_by("sort_date", "id")
-                                    .values_list("thread_id", "folder_id", "seen", "category")):
-            rows[(fid, tid)] = rows.get((fid, tid), False) or not seen
-            cats[(fid, tid)] = cat
+        tids = list(dates)
+        for i in range(0, len(tids), 500):
+            by_thread: dict[int, list[Message]] = {}
+            for m in (Message.objects.filter(thread_id__in=tids[i:i + 500]).select_related("folder")
+                      .order_by("sort_date", "id")):
+                by_thread.setdefault(m.thread_id, []).append(m)
+            for tid, msgs in by_thread.items():
+                hidden = hidden_pks(msgs, me)
+                for m in msgs:
+                    if m.pk in hidden:
+                        continue
+                    key = (m.folder_id, tid)
+                    rows[key] = rows.get(key, False) or not m.seen
+                    cats[key] = m.category
         ThreadFolder.objects.bulk_create(
             [ThreadFolder(folder_id=f, thread_id=t, last_date=dates.get(t), unread=u, category=cats[(f, t)])
              for (f, t), u in rows.items()],
