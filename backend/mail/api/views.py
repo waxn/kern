@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import models
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.http import content_disposition_header
@@ -1685,7 +1685,7 @@ def draft_upload(request, pk: int):
     files = request.FILES.getlist("file")
     if not files:
         raise ApiError("No file.")
-    total = sum(u.size for u in d.uploads.all())
+    total = d.uploads.aggregate(total=Sum("size"))["total"] or 0  # one query, not every row loaded
     out = []
     for f in files[:20]:
         if f.size > settings.MAX_ATTACHMENT_BYTES or total + f.size > settings.MAX_ATTACHMENT_BYTES:
