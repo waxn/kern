@@ -197,7 +197,8 @@ def commit(app, changes: dict[str, bytes | str | None], message: str, author: st
             for rel, content in changes.items():
                 full = _full(app, clean_rel(rel))
                 if content is None:
-                    run("update-index", "--force-remove", "--", full)
+                    # --force-remove needs a work tree; a bare repo takes the zero-SHA index line instead
+                    run("update-index", "--index-info", input=f"0 {'0' * 40}\t{full}\n".encode())
                     continue
                 data = content.encode() if isinstance(content, str) else content
                 if len(data) > MAX_FILE:

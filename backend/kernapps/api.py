@@ -184,6 +184,37 @@ def _free_repo_name(base: str) -> str:
     return name
 
 
+def _ai_model(data: dict, user_id: int) -> dict | None:
+    """The model a new AI app is built with: a saved model the user picked (``model``: its id, or its provider,
+    model and base_url). None means the workspace default, which the app inherits and nothing is saved for.
+    Checked before anything is created: it must be saved, have its key, and have a usable address."""
+    from notes import ai
+
+    picked = data.get("model")
+    with tenancy.use(user_id):
+        if not picked:
+            if not ai.public_config()["configured"]:
+                raise ApiError("The AI assistant is not set up yet. Choose a provider in Settings → AI.", 409)
+            return None
+        if isinstance(picked, dict):
+            want = f"{picked.get('provider')}|{picked.get('model')}|{str(picked.get('base_url') or '').rstrip('/')}"
+        else:
+            want = str(picked)
+        m = next((x for x in ai.all_models() if x["id"] == want), None)
+        if m is None:
+            raise ApiError("That model is not one of your saved models. Add it in Settings → AI.", 400)
+        if not m["ready"]:
+            raise ApiError(f"{m['model']} needs an API key. Add one in Settings → AI, or choose another model.", 409)
+        if m["default"]:
+            return None
+        try:
+            if m["base_url"]:
+                ai.check_base_url(m["base_url"])
+        except ai.AIError as e:
+            raise ApiError(str(e), 409)
+        return {"provider": m["provider"], "model": m["model"], "base_url": m["base_url"]}
+
+
 def create(request, data: dict) -> dict:
     name = str(data.get("name") or "").strip()[:80]
     if not name:
@@ -197,11 +228,7 @@ def create(request, data: dict) -> dict:
     kind = data.get("kind")
     if kind not in ("template", "repo", "url", "ai"):
         raise ApiError("Choose how to start: a template, a repository, a git URL or the AI builder.")
-    if kind == "ai":
-        from notes import ai
-
-        if not ai.public_config()["configured"]:
-            raise ApiError("The AI assistant is not set up yet. Choose a provider in Settings → AI.", 409)
+    chosen = _ai_model(data, request.user.id) if kind == "ai" else None  # checked before anything is created
     a = App(owner=request.user.id, slug=slug, name=name, description=str(data.get("description") or "")[:300],
             icon=str(data.get("icon") or "")[:16], secret=core.new_secret(), hook_secret=core.new_secret(),
             access=data.get("access") if data.get("access") in ("private", "users", "public") else "private")
@@ -237,6 +264,14 @@ def create(request, data: dict) -> dict:
         a.save()
     except IntegrityError:
         raise ApiError(f"“/{slug}” is taken by another app.", 409)
+    if chosen:  # the model the user picked for this app; the workspace default is inherited (nothing saved)
+        from notes import ai
+
+        try:
+            with tenancy.use(a.owner):
+                ai.save_config(chosen, a.slug)
+        except ai.AIError as e:
+            raise ApiError(str(e), 409)
     isolation_ready(a)
     if files:
         sha = source.commit(a, files, f"Start from the {starters.get(data['template'])['name']} template",

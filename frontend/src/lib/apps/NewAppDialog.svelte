@@ -3,6 +3,8 @@
 	import { onMount } from 'svelte';
 	import { api, ApiError } from '#lib/api.ts';
 	import Sparkle from '#lib/ai/Sparkle.svelte';
+	import ModelPicker from '#lib/ai/ModelPicker.svelte';
+	import { ai } from '#lib/ai/ai.svelte.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { debounce } from '#lib/util.ts';
 	import type { App, Starter } from './types.ts';
@@ -32,9 +34,16 @@
 	let nameInput = $state<HTMLInputElement>();
 	let nameTouched = $state(false);
 
+	// The model the AI builds this app with. Starts at the workspace default; the user can pick a saved one.
+	let chosenId = $state('');
+	let chosen = $derived(
+		ai.config?.models?.find((m) => m.id === chosenId) ?? ai.config?.models?.find((m) => m.default) ?? null
+	);
+
 	onMount(async () => {
 		kind = start;
 		template = preset;
+		ai.load();
 		try {
 			starters = await api.get<Starter[]>('/apps/templates');
 			if (!template && starters.length) template = starters[0].key;
@@ -100,7 +109,7 @@
 
 	let ready = $derived(
 		!!name.trim() && !!slug && !slugProblem && !busy &&
-			(kind === 'ai' ? !!prompt.trim() : kind === 'template' ? !!template : kind === 'repo' ? !!repo : kind === 'url' ? /^https?:\/\//.test(gitUrl) : false)
+			(kind === 'ai' ? !!prompt.trim() && !!chosen?.ready : kind === 'template' ? !!template : kind === 'repo' ? !!repo : kind === 'url' ? /^https?:\/\//.test(gitUrl) : false)
 	);
 
 	async function create(e: Event) {
@@ -110,7 +119,10 @@
 		error = '';
 		try {
 			const body: Record<string, unknown> = { kind, name: name.trim(), slug };
-			if (kind === 'ai') body.prompt = prompt.trim();
+			if (kind === 'ai') {
+				body.prompt = prompt.trim();
+				if (chosen) body.model = chosen.id;
+			}
 			if (kind === 'template') { body.template = template; if (tweak.trim()) body.ai_prompt = tweak.trim(); }
 			if (kind === 'repo') Object.assign(body, { repo, branch: branch.trim(), subdir: subdir.trim() });
 			if (kind === 'url') Object.assign(body, { git_url: gitUrl.trim(), git_token: gitToken.trim(), branch: branch.trim(), subdir: subdir.trim() });
@@ -155,6 +167,16 @@
 				</h2>
 
 				{#if kind === 'ai'}
+					<div class="model">
+						<span class="faint small">Model</span>
+						<ModelPicker models={ai.config?.models ?? []} current={chosen} onpick={(m) => (chosenId = m.id)} />
+					</div>
+					{#if ai.config && !chosen?.ready}
+						<p class="err">
+							{chosen ? `${chosen.model} needs an API key.` : 'No AI model is set up yet.'}
+							<a href="/settings?s=ai">Add one in Settings → AI</a>
+						</p>
+					{/if}
 					<label class="field">
 						<span>What should it do?</span>
 						<!-- svelte-ignore a11y_autofocus -->
@@ -207,7 +229,7 @@
 				{#if slugProblem}<p class="err">{slugProblem}</p>{/if}
 				{#if error}<p class="err">{error}</p>{/if}
 				<div class="foot">
-					<span class="faint small">{kind === 'ai' ? 'Uses the AI provider from Settings → AI.' : 'Only you can open it until you change who can.'}</span>
+					<span class="faint small">{kind === 'ai' ? 'Built with the model above; you can change it later in the builder.' : 'Only you can open it until you change who can.'}</span>
 					<button type="button" class="btn ghost" onclick={onclose}>Cancel</button>
 					<button class="btn primary" disabled={!ready}>{busy ? 'Creating…' : kind === 'ai' ? 'Start building' : 'Create app'}</button>
 				</div>
@@ -238,6 +260,10 @@
 	textarea.input { font: inherit; resize: vertical; }
 	.mono { font-family: var(--font-mono); font-size: 12.5px; }
 	.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+	.model { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: -4px; }
+	.model .small { font-size: 12px; }
+	/* The picker's menu opens upward by default; up here it would be clipped by the dialog's scroll area. */
+	.model :global(.menu) { top: calc(100% + 6px); bottom: auto; left: auto; right: 0; }
 	.ideas { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
 	.ideas .chip { cursor: pointer; }
 	.ideas .chip:hover { color: var(--text); }

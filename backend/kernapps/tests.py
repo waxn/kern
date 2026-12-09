@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import tempfile
 import types
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -1065,6 +1066,10 @@ class BuilderToolTests(AppsRoot, TestCase):
             self.assertTrue(callable(getattr(builder.Session, n)), n)
         self.assertIn("query_db", builder.SYSTEM)
         self.assertIn("list_processes", builder.SYSTEM)
+        self.assertTrue({"search_files", "write_files", "move_file"} <= names)
+        for word in ("search_files", "write_files", "move_file", "start_line", "replace_all"):
+            self.assertIn(word, builder.SYSTEM, word)
+        self.assertIn('"replace_all"', json.dumps(builder.TOOLS))
 
     def test_query_db_reads_and_cannot_write(self):
         self.assertIn("no SQLite database", json.loads(builder._execute(self.sess, "query_db", {"sql": "select 1"}))["error"])
@@ -1089,6 +1094,152 @@ class BuilderToolTests(AppsRoot, TestCase):
         out = json.loads(builder._execute(self.sess, "list_processes", {}))
         self.assertEqual(set(out), set(tasks.build(self.app).keys()))
         self.assertEqual((out["process"]["pid"], out["processes"][0]["cmd"]), (9, "node server.js"))
+
+
+class BuilderFileToolTests(AppsRoot, TestCase):
+    """The file tools, on both kinds of file: changes not deployed yet (staged) and files already in the repository."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = authed() and User.objects.get(username="tester")
+        self.app = App.objects.create(owner=self.user.id, slug="hens", name="Hens", secret="s", hook_secret="h",
+                                      source="kern", repo="app-hens", branch="main")
+        api.g.create("app-hens", "Source")
+        source.commit(self.app, {"app.py": "def hen():\n    return 1\n", "old.txt": "moved\n",
+                                 "bin.dat": b"\xff\xfe\x00\x01", "notes.txt": "one\ntwo\n"},
+                      "Start", "tester", "kern:create")
+        self.chat = BuilderChat.objects.create(app=self.app, status="running")
+        self.sess = builder.Session(self.app, self.chat, types.SimpleNamespace(sup=mock.Mock()))
+
+    def run_tool(self, name, **args):
+        return builder._execute(self.sess, name, args)
+
+    def err(self, name, **args):
+        out = json.loads(self.run_tool(name, **args))
+        self.assertIn("error", out, out)
+        return out["error"]
+
+    def paths(self):
+        return [line.split("  ")[0] for line in self.run_tool("list_files").splitlines()]
+
+    def test_dispatch_is_whitelisted_to_the_declared_tools(self):
+        self.assertIn("Unknown tool", json.loads(self.run_tool("drop_everything"))["error"])
+        self.assertIn("Unknown tool", json.loads(builder._execute(self.sess, "__init__", {}))["error"])
+
+    def test_read_file_whole_small_and_numbered_ranges(self):
+        self.sess.write_file("staged.txt", "one\ntwo\nthree\n")
+        self.assertEqual(self.run_tool("read_file", path="staged.txt"), "one\ntwo\nthree\n")
+        out = self.run_tool("read_file", path="staged.txt", start_line=2, end_line=3)
+        self.assertIn("lines 2-3 of 3", out)
+        self.assertIn("     2  two\n     3  three", out)
+        self.assertEqual(self.run_tool("read_file", path="notes.txt"), "one\ntwo\n")  # deployed file, whole
+        self.assertIn("     2  two", self.run_tool("read_file", path="notes.txt", start_line="2"))  # numbers as text are fine
+        self.assertIn("past the end", self.err("read_file", path="notes.txt", start_line=9))
+        self.assertIn("whole number", self.err("read_file", path="notes.txt", start_line="two"))
+        self.assertIn("1 or more", self.err("read_file", path="notes.txt", start_line=0))
+        self.assertIn("same as or after", self.err("read_file", path="notes.txt", start_line=2, end_line=1))
+        self.assertIn("does not exist", self.err("read_file", path="nope.txt"))
+        self.assertIn("valid file path", self.err("read_file", path="../secret"))
+
+    def test_a_big_file_comes_in_numbered_parts_that_say_how_to_read_on(self):
+        self.sess.write_file("big.txt", "".join(f"line{i:05d}\n" for i in range(1, 25001)))  # 250,000 characters
+        parts = [self.run_tool("read_file", path="big.txt")]
+        self.assertIn("lines 1-", parts[0])
+        while "cut off after line" in parts[-1]:
+            nxt = int(re.search(r"read_file start_line=(\d+)", parts[-1]).group(1))
+            parts.append(self.run_tool("read_file", path="big.txt", start_line=nxt))
+        self.assertGreaterEqual(len(parts), 3)
+        self.assertIn(" 25000  line25000", parts[-1])
+        self.assertLessEqual(max(len(p) for p in parts), builder.READ_MAX_CHARS + 500)
+
+    def test_search_files_finds_lines_in_changes_and_deployed_files(self):
+        self.sess.write_file("index.html", "<h1>hens</h1>\nhens everywhere\n")
+        self.sess.delete_file("old.txt")
+        out = self.run_tool("search_files", pattern="hens")
+        self.assertIn("index.html:1: <h1>hens</h1>", out)
+        self.assertIn("index.html:2: hens everywhere", out)
+        self.assertNotIn("app.py", out)
+        self.assertIn("app.py:1: def hen", self.run_tool("search_files", pattern="def h", path_glob="*.py"))
+        self.assertNotIn("index.html", self.run_tool("search_files", pattern="hens", path_glob="*.py"))
+        self.assertIn("No line matches", self.run_tool("search_files", pattern="moved"))  # deleted: not searched
+        self.assertNotIn("bin.dat", self.run_tool("search_files", pattern="."))  # binary: skipped
+        self.assertIn("valid regular expression", self.err("search_files", pattern="(unclosed"))
+        self.assertIn("Give the text", self.err("search_files", pattern=""))
+
+    def test_search_files_stops_at_its_cap_and_says_so(self):
+        self.sess.write_file("many.txt", "x\n" * 150)
+        out = self.run_tool("search_files", pattern="^x$", path_glob="many.txt")
+        rows = [line for line in out.splitlines() if line.startswith("many.txt:")]
+        self.assertEqual(len(rows), builder.SEARCH_MAX_MATCHES)
+        self.assertIn(f"stopped after {builder.SEARCH_MAX_MATCHES} lines", out)
+
+    def test_edit_file_counts_the_matches_and_replace_all_changes_them_all(self):
+        self.sess.write_file("s.txt", "a\nb\na\nc a\n")
+        msg = self.err("edit_file", path="s.txt", old="a", new="x")
+        self.assertIn("occurs 3 times", msg)
+        self.assertIn("lines 1, 3, 4", msg)
+        self.assertIn("replace_all", msg)
+        self.assertIn("(3 places)", self.run_tool("edit_file", path="s.txt", old="a", new="x", replace_all=True))
+        self.assertEqual(self.run_tool("read_file", path="s.txt"), "x\nb\nx\nc x\n")
+        before = self.run_tool("read_file", path="s.txt")
+        self.assertIn("not found", self.err("edit_file", path="s.txt", old="zzz", new="y"))
+        self.assertIn("can't be empty", self.err("edit_file", path="s.txt", old="", new="y", replace_all=True))
+        self.assertEqual(self.run_tool("read_file", path="s.txt"), before)  # refusals change nothing
+        self.assertIn("Edited notes.txt", self.run_tool("edit_file", path="notes.txt", old="two", new="TWO"))  # deployed
+        self.assertEqual(self.run_tool("read_file", path="notes.txt"), "one\nTWO\n")
+
+    def test_write_files_checks_everything_before_saving_anything(self):
+        self.assertIn("valid file path", self.err("write_files", files=[
+            {"path": "ok.txt", "content": "fine"}, {"path": "../x", "content": "no"}]))
+        self.assertIsNone(self.sess._read("ok.txt"))  # the good one was not saved either
+        self.assertIn("twice", self.err("write_files", files=[{"path": "a.txt", "content": "1"}, {"path": "/a.txt", "content": "2"}]))
+        self.assertIn("exactly a text path", self.err("write_files", files=[{"path": "a.txt", "content": "1", "mode": "x"}]))
+        self.assertIn("At most", self.err("write_files", files=[{"path": f"f{i}.txt", "content": ""} for i in range(21)]))
+        self.assertIn("list", self.err("write_files", files="nope"))
+        self.assertIn("list", self.err("write_files", files=[]))
+        self.assertIsNone(self.sess._read("a.txt"))
+        self.assertIn("Saved 2 files", self.run_tool("write_files", files=[
+            {"path": "a.txt", "content": "1"}, {"path": "dir/b.txt", "content": "2"}]))
+        self.assertEqual(self.run_tool("read_file", path="dir/b.txt"), "2")
+        self.run_tool("write_files", files=[{"path": "notes.txt", "content": "new\n"}])  # over a deployed file
+        self.assertEqual(self.run_tool("read_file", path="notes.txt"), "new\n")
+
+    def test_move_file_renames_changed_and_deployed_files(self):
+        self.assertIn("Moved old.txt to sub/new.txt", self.run_tool("move_file", to="sub/new.txt", **{"from": "old.txt"}))
+        self.assertEqual(self.run_tool("read_file", path="sub/new.txt"), "moved\n")
+        self.assertNotIn("old.txt", self.paths())
+        self.assertIn("sub/new.txt", self.paths())
+        # A file made in this turn and then moved simply has its new name.
+        self.sess.write_file("tmp.txt", "t")
+        self.run_tool("move_file", to="final.txt", **{"from": "tmp.txt"})
+        self.assertNotIn("tmp.txt", self.sess.staged)
+        self.assertEqual(self.sess.staged["final.txt"], "t")
+        # Refusals change nothing.
+        self.assertIn("already exists", self.err("move_file", to="notes.txt", **{"from": "sub/new.txt"}))
+        self.assertIn("already called that", self.err("move_file", to="sub/new.txt", **{"from": "sub/new.txt"}))
+        self.assertIn("does not exist", self.err("move_file", to="x.txt", **{"from": "missing.txt"}))
+        self.assertIn("valid file path", self.err("move_file", to="../escape.txt", **{"from": "notes.txt"}))
+        self.assertIn("valid file path", self.err("move_file", to=".git/config", **{"from": "notes.txt"}))
+        self.assertIn("valid file path", self.err("move_file", to="x.txt", **{"from": ".git/config"}))
+        self.assertIn("not a text file", self.err("move_file", to="bin2.dat", **{"from": "bin.dat"}))
+        self.assertIn("Bad arguments", self.run_tool("move_file", **{"from": "notes.txt"}))  # no "to"
+        self.assertIn("unexpected", self.run_tool("move_file", to="x.txt", **{"from": "notes.txt", "extra": "1"}))
+        self.assertIn("notes.txt", self.paths())
+        # Moving a deployed file stages its old name as a deletion (committed by deploy; see the expected failure below).
+        self.assertIsNone(self.sess.staged["old.txt"])
+        self.assertEqual(self.sess.staged["sub/new.txt"], "moved\n")
+
+    def test_a_file_made_and_moved_in_one_turn_is_committed_under_its_new_name(self):
+        self.sess.write_file("tmp.txt", "t")
+        self.run_tool("move_file", to="final.txt", **{"from": "tmp.txt"})
+        self.sess.commit("Add final")
+        self.assertEqual(self.sess._read("final.txt"), "t")
+        self.assertIsNone(self.sess._read("tmp.txt"))
+
+    def test_a_deployed_file_can_be_deleted_and_committed(self):
+        self.sess.delete_file("old.txt")
+        self.sess.commit("Delete old")
+        self.assertIsNone(self.sess._read("old.txt"))
 
 
 # ------------------------------------------------------------------------------- hardening (v1 review)
@@ -1563,6 +1714,94 @@ class BuilderSettingsTests(AppsRoot, TestCase):
         self.call(icon="🐔")
         a = App.objects.get(pk=self.app.pk)
         self.assertEqual((a.icon, a.description, a.access), ("🐔", "changed by the user meanwhile", "users"))
+
+
+class AiBuildModelTests(AppsRoot, TestCase):
+    """The model picked when an app is built with AI: saved for that app, checked before anything is made."""
+
+    def setUp(self):
+        super().setUp()
+        from notes.models import Setting
+
+        self.c = authed()
+        Setting.objects.update_or_create(key="ai", defaults={"value": {"provider": "ollama", "model": "llama", "base_url": "http://x/v1"}})
+        Setting.objects.update_or_create(key="ai_models", defaults={"value": {"items": [
+            {"provider": "openai", "model": "gpt-5", "base_url": "https://api.openai.com/v1"}]}})
+
+    def create(self, slug, **extra):
+        return self.c.post("/api/apps", {"kind": "ai", "name": slug.title(), "slug": slug, "prompt": "A hen log", **extra},
+                           format="json")
+
+    def give_openai_key(self):
+        from notes.models import Setting
+
+        Setting.objects.update_or_create(key="ai_secret:openai", defaults={"value": {"api_key": "sk-test-12345678"}})
+
+    def test_a_picked_model_becomes_this_apps_model(self):
+        from notes import ai
+
+        self.give_openai_key()
+        r = self.create("hens", model="openai|gpt-5|https://api.openai.com/v1")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual((ai.config("hens")["provider"], ai.config("hens")["model"]), ("openai", "gpt-5"))
+        self.assertFalse(ai.public_config("hens")["inherited"])
+        self.assertEqual(ai.config()["provider"], "ollama")  # the workspace default is unchanged
+        self.assertTrue(BuilderChat.objects.filter(app__slug="hens", status="queued").exists())
+
+    def test_the_model_can_also_be_sent_as_its_parts(self):
+        from notes import ai
+
+        self.give_openai_key()
+        r = self.create("hens", model={"provider": "openai", "model": "gpt-5", "base_url": "https://api.openai.com/v1"})
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(ai.config("hens")["model"], "gpt-5")
+
+    def test_the_default_model_is_inherited_and_nothing_is_saved(self):
+        from notes import ai
+        from notes.models import Setting
+
+        r = self.create("hens", model="ollama|llama|http://x/v1")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertTrue(ai.public_config("hens")["inherited"])
+        self.assertFalse(Setting.objects.filter(key="app:hens:ai").exists())
+
+    def test_no_model_sent_keeps_the_workspace_default(self):
+        from notes import ai
+
+        r = self.create("hens")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertTrue(ai.public_config("hens")["inherited"])
+
+    def test_a_model_without_its_key_is_refused_before_anything_is_made(self):
+        with mock.patch.object(api.g, "create") as g_create:
+            r = self.create("hens", model="openai|gpt-5|https://api.openai.com/v1")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("needs an API key", r.json()["detail"])
+        self.assertFalse(App.objects.filter(slug="hens").exists())
+        g_create.assert_not_called()
+
+    def test_a_model_that_is_not_saved_is_refused(self):
+        with mock.patch.object(api.g, "create") as g_create:
+            r = self.create("hens", model="anthropic|claude-made-up|")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("saved models", r.json()["detail"])
+        self.assertFalse(App.objects.filter(slug="hens").exists())
+        g_create.assert_not_called()
+
+    def test_a_ready_model_works_when_the_default_has_no_key(self):
+        from notes import ai
+        from notes.models import Setting
+
+        Setting.objects.update_or_create(key="ai", defaults={"value": {"provider": "openai", "model": "gpt-5", "base_url": "https://api.openai.com/v1"}})
+        Setting.objects.update_or_create(key="ai_models", defaults={"value": {"items": [
+            {"provider": "ollama", "model": "llama", "base_url": "http://x/v1"}]}})
+        r = self.create("hens", model="ollama|llama|http://x/v1")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(ai.config("hens")["provider"], "ollama")
+        # With no model sent, the default has no key, so the app is refused as before.
+        r = self.create("hens2")
+        self.assertEqual(r.status_code, 409)
+        self.assertFalse(App.objects.filter(slug="hens2").exists())
 
 
 class TemplateSecretTests(SimpleTestCase):

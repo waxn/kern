@@ -10,8 +10,10 @@ turn ends), as an ordinary commit on the app's branch: every change is in the re
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import json
 import logging
+import re
 import time
 
 from django.db import close_old_connections, connections
@@ -31,6 +33,12 @@ CONCURRENT = 2
 MAX_HISTORY_BYTES = 1_500_000
 DEPLOY_WAIT = deploy.BUILD_TIMEOUT + 120
 MAX_TOOL_RESULT = 20_000  # characters of a database answer handed to the model
+READ_MAX_CHARS = 200_000  # a file longer than this is read in numbered parts (read_file)
+SEARCH_MAX_MATCHES = 100  # search_files stops after this many lines
+SEARCH_MAX_CHARS = 20_000  # and after this many characters of answer
+SEARCH_FILE_MAX = 200_000  # bytes: bigger files are not searched
+SEARCH_LINE_MAX = 2_000  # characters of a line that are matched (bounds what a regular expression can cost)
+BATCH_MAX_FILES = 20  # write_files: most files in one call
 
 SYSTEM = """You build and maintain one small web app that runs on the user's own server, inside Kern
 (their self-hosted workspace). You work on the app's files through the tools, deploy it, and check that
@@ -65,8 +73,11 @@ How apps run on Kern:
   tell the user which public path to add in the app's Settings (Public paths).
 
 How to work:
-- Look before you change: list_files, then read what you need.
-- Write complete files with write_file, or make small exact changes with edit_file.
+- Look before you change: list_files to see the files, search_files to find where something is, then
+  read_file. A big file comes in numbered parts (start_line, end_line); the numbers are not part of the file.
+- Write complete files with write_file (several at once with write_files), or make small exact changes with
+  edit_file (its text must match exactly once, or set replace_all to change every occurrence). Rename or move
+  a file with move_file. None of this is live until you deploy.
 - After changing files, call deploy. Read its result: if the build or start failed, fix the cause and
   deploy again. When it is live, try it with http_request (e.g. GET / and the API routes) and look at
   read_logs for errors.
@@ -89,10 +100,31 @@ def tool(name, description, props, required=()):
 S = {"type": "string"}
 TOOLS = [
     tool("list_files", "List the app's files (with changes not deployed yet).", {}),
-    tool("read_file", "Read one file of the app.", {"path": S}, ["path"]),
+    tool("search_files", "Search the text of the app's files (deployed and not yet deployed) for a regular expression, "
+                         "like grep. Returns path:line: text. Stops after 100 matches: narrow the pattern or path_glob then.",
+         {"pattern": {"type": "string", "description": "A regular expression (plain words work too)."},
+          "path_glob": {"type": "string", "description": "Only files whose path matches, e.g. \"*.py\" or \"static/*\"."}},
+         ["pattern"]),
+    tool("read_file", "Read one file of the app. A small file comes whole. For a big file, or with start_line/end_line, "
+                      "the lines come numbered: the numbers are not part of the file, so never copy them into edit_file "
+                      "or write_file. A read that is cut off says which start_line to ask for next.",
+         {"path": S, "start_line": {"type": "integer", "description": "First line to show (1 is the first line)."},
+          "end_line": {"type": "integer", "description": "Last line to show, inclusive. Default: to the end."}}, ["path"]),
     tool("write_file", "Create or replace a whole file.", {"path": S, "content": S}, ["path", "content"]),
-    tool("edit_file", "Replace an exact piece of text in a file (it must occur exactly once).",
-         {"path": S, "old": S, "new": S}, ["path", "old", "new"]),
+    tool("write_files", "Create or replace several whole files in one step. All of them are checked first: if one is "
+                        "wrong, none is saved.",
+         {"files": {"type": "array", "maxItems": BATCH_MAX_FILES, "description": "The files to write.",
+                    "items": {"type": "object", "properties": {"path": S, "content": S},
+                              "required": ["path", "content"], "additionalProperties": False}}}, ["files"]),
+    tool("edit_file", "Replace an exact piece of text in a file. The text must occur exactly once, unless replace_all "
+                      "is true, which changes every occurrence (e.g. to rename something everywhere).",
+         {"path": S, "old": S, "new": S,
+          "replace_all": {"type": "boolean", "description": "Change every occurrence instead of exactly one. Default false."}},
+         ["path", "old", "new"]),
+    tool("move_file", "Rename or move one file of the app; its content moves with it. The old path is removed. "
+                      "Not live until you deploy.",
+         {"from": {"type": "string", "description": "The file's current path."}, "to": {"type": "string", "description": "The new path."}},
+         ["from", "to"]),
     tool("delete_file", "Delete a file.", {"path": S}, ["path"]),
     tool("deploy", "Commit the changes made so far and deploy the app. Waits until it is live or has failed; "
                    "returns the result with the end of the build log and the app log.",
@@ -117,6 +149,26 @@ TOOLS = [
                             "Only when the app needs it or the user asks.",
          {"description": S, "icon": S, "public_paths": {"type": "array", "items": S}}),
 ]
+
+
+def _line_arg(value, default: int, name: str) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a whole number of lines.")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a whole number of lines, not {value!r}.") from None
+
+
+def _lines_of(text: str, needle: str, limit: int = 10) -> list[int]:
+    """The line numbers where ``needle`` starts, the same non-overlapping matches str.count counts."""
+    out, i = [], text.find(needle)
+    while i != -1 and len(out) < limit:
+        out.append(text.count("\n", 0, i) + 1)
+        i = text.find(needle, i + len(needle))
+    return out
 
 
 class Stop(Exception):
@@ -156,19 +208,43 @@ class Session:
         except source.SourceError:
             return gd, None
 
+    def _reader(self):
+        """A function giving one file's text (the staged version, else the deployed one). The repository is
+        resolved once, so reading many files (search_files) does not ask git again for each."""
+        gd, sha = self._head()
+
+        def read(rel: str) -> str | None:
+            if rel in self.staged:
+                return self.staged[rel]
+            if not sha:
+                return None
+            blob = source.read_file(self.app, gd, sha, rel)
+            return None if blob is None else blob.decode("utf-8", errors="replace")
+
+        return read
+
     def _read(self, rel: str) -> str | None:
-        rel = source.clean_rel(rel)
+        return self._reader()(source.clean_rel(rel))
+
+    def _read_text(self, rel: str) -> str | None:
+        """Like _read, but a deployed file that is not UTF-8 text is refused, not copied with its bytes changed."""
         if rel in self.staged:
             return self.staged[rel]
         gd, sha = self._head()
-        if not sha:
+        blob = source.read_file(self.app, gd, sha, rel) if sha else None
+        if blob is None:
             return None
-        blob = source.read_file(self.app, gd, sha, rel)
-        return None if blob is None else blob.decode("utf-8", errors="replace")
+        try:
+            return blob.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ValueError(f"{rel} is not a text file, so it can't be moved with this tool.")
 
-    # ----------------------------------------------------------------- tools
+    def _in_head(self, rel: str) -> bool:
+        gd, sha = self._head()
+        return bool(sha) and source.read_file(self.app, gd, sha, rel) is not None
 
-    def list_files(self):
+    def _sizes(self) -> dict[str, int]:
+        """Every file the app has now (deployed, and the changes not deployed yet) with its size in bytes."""
         gd, sha = self._head()
         files = {f["path"]: f["size"] for f in (source.list_files(self.app, gd, sha) if sha else [])}
         for p, c in self.staged.items():
@@ -176,19 +252,94 @@ class Session:
                 files.pop(p, None)
             else:
                 files[p] = len(c.encode())
+        return files
+
+    # ----------------------------------------------------------------- tools
+
+    def list_files(self):
+        files = self._sizes()
         self.act("Looked at the files", f"{len(files)} files")
         if not files:
             return "The app has no files yet."
         return "\n".join(f"{p}  ({n} bytes){'  [changed]' if p in self.staged else ''}" for p, n in sorted(files.items()))
 
-    def read_file(self, path):
+    def search_files(self, pattern, path_glob=None):
+        if not isinstance(pattern, str) or not pattern:
+            return json.dumps({"error": "Give the text or regular expression to search for."})
+        try:
+            rx = re.compile(pattern)
+        except re.error as e:
+            return json.dumps({"error": f"That is not a valid regular expression ({e}). Use plain words or escape the "
+                                        "special characters."})
+        sizes = self._sizes()
+        paths = sorted(sizes)
+        if path_glob:
+            paths = [p for p in paths if fnmatch.fnmatchcase(p, str(path_glob))]
+        read = self._reader()
+        rows, chars, searched, stopped = [], 0, 0, False
+        for p in paths:
+            if sizes[p] > SEARCH_FILE_MAX:
+                continue
+            text = read(p)
+            if text is None or "\0" in text:  # not there, or not text
+                continue
+            searched += 1
+            for n, line in enumerate(text.splitlines(), 1):
+                if not rx.search(line[:SEARCH_LINE_MAX]):
+                    continue
+                shown = line.strip()
+                row = f"{p}:{n}: {shown[:300]}{' …' if len(shown) > 300 else ''}"
+                if len(rows) >= SEARCH_MAX_MATCHES or chars + len(row) > SEARCH_MAX_CHARS:
+                    stopped = True
+                    break
+                rows.append(row)
+                chars += len(row) + 1
+            if stopped:
+                break
+        self.act("Searched the files", f"{pattern} ({len(rows)} lines)")
+        if not rows:
+            return f"No line matches {pattern!r} in {searched} text files."
+        out = "\n".join(rows)
+        if stopped:
+            out += (f"\n…(stopped after {len(rows)} lines: there are more. Narrow the pattern or path_glob "
+                    "to see the rest.)")
+        return out
+
+    def read_file(self, path, start_line=None, end_line=None):
         c = self._read(path)
         if c is None:
             return json.dumps({"error": f"{path} does not exist."})
-        self.act("Read", path)
-        if len(c) > 200_000:
-            return c[:200_000] + "\n…(cut off: the file is longer)"
-        return c
+        rel = source.clean_rel(path)
+        if start_line is None and end_line is None and len(c) <= READ_MAX_CHARS:
+            self.act("Read", rel)
+            return c
+        lines = c.splitlines()
+        if not lines:
+            self.act("Read", rel)
+            return f"{rel} is empty."
+        total = len(lines)
+        first = _line_arg(start_line, 1, "start_line")
+        last = min(_line_arg(end_line, total, "end_line"), total)
+        if first < 1:
+            raise ValueError("start_line must be 1 or more.")
+        if first > total:
+            raise ValueError(f"start_line {first} is past the end: {rel} has {total} lines.")
+        if last < first:
+            raise ValueError("end_line must be the same as or after start_line.")
+        self.act("Read", f"{rel} (lines {first}-{last})")
+        shown, used, out = first - 1, 0, []
+        for n in range(first, last + 1):
+            row = f"{n:>6}  {lines[n - 1][:READ_MAX_CHARS]}"
+            if out and used + len(row) > READ_MAX_CHARS:
+                break
+            out.append(row)
+            used += len(row) + 1
+            shown = n
+        text = f"{rel}: lines {first}-{shown} of {total} (the line numbers are not part of the file)\n" + "\n".join(out)
+        if shown < last:
+            text += (f"\n…(cut off after line {shown} of {total}. Read the rest with read_file start_line={shown + 1}"
+                     f"{'' if last == total else f' and end_line={last}'}.)")
+        return text
 
     def write_file(self, path, content):
         rel = source.clean_rel(path)
@@ -199,18 +350,75 @@ class Session:
         self.act("Edited" if existed else "Created", rel)
         return f"Saved {rel} ({len(content.encode())} bytes). Not live until you deploy."
 
-    def edit_file(self, path, old, new):
+    def edit_file(self, path, old, new, replace_all=False):
         rel = source.clean_rel(path)
         c = self._read(rel)
         if c is None:
             return json.dumps({"error": f"{rel} does not exist."})
+        if not isinstance(old, str) or not old:
+            return json.dumps({"error": "old must be the exact text to replace; it can't be empty."})
+        if not isinstance(new, str):
+            return json.dumps({"error": "new must be text."})
+        every = replace_all is True or (isinstance(replace_all, str) and replace_all.strip().lower() == "true")
         n = c.count(old)
-        if n != 1:
-            return json.dumps({"error": f"The text to replace occurs {n} times in {rel}; it must occur exactly once. "
-                                        "Include more surrounding lines."})
-        self.staged[rel] = c.replace(old, new, 1)
-        self.act("Edited", rel)
-        return f"Edited {rel}. Not live until you deploy."
+        if n == 0:
+            return json.dumps({"error": f"The text to replace was not found in {rel}. It must match exactly, spaces and "
+                                        "line breaks included: read those lines again (read_file with start_line and end_line)."})
+        if n > 1 and not every:
+            where = _lines_of(c, old)
+            return json.dumps({"error": f"The text to replace occurs {n} times in {rel} (line"
+                                        f"{'s' if len(where) > 1 else ''} {', '.join(map(str, where))}"
+                                        f"{' and more' if n > len(where) else ''}); it must occur exactly once. "
+                                        "Include more surrounding lines, or set replace_all to true to change all of them."})
+        self.staged[rel] = c.replace(old, new) if every else c.replace(old, new, 1)
+        self.act("Edited", rel if n == 1 else f"{rel} ({n} places)")
+        return f"Edited {rel}" + (f" ({n} places)" if every and n > 1 else "") + ". Not live until you deploy."
+
+    def write_files(self, files):
+        """Every file is checked before any is staged: one wrong item saves nothing."""
+        if not isinstance(files, list) or not files:
+            return json.dumps({"error": "files must be a list of {path, content} objects, with at least one file."})
+        if len(files) > BATCH_MAX_FILES:
+            return json.dumps({"error": f"At most {BATCH_MAX_FILES} files per call. Nothing was saved; write the rest in another call."})
+        batch: dict[str, str] = {}
+        for i, f in enumerate(files, 1):
+            if (not isinstance(f, dict) or set(f) != {"path", "content"} or not isinstance(f["path"], str)
+                    or not isinstance(f["content"], str)):
+                return json.dumps({"error": f"File {i} must be an object with exactly a text path and a text content. "
+                                            "Nothing was saved."})
+            try:
+                rel = source.clean_rel(f["path"])
+            except source.SourceError as e:
+                return json.dumps({"error": f"File {i}: {e} Nothing was saved."})
+            if rel in batch:
+                return json.dumps({"error": f"{rel} is in the list twice. Nothing was saved."})
+            batch[rel] = f["content"]
+        self.staged.update(batch)
+        self.act("Wrote files", f"{len(batch)}: " + ", ".join(batch))
+        return f"Saved {len(batch)} files: {', '.join(batch)}. Not live until you deploy."
+
+    def move_file(self, to, **args):
+        """``from`` is a word of Python's, so it arrives as a keyword argument of its own."""
+        old_path = args.pop("from", None)
+        if args:
+            raise TypeError(f"unexpected arguments: {', '.join(args)}")
+        if not isinstance(old_path, str) or not isinstance(to, str):
+            return json.dumps({"error": "Give the current path as from and the new path as to."})
+        old, new = source.clean_rel(old_path), source.clean_rel(to)
+        if old == new:
+            return json.dumps({"error": f"{old} is already called that."})
+        text = self._read_text(old)
+        if text is None:
+            return json.dumps({"error": f"{old} does not exist."})
+        if self._read(new) is not None:
+            return json.dumps({"error": f"{new} already exists. Delete it first, or choose another path."})
+        if self._in_head(old):
+            self.staged[old] = None  # removed when deployed
+        else:
+            self.staged.pop(old, None)  # only ever in this turn's changes: just forget it
+        self.staged[new] = text
+        self.act("Moved", f"{old} → {new}")
+        return f"Moved {old} to {new}. Not live until you deploy."
 
     def delete_file(self, path):
         rel = source.clean_rel(path)
