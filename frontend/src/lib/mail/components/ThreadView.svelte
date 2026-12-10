@@ -39,6 +39,20 @@
     expanded = s;
   });
 
+  // A message that arrives while the conversation is open opens too, so you see it land.
+  let knownIds = new Set();
+  let knownFor = null;
+  $effect(() => {
+    if (!t || !msgs.length) return;
+    const first = knownFor !== t.id;  // just opened: the effect above decides what is open
+    const fresh = first ? [] : msgs.filter((m) => !knownIds.has(m.id));
+    knownFor = t.id;
+    knownIds = new Set(msgs.map((m) => m.id));
+    if (first || !fresh.length) return;
+    const add = fresh.filter((m) => !m.seen || m === msgs[msgs.length - 1]);
+    if (add.length) expanded = new Set([...expanded, ...add.map((m) => m.id)]);
+  });
+
   // Collapse the middle of very long threads.
   let showAll = $state(false);
   $effect(() => {

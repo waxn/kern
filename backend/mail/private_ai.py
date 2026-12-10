@@ -104,6 +104,7 @@ def settings_json(*, check: bool = False) -> dict:
         "hasKey": bool(_api_key(c)),
         "timeout": int(c.get("timeout") or DEFAULT_TIMEOUT),
         "sortMail": bool(c.get("sort_mail", True)),
+        "weeklyRecap": bool(c.get("weekly_recap", True)),
         "maxTokens": int(c.get("max_tokens") or DEFAULT_TOKENS),
         "guidance": c.get("guidance", ""),
         "learned": list(c.get("learned") or []),
@@ -197,6 +198,8 @@ def configure(data: dict) -> dict:
         c["guidance"] = str(data["guidance"] or "").strip()[:GUIDANCE_CHARS]
     if "sortMail" in data:
         c["sort_mail"] = bool(data["sortMail"])
+    if "weeklyRecap" in data:
+        c["weekly_recap"] = bool(data["weeklyRecap"])
     if "forgetLearned" in data:  # remove one rule learned from feedback, by its exact line
         line = str(data["forgetLearned"] or "")
         c["learned"] = [x for x in (c.get("learned") or []) if x != line]

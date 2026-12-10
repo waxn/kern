@@ -162,7 +162,15 @@
       privBusy = false;
     }
   }
-  const ACT = { junk: 'Junk', inbox: 'Inbox', unclear: 'No clear answer', offline: 'Offline', skipped: 'Skipped', feedback: 'Your feedback' };
+  async function sendRecap() {
+    try {
+      await api.post('/private-ai/recap');
+      ui.toast('Writing your recap. It lands in the Inbox when the private model has read the week; see Recent activity if it never does.');
+    } catch (e) {
+      ui.toast(e.message);
+    }
+  }
+  const ACT = { recap: 'Weekly recap', recap_failed: 'Recap failed', junk: 'Junk', inbox: 'Inbox', unclear: 'No clear answer', offline: 'Offline', skipped: 'Skipped', feedback: 'Your feedback' };
   function actTime(iso) {
     const d = new Date(iso);
     return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -460,6 +468,9 @@
       {#if priv?.configured}
         <div class="item"><div><b>Sort incoming mail</b><span>New mail is shown to the private model, which decides Inbox or Junk. People you've written to are never judged.</span></div>
           <input type="checkbox" checked={priv.sortMail} onchange={(e) => savePrivate({ sortMail: e.currentTarget.checked })} /></div>
+        <div class="item"><div><b>Weekly recap</b><span>Every Monday morning an email lands in your Inbox: what the week's mail was about, what may need you, and the few Junk mails worth a glance. Written by the private model; nothing leaves your machine.</span></div>
+          <div class="row"><button class="btn" onclick={sendRecap} title="Write this week's recap now">Send one now</button>
+            <input type="checkbox" checked={priv.weeklyRecap} onchange={(e) => savePrivate({ weeklyRecap: e.currentTarget.checked })} /></div></div>
         {#if priv.provider === 'openrouter' || priv.spend?.calls}
           <div class="item col usage">
             <div><b>Usage{priv.provider === 'openrouter' ? ' on OpenRouter' : ''}</b>

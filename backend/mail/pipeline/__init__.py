@@ -82,6 +82,12 @@ def load_stages() -> list[Stage]:
 
 def run_pipeline(message, parsed, *, initial: bool = False, only: set[str] | None = None,
                  force: bool = False) -> None:
+    from ..digest import is_recap
+
+    if is_recap(message.from_addr):  # Kern's own weekly recap: no filter, sorter or contact list sees it
+        message.pipeline = {st.name: st.version for st in load_stages()}
+        message.save(update_fields=["pipeline"])
+        return
     ctx = Context(message=message, parsed=parsed, initial=initial)
     done = dict(message.pipeline or {})
     for stage in load_stages():

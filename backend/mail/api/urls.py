@@ -40,6 +40,7 @@ urlpatterns = [
     path("snoozes", views.snoozes),
     path("private-ai", views.private_ai_view),
     path("private-ai/test", views.private_ai_test),
+    path("private-ai/recap", views.private_ai_recap),
     path("packages", views.packages_list),
     path("packages/<int:pk>", views.package_action),
     path("followups", views.followup_list),

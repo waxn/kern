@@ -23,8 +23,10 @@ SYSTEM_FLAGS = {"\\seen", "\\flagged", "\\answered", "\\draft", "\\deleted", "\\
 def _already_handled(pm, flags: list[str]) -> bool:
     """Mail Kern has dealt with before is not judged again: a move back from Junk arrives as a new UID,
     often already read or answered, and a Message-ID already stored is the same mail."""
-    if {f.lower() for f in flags} & {"\\seen", "\\flagged", "\\answered"}:
-        return True
+    from .digest import is_recap
+
+    if is_recap(pm.from_addr) or {f.lower() for f in flags} & {"\\seen", "\\flagged", "\\answered"}:
+        return True  # (the weekly recap is Kern's own mail: never judged)
     return bool(pm.message_id) and Message.objects.filter(message_key=pm.message_id[:998]).exists()
 
 
