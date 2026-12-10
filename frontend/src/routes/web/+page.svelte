@@ -129,7 +129,7 @@
 		detail = d;
 		title = d.title; author = d.author; description = d.description; notes = d.notes;
 		clearInterval(poll);
-		if (d.video_status === 'downloading') poll = setInterval(refresh, 1000);
+		if (d.video_status === 'downloading') poll = setInterval(() => document.visibilityState === 'visible' && refresh(), 1000);
 	}
 
 	async function refresh() {
@@ -268,7 +268,7 @@
 			const d = await api.post<Detail>(`/web/${detail.id}/download-video`, { video_format: detail.video_format, video_quality: detail.video_quality });
 			detail = { ...detail, video_status: d.video_status, error_message: null };
 			clearInterval(poll);
-			poll = setInterval(refresh, 1000);
+			poll = setInterval(() => document.visibilityState === 'visible' && refresh(), 1000);
 		} catch (e) {
 			ui.error(e);
 		}

@@ -43,7 +43,8 @@
 	// While a crawl runs, keep the list and the progress current.
 	$effect(() => {
 		clearInterval(poll);
-		if (crawl.status === 'running') poll = setInterval(() => load(true), 2000);
+		// Hidden tab: skip the poll; the next tick after it is shown again brings the list up to date.
+		if (crawl.status === 'running') poll = setInterval(() => document.visibilityState === 'visible' && load(true), 2000);
 		return () => clearInterval(poll);
 	});
 

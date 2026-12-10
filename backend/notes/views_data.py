@@ -10,7 +10,7 @@ import zipfile
 from django.conf import settings
 from django.db import transaction
 from kern import tenancy
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.utils import timezone
 from rest_framework.decorators import api_view, parser_classes
@@ -154,8 +154,12 @@ def file_detail(request, file_id):
 
 
 def folder_json(f: FileFolder) -> dict:
+    # The list annotates both counts (file_folders); a single folder counts them itself.
+    files = getattr(f, "n_files", None)
+    folders = getattr(f, "n_folders", None)
     return {"id": str(f.id), "name": f.name, "parent": str(f.parent_id) if f.parent_id else None,
-            "files": f.files.count(), "folders": f.children.count()}
+            "files": f.files.count() if files is None else files,
+            "folders": f.children.count() if folders is None else folders}
 
 
 @api_view(["GET", "POST"])
@@ -170,7 +174,9 @@ def file_folders(request):
         if pid and parent is None:
             return bad("That folder doesn't exist.")
         return Response(folder_json(FileFolder.objects.create(name=name, parent=parent)), status=201)
-    return Response([folder_json(f) for f in FileFolder.objects.order_by("name")])
+    folders = FileFolder.objects.annotate(
+        n_files=Count("files", distinct=True), n_folders=Count("children", distinct=True)).order_by("name")
+    return Response([folder_json(f) for f in folders])
 
 
 @api_view(["PATCH", "DELETE"])
