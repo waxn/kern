@@ -37,10 +37,7 @@ x-kern-ci-env: &kern-ci-env
 
 services:
   backend:
-    build:
-      context: ./backend
-      args:
-        PARCEL_SCRAPER_VERSION: ${PARCEL_SCRAPER_VERSION:-0.1225.0}
+    build: ./backend
     restart: unless-stopped
     environment:
       <<: [*kern-env, *kern-ci-env]
@@ -73,10 +70,7 @@ services:
   # Keeps every connected mailbox in sync (Settings → Mail): IMAP IDLE for new mail,
   # periodic folder checks, and sending. Same image as the backend, its own process.
   mail:
-    build:
-      context: ./backend
-      args:
-        PARCEL_SCRAPER_VERSION: ${PARCEL_SCRAPER_VERSION:-0.1225.0}
+    build: ./backend
     command: ["mail-worker"]
     restart: unless-stopped
     depends_on:
@@ -86,9 +80,6 @@ services:
       <<: *kern-env
       # Restart the mail worker this often (seconds) to pick up DNS changes; 0 = never.
       KERN_MAIL_DNS_RESTART_SECONDS: ${KERN_MAIL_DNS_RESTART_SECONDS:-600}
-      # The free browser service (below) that lets package tracking read USPS, FedEx and other carriers
-      # that turn plain requests away. Set FLARESOLVERR_URL= (empty) in .env to not use it.
-      FLARESOLVERR_URL: ${FLARESOLVERR_URL-http://trawl:8191}
     volumes:
       - kern_data:/data
     extra_hosts:
@@ -96,23 +87,11 @@ services:
       # (also needs Settings → Server → "Mail servers on the local network").
       - "host.docker.internal:host-gateway"
 
-  # A real browser the package tracker (mail/trackers/scraper.py) borrows for carriers that only answer
-  # browsers (USPS, FedEx, ...). Free and open source (FlareSolverr); nothing is exposed outside the
-  # compose network. Don't track packages live? Remove this service and the FLARESOLVERR_URL line above.
-  trawl:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
-    restart: unless-stopped
-    environment:
-      LOG_LEVEL: warning
-
   # Runs your apps (Apps in the sidebar, docs/apps.md): every app is a process in this one container,
   # under a user of its own, served at http://<this machine>:8420/<app path>/ through the web container.
   # Also runs builds and the AI app builder. Don't want apps? Remove this service.
   apps:
-    build:
-      context: ./backend
-      args:
-        PARCEL_SCRAPER_VERSION: ${PARCEL_SCRAPER_VERSION:-0.1225.0}
+    build: ./backend
     command: ["apps-worker"]
     # A real PID 1 reaps the app processes the worker stops; without it they pile up as zombies
     # and count against each app's process limit (KERN_APPS_MAX_PROCS).

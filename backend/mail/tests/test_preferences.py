@@ -35,7 +35,7 @@ def test_from_name_and_undo_used_when_sending(db, settings):
 
 
 def test_saving_a_preference_keeps_other_settings_in_the_row(api, monkeypatch):
-    """Preferences.data also holds the private model, tracking and geo settings."""
+    """Preferences.data also holds the private model settings."""
     from mail import private_ai
 
     monkeypatch.setattr(private_ai, "_request", lambda *a, **k: (_ for _ in ()).throw(private_ai.PrivateAIError("off")))

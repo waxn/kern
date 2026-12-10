@@ -432,15 +432,13 @@ class Shipment(models.Model):
     message_keys = models.JSONField(default=list)
     thread = models.ForeignKey(Thread, on_delete=models.SET_NULL, null=True, blank=True, related_name="shipments")
     hidden = models.BooleanField(default=False)
-    # Live tracking (mail/tracking.py): the carrier's latest scans.
-    live = models.BooleanField(default=False)
-    live_events = models.JSONField(default=list)
-    location = models.CharField(max_length=120, blank=True, default="")
-    # For the map: {"origin": str, "destination": str, "points": [[lat, lon, place], ...]} oldest first.
-    route = models.JSONField(default=dict)
-    checked_at = models.DateTimeField(null=True, blank=True)
-    # Why the last live lookup found nothing ("UPS only answers a browser…"); "" when it worked.
-    track_note = models.CharField(max_length=300, blank=True, default="")
+    # Legacy, unused: live tracking was removed. These columns stay (no migration); nothing reads or writes them.
+    live = models.BooleanField(default=False)  # unused (legacy)
+    live_events = models.JSONField(default=list)  # unused (legacy)
+    location = models.CharField(max_length=120, blank=True, default="")  # unused (legacy)
+    route = models.JSONField(default=dict)  # unused (legacy)
+    checked_at = models.DateTimeField(null=True, blank=True)  # unused (legacy)
+    track_note = models.CharField(max_length=300, blank=True, default="")  # unused (legacy)
     first_seen = models.DateTimeField(auto_now_add=True)
     updated = models.DateTimeField(auto_now=True)
 
@@ -526,7 +524,7 @@ class MailIdentity(models.Model):
 
 
 class GeoPlace(models.Model):
-    """A scan location ("Malmö, Sweden") and where it is, so each place is looked up once."""
+    """Legacy, unused: the map's place cache from the removed live package tracking. Table kept (no migration)."""
 
     name = models.CharField(max_length=200, unique=True)
     lat = models.FloatField(null=True)

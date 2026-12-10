@@ -1063,16 +1063,13 @@ def shipment_json(s, assumed: bool = False) -> dict:
         "expected": s.expected.isoformat() if s.expected else None, "expectedText": s.expected_text,
         "merchant": s.merchant, "subject": s.subject, "trackUrl": packages.track_url(s.carrier, s.number),
         "threadId": tid, "hidden": s.hidden,
-        "live": s.live, "location": s.location, "checkedAt": iso(s.checked_at), "events": (s.live_events or [])[:12],
-        "route": s.route or {},
-        "trackNote": s.track_note,
     }
 
 
 def _settled(s, now) -> bool:
-    """No live tracking and no news long after it was due: it almost certainly arrived
-    (shops rarely email "delivered"). Shown as probably delivered instead of on the way."""
-    if s.live or s.status in ("delivered", "exception", "ready_for_pickup"):
+    """No news long after it was due: it almost certainly arrived (shops rarely email
+    "delivered"). Shown as probably delivered instead of on the way."""
+    if s.status in ("delivered", "exception", "ready_for_pickup"):
         return False
     quiet = lambda days: bool(s.status_at) and s.status_at < now - timedelta(days=days)  # noqa: E731
     if s.status == "out_for_delivery":
@@ -1103,30 +1100,8 @@ def package_buckets(now=None) -> tuple[list, list]:
 
 @api()
 def packages_list(request):
-    from .. import tracking
-
-    from .. import geo
-
     active, done = package_buckets()
-    return {"active": active, "delivered": done, "tracking": tracking.settings_json(), "map": geo.map_json()}
-
-
-@api(("GET", "POST"))
-def packages_map(request):
-    """The map's tiles: {provider, key?, custom?: {light, dark, attribution}} (mail/geo.py MAP_SOURCES).
-    The older {key} alone switches to MapTiler, or back to OpenStreetMap when empty."""
-    from .. import geo
-
-    if request.method == "POST":
-        data = body(request)
-        try:
-            if "provider" not in data:
-                return geo.set_maptiler_key(str(data.get("key") or ""))
-            return geo.configure_map(str(data["provider"]), data.get("key") if "key" in data else None,
-                                     data.get("custom") if isinstance(data.get("custom"), dict) else None)
-        except ValueError as exc:
-            raise ApiError(str(exc)) from exc
-    return geo.map_json()
+    return {"active": active, "delivered": done}
 
 
 @api(("GET", "POST"))
@@ -1167,43 +1142,12 @@ def private_ai_feedback(request, pk: int):
         raise ApiError(str(exc)) from exc
 
 
-@api(("GET", "POST"))
-def packages_tracking(request):
-    """Live tracking settings: {provider: "parcels"|"trackingmore"|"scraper"|"", key?, country?, limit?,
-    scraper?: {url, fallbacks}}. key "" forgets the stored key, a missing key keeps it."""
-    from .. import tracking
-
-    if request.method == "POST":
-        data = body(request)
-        try:
-            out = tracking.configure(str(data.get("provider") or ""), data.get("key") if "key" in data else None,
-                                     data.get("country") if "country" in data else None,
-                                     int_or_none(data.get("limit")) if data.get("limit") else None,
-                                     data.get("scraper") if isinstance(data.get("scraper"), dict) else None)
-            if out["provider"]:
-                tracking.check_key()  # quick: the service answers (and takes the key); no lookups
-                tracking.kick()  # the mail worker checks every package within seconds
-                out = tracking.settings_json()
-        except tracking.TrackingError as exc:
-            raise ApiError(str(exc)) from exc
-        return out
-    return tracking.settings_json()
-
-
 @api(("POST",))
 def package_action(request, pk: int):
-    from .. import tracking
     from ..models import Shipment
 
     s = Shipment.objects.get(pk=pk)
     action = body(request).get("action")
-    if action == "refresh":
-        try:
-            tracking.refresh([s], force=True)
-        except tracking.TrackingError as exc:
-            raise ApiError(str(exc)) from exc
-        s.refresh_from_db()
-        return shipment_json(s)
     if action == "hide":
         s.hidden = True
     elif action == "unhide":
@@ -1914,20 +1858,3 @@ def mail_stats(request):
     from .. import stats
 
     return stats.compute(int_or_none(request.GET.get("days")) or 90)
-
-
-@api()
-def map_tile(request, theme: str, z: int, x: int, y: int):
-    """Map tiles for the package map, fetched and cached by the server (mail/geo.py)."""
-    from .. import geo
-
-    try:
-        data = geo.tile(theme, z, x, y)
-    except ValueError as exc:
-        raise ApiError(str(exc), 404) from exc
-    except OSError as exc:
-        raise ApiError("The map isn't available right now.", 502) from exc
-    resp = HttpResponse(data, content_type=geo.image_type(data))
-    resp["Cache-Control"] = "private, max-age=604800"
-    resp["X-Content-Type-Options"] = "nosniff"
-    return resp

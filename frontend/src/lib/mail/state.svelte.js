@@ -59,7 +59,7 @@ export async function saveAccountPrefs(changes) {
 // Things scheduled to come back to you: snoozes and "nudge if no reply".
 export const agenda = $state({ snoozes: [], followups: [], loaded: false });
 // Shipments found in shipping emails (mail/packages.py on the server).
-export const parcels = $state({ active: [], delivered: [], tracking: null, map: null, loaded: false });
+export const parcels = $state({ active: [], delivered: [], loaded: false });
 // Messages waiting to be sent later ("send later").
 export const scheduled = $state({ items: [], loaded: false });
 export const ui = $state({
@@ -153,10 +153,8 @@ export async function loadPackages() {
     const r = await api.get('/packages');
     parcels.active = r.active;
     parcels.delivered = r.delivered;
-    parcels.tracking = r.tracking || null;
-    parcels.map = r.map || null;
     parcels.loaded = true;
-    writeCache('packages', { active: r.active, delivered: r.delivered, tracking: r.tracking || null, map: r.map || null });
+    writeCache('packages', { active: r.active, delivered: r.delivered });
   } catch {
     /* non-essential */
   }
@@ -246,7 +244,7 @@ if (typeof window !== 'undefined') {
   const f = readCache('folders');
   if (f) applyFolders(f);
   const p = readCache('packages');
-  if (p) Object.assign(parcels, { active: p.active || [], delivered: p.delivered || [], tracking: p.tracking || null, map: p.map || null });
+  if (p) Object.assign(parcels, { active: p.active || [], delivered: p.delivered || [] });
   const sc = readCache('scheduled');
   if (sc) scheduled.items = sc.items || [];
 }

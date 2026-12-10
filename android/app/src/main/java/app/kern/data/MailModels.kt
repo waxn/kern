@@ -60,9 +60,6 @@ data class MailThread(
 data class MailPackageChip(val status: String = "", val label: String = "")
 
 @Serializable
-data class MailScan(val at: String? = null, val text: String = "", val where: String = "")
-
-@Serializable
 data class MailPackage(
     val id: Long,
     val number: String = "",
@@ -76,34 +73,11 @@ data class MailPackage(
     val subject: String = "",
     val trackUrl: String = "",
     val threadId: Long? = null,
-    val live: Boolean = false,
-    val location: String = "",
-    val events: List<MailScan> = emptyList(),
     val assumed: Boolean = false,
-    val route: MailRoute = MailRoute(),
-    /** Why the last live check found nothing ("UPS only answers a browser…"). */
-    val trackNote: String = "",
 )
 
-/** Where a package has been, oldest first: [lat, lon, place] (backend/mail/geo.py). */
 @Serializable
-data class MailRoute(val origin: String = "", val destination: String = "", val points: List<kotlinx.serialization.json.JsonArray> = emptyList()) {
-    val latLon: List<Pair<Double, Double>> get() = points.mapNotNull { p ->
-        val lat = p.getOrNull(0)?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() }
-        val lon = p.getOrNull(1)?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() }
-        if (lat != null && lon != null) lat to lon else null
-    }
-}
-
-@Serializable
-data class MailTracking(val provider: String = "", val hasKey: Boolean = false, val lastError: String = "")
-
-@Serializable
-data class MailPackages(val active: List<MailPackage> = emptyList(), val delivered: List<MailPackage> = emptyList(), val tracking: MailTracking? = null, val map: MailMapInfo = MailMapInfo())
-
-/** Whose map tiles the server hands out (backend/mail/geo.py) and the credit line to show. */
-@Serializable
-data class MailMapInfo(val provider: String = "osm", val attribution: String = "© OpenStreetMap contributors", val tone: Boolean = true, val version: String = "")
+data class MailPackages(val active: List<MailPackage> = emptyList(), val delivered: List<MailPackage> = emptyList())
 
 @Serializable
 data class MailIdentity(val address: String = "", val name: String = "")
