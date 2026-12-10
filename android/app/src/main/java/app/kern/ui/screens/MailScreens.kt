@@ -497,6 +497,8 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                             }
                             FolderChip("Packages" + if (parcels.isNotEmpty()) " ${parcels.size}" else "", false, onClick = { nav.go("mail/packages") })
                             FolderChip("Contacts", false, onClick = { nav.go("mail/contacts") })
+                            FolderChip("Calendar", false, onClick = { nav.go("mail/calendar") })
+                            FolderChip("Ask AI", false, onClick = { nav.go("mail/ai") })
                         }
                     }
                     if (!searching && view == "inbox") InboxTabs(tab, tabs) { t ->

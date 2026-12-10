@@ -588,3 +588,22 @@ class StatsSeen(models.Model):
     key = models.CharField(max_length=998, unique=True)  # Message.message_key
     day = models.DateField(db_index=True)
     received_at = models.DateTimeField(null=True)  # set for received mail: the parent of a reply
+
+
+class Event(models.Model):
+    """A calendar entry. Each user has their own database, so there is no owner field. A repeating
+    event is one row (recurrence = {freq, interval}); occurrences are worked out when read.
+    message_key is the Message-ID of the mail it came from, so it survives resyncs."""
+
+    title = models.CharField(max_length=300)
+    start = models.DateTimeField(db_index=True)
+    end = models.DateTimeField(null=True, blank=True)
+    all_day = models.BooleanField(default=False)
+    location = models.CharField(max_length=300, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    recurrence = models.JSONField(null=True, blank=True)
+    message_key = models.CharField(max_length=500, blank=True, default="")
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["start", "id"]

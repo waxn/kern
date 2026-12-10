@@ -144,6 +144,18 @@
         </a>
       </li>
       <li>
+        <a href="/mail/calendar" use:navLink onclick={close} class:active={inMail && route.page === 'calendar'}
+           aria-current={inMail && route.page === 'calendar' ? 'page' : undefined}>
+          <Icon name="calendar" size={16} /><span class="name">Calendar</span>
+        </a>
+      </li>
+      <li>
+        <a href="/mail/ai" use:navLink onclick={close} class:active={inMail && route.page === 'ai'}
+           aria-current={inMail && route.page === 'ai' ? 'page' : undefined}>
+          <Icon name="prompt" size={16} /><span class="name">Ask mail</span>
+        </a>
+      </li>
+      <li>
         <a href="/mail/stats" use:navLink onclick={close} class:active={inMail && route.page === 'stats'}
            aria-current={inMail && route.page === 'stats' ? 'page' : undefined}>
           <Icon name="stats" size={16} /><span class="name">Stats</span>

@@ -20,7 +20,7 @@ from .. import brand, contact_photos, contacts as contact_book
 from .. import actions, categorize, followups, imgproxy, labels as labels_mod, parsing, private_ai, risk, sanitize, search, sending, snooze, spam, store
 from ..identity import is_from_me, my_addresses
 from ..models import (
-    Attachment, BlockRule, ContactPhoto, Correspondent, Draft, DraftStatus, Folder, FolderRole, Label, Message,
+    Attachment, BlockRule, ContactPhoto, Correspondent, Draft, DraftStatus, Event, Folder, FolderRole, Label, Message,
     MailIdentity, OpStatus, OutboxOp, Thread, ThreadFolder, TrustedImageSender, Upload, WorkerStatus,
 )
 from .util import ApiError, api, body, ids_of, int_or_none, iso
@@ -1936,3 +1936,56 @@ def map_tile(request, theme: str, z: int, x: int, y: int):
     resp["Cache-Control"] = "private, max-age=604800"
     resp["X-Content-Type-Options"] = "nosniff"
     return resp
+
+
+# --- calendar -----------------------------------------------------------------
+
+@api(("GET", "POST"))
+def events(request):
+    from .. import calendar_events as ev
+
+    if request.method == "POST":
+        try:
+            e = ev.apply(Event(start=timezone.now()), {"title": "", **body(request)})
+        except ev.EventError as err:
+            raise ApiError(str(err)) from None
+        e.save()
+        return ev._json(e, e.start)
+    try:
+        lo = ev._dt(request.GET.get("from", ""), "from")
+        hi = ev._dt(request.GET.get("to", ""), "to")
+    except ev.EventError as err:
+        raise ApiError(str(err)) from None
+    if hi <= lo or hi - lo > timedelta(days=100):
+        raise ApiError("Ask for at most about three months at a time.")
+    return ev.between(lo, hi)
+
+
+@api(("PATCH", "DELETE"))
+def event_detail(request, pk: int):
+    from .. import calendar_events as ev
+
+    e = Event.objects.get(pk=pk)
+    if request.method == "DELETE":
+        e.delete()
+        return {"ok": True}
+    try:
+        ev.apply(e, body(request))
+    except ev.EventError as err:
+        raise ApiError(str(err)) from None
+    e.save()
+    return ev._json(e, e.start)
+
+
+# --- private mail chat --------------------------------------------------------
+
+@api(("POST",))
+def ai_chat(request):
+    from .. import ai_chat as chat
+
+    try:
+        return chat.run(body(request).get("messages"))
+    except chat.Busy:
+        raise ApiError("The private model is busy. Try again in a moment.", status=409, code="busy") from None
+    except chat.ChatError as err:
+        raise ApiError(str(err), status=err.status) from None

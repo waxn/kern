@@ -65,6 +65,8 @@ import app.kern.ui.components.KButton
 import app.kern.ui.components.KTopBar
 import app.kern.ui.components.LocalSnack
 import app.kern.ui.components.Snack
+import app.kern.ui.screens.AiChatScreen
+import app.kern.ui.screens.CalendarScreen
 import app.kern.ui.screens.ChatScreen
 import app.kern.ui.screens.LoginScreen
 import app.kern.ui.screens.MailComposeScreen
@@ -173,6 +175,8 @@ private fun MailSignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host:
             composable("mail/packages") { MailPackagesScreen(ws, n) }
             composable("mail/contacts") { MailContactsScreen(ws, n) }
             composable("mail/contact/{id}") { MailContactScreen(ws, n, it.arguments?.getString("id")?.toLongOrNull() ?: return@composable) }
+            composable("mail/ai") { AiChatScreen(ws, n) }
+            composable("mail/calendar") { CalendarScreen(ws, n) }
             composable("mail/compose?msg={msg}&mode={mode}&draft={draft}&to={to}", arguments = listOf(
                 navArgument("msg") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("mode") { type = NavType.StringType; nullable = true; defaultValue = null },

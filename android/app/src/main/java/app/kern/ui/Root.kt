@@ -246,6 +246,8 @@ private fun SignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host: Sna
             composable("mail/packages") { app.kern.ui.screens.MailPackagesScreen(ws, n) }
             composable("mail/contacts") { app.kern.ui.screens.MailContactsScreen(ws, n) }
             composable("mail/contact/{id}") { app.kern.ui.screens.MailContactScreen(ws, n, it.arguments?.getString("id")?.toLongOrNull() ?: return@composable) }
+            composable("mail/ai") { app.kern.ui.screens.AiChatScreen(ws, n) }
+            composable("mail/calendar") { app.kern.ui.screens.CalendarScreen(ws, n) }
             composable("mail/compose?msg={msg}&mode={mode}&draft={draft}&to={to}", arguments = listOf(
                 navArgument("msg") { type = NavType.StringType; nullable = true; defaultValue = null },
                 navArgument("mode") { type = NavType.StringType; nullable = true; defaultValue = null },
