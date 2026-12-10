@@ -99,25 +99,6 @@ class Worker:
             except Exception:  # noqa: BLE001
                 pass
 
-    def track_packages(self):
-        """Live package tracking, in its own thread: a carrier that takes a minute to answer
-        (through a browser) must never hold up mail. Checks every package soon after settings
-        change (tracking.kick) and every two minutes otherwise; each package has its own pace
-        inside tracking.refresh."""
-        from . import tracking
-
-        last = 0.0
-        while not self.stop.is_set():
-            try:
-                if time.monotonic() - last > 120 or tracking.kicked():
-                    last = time.monotonic()
-                    tracking.refresh()
-            except Exception:  # noqa: BLE001 - tracking must never take the worker down
-                log.exception("package tracking failed")
-            finally:
-                close_old_connections()
-            self.stop.wait(5)
-
     def find_photos(self):
         """Contact pictures from outside (opt-in, mail/contact_photos.py), in their own thread so
         a slow website never holds up mail."""
@@ -179,7 +160,6 @@ class Worker:
         if self.use_idle:  # the real worker (tests drive refresh themselves)
             from kern import tenancy
 
-            tenancy.spawn(self.track_packages)
             tenancy.spawn(self.sort_private)
             tenancy.spawn(self.find_photos)
         backoff = 5
@@ -263,7 +243,6 @@ class Worker:
             from . import followups
 
             followups.check_due()
-            # Live package tracking (opt-in; rate-limited per package inside).
             # 3. Push from IDLE: sync INBOX quickly.
             self.sync_pushed(engine)
             # 4. Periodic full sweep (other folders, flags changed elsewhere).

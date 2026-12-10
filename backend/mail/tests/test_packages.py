@@ -181,3 +181,18 @@ def test_stale_shipments_drop_off(api, loaded):
     active = {p["number"] for p in api.get("/api/packages").json()["active"]}
     assert "TBA312345678901" not in active and "986578788855" not in active
     assert "RR123456785SE" in active  # still expected soon
+
+
+def test_overdue_without_news_counts_as_delivered(api, db):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    old = timezone.now() - timedelta(days=6)
+    ship = Shipment.objects.create(carrier="usps", number="9400111202555842332669", status="in_transit",
+                                   status_at=old, subject="Your order shipped")
+    Shipment.objects.filter(pk=ship.pk).update(expected=(old + timedelta(days=1)).date())
+    r = api.get("/api/packages").json()
+    assert not r["active"]
+    assert r["delivered"][0]["assumed"] is True and r["delivered"][0]["status"] == "delivered"
+    assert api.get("/api/today").json()["packages"] == []

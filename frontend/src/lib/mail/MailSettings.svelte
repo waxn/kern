@@ -8,7 +8,7 @@
   import { ui } from '#lib/state/ui.svelte.ts';
   import { api } from './api.svelte.js';
   import { loadMailStatus, mailStatus } from './status.svelte.js';
-  import { account as prefsSrv, dropMailCache, loadAccountPrefs, loadPackages, prefs, saveAccountPrefs, savePrefs } from './state.svelte.js';
+  import { account as prefsSrv, dropMailCache, loadAccountPrefs, prefs, saveAccountPrefs, savePrefs } from './state.svelte.js';
   import { loadTemplates, templates } from './templates.svelte.js';
 
   const PROVIDERS = [
@@ -32,50 +32,12 @@
   let rules = $state(null);
   let failed = $state([]);
   let filled = false;
-  // Send mail as (mail/identities.py) and live package tracking (mail/tracking.py).
+  // Send mail as (mail/identities.py).
   let idents = $state([]);
   const blankIdent = { address: '', name: '', via: 'gmail', smtpHost: 'smtp.gmail.com', smtpPort: 465, smtpSecurity: 'ssl', login: '', password: '' };
   let ident = $state(null); // the add form, or null
   let identBusy = $state('');
   let identMsg = $state(null); // {ok, text}
-  let tracking = $state(null);
-  let trackKey = $state('');
-  let countryPick = $state('');
-  let mapInfo = $state(null);
-  let mapKey = $state('');
-  let mapBusy = $state(false);
-  let mapMsg = $state(null);
-  // The map source being set up (may differ from the one in use until it's saved).
-  let mapPick = $state('');
-  let customTiles = $state({ light: '', dark: '', attribution: '' });
-  const mapSource = $derived((mapInfo?.sources || []).find((x) => x.id === (mapPick || mapInfo?.chosen || 'osm')));
-  async function saveMap(provider, key) {
-    mapBusy = true;
-    mapMsg = null;
-    try {
-      mapInfo = await api.post('/packages/map', { provider, ...(key !== undefined ? { key } : {}),
-        ...(provider === 'custom' ? { custom: customTiles } : {}) });
-      mapKey = '';
-      mapPick = '';
-      const name = mapInfo.sources.find((x) => x.id === mapInfo.provider)?.name || mapInfo.provider;
-      mapMsg = { ok: true, text: `The map uses ${name}.` };
-      loadPackages();
-    } catch (e) {
-      mapMsg = { ok: false, text: e.message };
-    } finally {
-      mapBusy = false;
-    }
-  }
-  // Default country for numbers Parcels can't place without one: from the browser's region.
-  let trackCountry = $state((() => { try { return new Intl.Locale(navigator.language).maximize().region || ''; } catch { return ''; } })());
-  const COUNTRIES = (() => {
-    const codes = 'AD AE AR AT AU BA BE BG BR BY CA CH CL CN CO CY CZ DE DK EE EG ES FI FR GB GR HK HR HU ID IE IL IN IS IT JP KR KZ LI LT LU LV MA MD ME MK MT MX MY NG NL NO NZ PE PH PK PL PT RO RS RU SA SE SG SI SK TH TR TW UA US UY VN ZA'.split(' ');
-    let names;
-    try { names = new Intl.DisplayNames([navigator.language || 'en'], { type: 'region' }); } catch { names = null; }
-    return codes.map((c) => [c, names?.of(c) || c]).sort((a, b) => a[1].localeCompare(b[1]));
-  })();
-  let trackBusy = $state(false);
-  let trackMsg = $state(null);
 
   const st = $derived(mailStatus.data);
   const twofa = $derived(st?.two_factor);
@@ -98,9 +60,8 @@
     loadAccountPrefs();
     loadTemplates();
     try {
-      [trusted, rules, failed, idents, tracking] = await Promise.all([api.get('/trusted-senders'), api.get('/risk/rules'), api.get('/ops/failed'),
-        api.get('/identities'), api.get('/packages/tracking')]);
-      mapInfo = await api.get('/packages/map').catch(() => null);
+      [trusted, rules, failed, idents] = await Promise.all([api.get('/trusted-senders'), api.get('/risk/rules'), api.get('/ops/failed'),
+        api.get('/identities')]);
       loadPrivate(); // not awaited: an off PC takes a few seconds to say so
     } catch {
       /* not connected yet */
@@ -149,36 +110,6 @@
     idents = idents.filter((x) => x.id !== i.id);
   }
 
-  // The tracking service being set up (may differ from the one in use until it's saved).
-  let trackPick = $state('');
-  let scraperUrl = $state(null);
-  let scraperFallbacks = $state(null);
-  const FALLBACKS = ['UPU', 'ParcelsApp', 'Ship24', '17TRACK', 'Ordertracker', 'Postal Ninja', 'Track718'];
-  const service = $derived(trackPick || tracking?.provider || '');
-  const serviceInfo = $derived((tracking?.services || []).find((x) => x.id === service));
-  const isOn = $derived(!!tracking?.provider && service === tracking.provider);
-  async function saveTracking(provider, extra = {}) {
-    trackBusy = true;
-    trackMsg = null;
-    try {
-      const body = { provider };
-      if (provider) {
-        if (trackKey) body.key = trackKey;
-        body.country = countryPick || tracking?.country || trackCountry || '';
-        if (provider === 'scraper') body.scraper = { url: scraperUrl ?? tracking?.scraper?.url ?? '', fallbacks: scraperFallbacks ?? tracking?.scraper?.fallbacks ?? ['UPU'] };
-      }
-      tracking = await api.post('/packages/tracking', { ...body, ...extra });
-      trackKey = '';
-      trackPick = '';
-      scraperUrl = scraperFallbacks = null;
-      trackMsg = provider ? (tracking.lastError ? { ok: false, text: tracking.lastError }
-        : { ok: true, text: 'On. Your packages are being checked now and update over the next minute or two.' }) : null;
-    } catch (e) {
-      trackMsg = { ok: false, text: e.message };
-    } finally {
-      trackBusy = false;
-    }
-  }
   // The private model (mail/private_ai.py): an endpoint on your own machine, apart from Intelligence.
   let priv = $state(null);
   let privForm = $state({ baseUrl: '', model: '', timeout: 300, maxTokens: 10000, guidance: '', key: '' });
@@ -235,10 +166,6 @@
   function actTime(iso) {
     const d = new Date(iso);
     return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  }
-  function toggleFallback(f) {
-    const cur = scraperFallbacks ?? tracking?.scraper?.fallbacks ?? ['UPU'];
-    scraperFallbacks = cur.includes(f) ? cur.filter((x) => x !== f) : [...cur, f];
   }
 
   function pick(p) {
@@ -481,113 +408,6 @@
       </div>
     </div>
 
-    <div class="section-title" id="tracking">Package tracking</div>
-    <div class="group">
-      <div class="item col">
-        <div><b>Live tracking</b><span>Shipping emails only say what the shop knew when it wrote them, so a package delivered without a
-          “delivered” email would stay on the way. With live tracking, the mail service checks each package with the carrier about
-          every 90 minutes (more often on delivery day) for its real status, scans and a map. Only tracking numbers are sent, and
-          your country for numbers that need one.</span></div>
-        <div class="providers" role="radiogroup" aria-label="Tracking service">
-          {#each [['', 'Off'], ...((tracking?.services || []).map((x) => [x.id, x.name]))] as [id, name] (id)}
-            <button class="prov" class:on={service === id} role="radio" aria-checked={service === id}
-                    onclick={() => { trackPick = id; trackMsg = null; if (!id && tracking?.provider) saveTracking(''); }}>{name}{#if id && tracking?.provider === id} ✓{/if}</button>
-          {/each}
-        </div>
-        {#if service === 'parcels'}
-          <p class="hint">Parcels' free plan covers 300 packages a month; each package counts once a month however often it's
-            checked. Sign up at <a href="https://parcelsapp.com/dashboard" target="_blank" rel="noopener noreferrer">parcelsapp.com</a> and copy the API key.</p>
-        {:else if service === 'trackingmore'}
-          <p class="hint">TrackingMore charges one credit when a package is first added; checking it again is free. Get a key at
-            <a href="https://www.trackingmore.com/signup.html" target="_blank" rel="noopener noreferrer">trackingmore.com</a> (Developer → API key).</p>
-        {:else if service === 'scraper'}
-          <p class="hint">Peek's open-source <a href="https://github.com/plhery/universal-parcel-scraper" target="_blank" rel="noopener noreferrer">Universal
-            Parcel Scraper</a> reads each carrier's own tracking site: no account, no key, no limit. {tracking?.scraper?.builtIn
-              ? (tracking.scraper.trawl ? 'It\'s built into this Kern, without a browser service, so USPS, FedEx and other browser-only carriers need Parcels or TrackingMore.'
-                : 'It\'s built into this Kern, but it has no browser service, so USPS, FedEx and other carriers that only answer a browser can\'t be checked.')
-              : 'This Kern has no built-in copy (rebuild the Docker image), so enter the address of one you run.'}
-            Amazon Logistics can't be tracked live (only in your Amazon account).</p>
-        {/if}
-        {#if isOn}
-          {@const a = tracking.allowance}
-          <div class="allow">
-            <span class="test" class:good={!tracking.lastError} class:bad={!!tracking.lastError}>{#if tracking.lastError}<CircleAlert size={13} /> {tracking.lastError}{:else}<CircleCheck size={13} /> On{#if tracking.lastChecked} · checked {when(tracking.lastChecked)}{/if}{/if}</span>
-            {#if a}
-              <div class="meter" role="meter" aria-valuemin="0" aria-valuemax={a.limit} aria-valuenow={a.used} aria-label="Packages tracked this month">
-                <span style:width="{Math.min(100, (a.used / a.limit) * 100)}%" class:low={a.left < a.limit * 0.1}></span>
-              </div>
-              <span class="faint"><b class="inline">{a.left.toLocaleString()}</b> of {a.limit.toLocaleString()} left this month{a.exact ? ' (from the service)' : ' (counted here)'}</span>
-            {/if}
-          </div>
-        {/if}
-        {#if service}
-          <div class="row">
-            {#if serviceInfo?.needsKey}
-              <input class="input wide" type="password" bind:value={trackKey} autocomplete="off"
-                     placeholder={tracking?.keys?.[service] ? 'Key saved. Paste a new one to replace it.' : `${serviceInfo.name} API key`} aria-label="{serviceInfo.name} API key" />
-            {/if}
-            {#if service === 'parcels'}
-              <select class="input sel" value={countryPick || tracking?.country || trackCountry} onchange={(e) => (countryPick = e.currentTarget.value)} aria-label="Your country" title="Where your packages are delivered">
-                <option value="">Country…</option>
-                {#each COUNTRIES as [code, name] (code)}<option value={code}>{name}</option>{/each}
-              </select>
-            {/if}
-            {#if service === 'scraper'}
-              <input class="input wide" value={scraperUrl ?? tracking?.scraper?.url ?? ''} oninput={(e) => (scraperUrl = e.currentTarget.value)}
-                     placeholder={tracking?.scraper?.builtIn ? 'Built in (or your scraper, https://…)' : 'https://parcels.example.com:8080'} aria-label="Scraper address" />
-              <input class="input" type="password" bind:value={trackKey} autocomplete="off" placeholder="Token (optional)" aria-label="Scraper token" style="width:150px" />
-            {/if}
-            <button class="btn primary" disabled={trackBusy || (serviceInfo?.needsKey && !trackKey && !tracking?.keys?.[service])}
-                    onclick={() => saveTracking(service)}>{trackBusy ? 'Checking…' : isOn ? 'Save' : 'Turn on'}</button>
-          </div>
-          {#if service === 'scraper'}
-            <div class="fallbacks"><span class="faint">When the carrier's own site has nothing, also ask:</span>
-              {#each FALLBACKS as f (f)}
-                {@const on = (scraperFallbacks ?? tracking?.scraper?.fallbacks ?? ['UPU']).includes(f)}
-                <label class="fb"><input type="checkbox" checked={on} onchange={() => toggleFallback(f)} /> {f}</label>
-              {/each}
-              <span class="faint small">Each one you tick receives the tracking number.</span>
-            </div>
-          {/if}
-          {#if isOn && serviceInfo?.metered}
-            <div class="row lim"><span class="faint">Packages a month on your plan</span><input class="input port" type="number" min="1" value={tracking.allowance?.limit}
-              onchange={(e) => saveTracking(service, { limit: Number(e.currentTarget.value) || undefined })} aria-label="Packages a month on your plan" /></div>
-          {/if}
-        {/if}
-        {#if trackMsg}<span class="test" class:good={trackMsg.ok} class:bad={!trackMsg.ok}>{#if trackMsg.ok}<CircleCheck size={13} />{:else}<CircleAlert size={13} />{/if} {trackMsg.text}</span>{/if}
-      </div>
-      <div class="item col">
-        <div><b>Package map</b><span>Each package shows a line through its scans. Places are looked up on OpenStreetMap, and map tiles
-          are fetched by your Kern server, so your browser never contacts the map service.</span></div>
-        <div class="providers" role="radiogroup" aria-label="Map source">
-          {#each mapInfo?.sources || [] as x (x.id)}
-            <button class="prov" class:on={(mapPick || mapInfo.chosen) === x.id} role="radio" aria-checked={(mapPick || mapInfo.chosen) === x.id}
-                    onclick={() => { mapPick = x.id; mapMsg = null; if (!x.needsKey && x.id !== 'custom') saveMap(x.id); }}>{x.name}{#if mapInfo.provider === x.id} ✓{/if}</button>
-          {/each}
-        </div>
-        {#if mapSource?.id === 'osm'}
-          <p class="hint">OpenStreetMap's own map, greyed down to fit the theme. No key.</p>
-        {:else if mapSource?.id === 'esri'}
-          <p class="hint">Esri's quiet grey canvas, with a dark and a light version that match the theme. No key.</p>
-        {:else if mapSource?.needsKey}
-          <p class="hint">{mapSource.name} has dark and light maps that match the theme, and a free plan. Get a key at
-            <a href={mapSource.signup} target="_blank" rel="noopener noreferrer">{new URL(mapSource.signup).hostname}</a>.</p>
-          <div class="row">
-            <input class="input wide" type="password" bind:value={mapKey} autocomplete="off"
-                   placeholder={mapInfo?.keys?.[mapSource.id] ? 'Key saved. Paste a new one to replace it.' : `${mapSource.name} key`} aria-label="{mapSource.name} key" />
-            <button class="btn" disabled={mapBusy || (!mapKey && !mapInfo?.keys?.[mapSource.id])} onclick={() => saveMap(mapSource.id, mapKey || undefined)}>{mapBusy ? 'Checking…' : 'Use ' + mapSource.name}</button>
-          </div>
-        {:else if mapSource?.id === 'custom'}
-          <p class="hint">Any tile server: an address with {'{z}'}, {'{x}'} and {'{y}'} in it, over https. Add a second one for the dark theme if it has one.</p>
-          <div class="row"><input class="input wide" value={customTiles.light || mapInfo?.custom?.light || ''} oninput={(e) => (customTiles.light = e.currentTarget.value)} placeholder="https://tiles.example.com/{'{z}'}/{'{x}'}/{'{y}'}.png" aria-label="Tile address" /></div>
-          <div class="row"><input class="input wide" value={customTiles.dark || mapInfo?.custom?.dark || ''} oninput={(e) => (customTiles.dark = e.currentTarget.value)} placeholder="Dark theme tiles (optional)" aria-label="Dark tile address" />
-            <input class="input wide" value={customTiles.attribution || mapInfo?.custom?.attribution || ''} oninput={(e) => (customTiles.attribution = e.currentTarget.value)} placeholder="Credit line, e.g. © OpenStreetMap contributors" aria-label="Map credit line" /></div>
-          <div class="row"><button class="btn" disabled={mapBusy} onclick={() => saveMap('custom')}>{mapBusy ? 'Checking…' : 'Use these tiles'}</button></div>
-        {/if}
-        {#if mapMsg}<span class="test" class:good={mapMsg.ok} class:bad={!mapMsg.ok}>{#if mapMsg.ok}<CircleCheck size={13} />{:else}<CircleAlert size={13} />{/if} {mapMsg.text}</span>{/if}
-      </div>
-    </div>
-
     <div class="section-title" id="private">Private model</div>
     <div class="group">
       <div class="item col pa">
@@ -812,13 +632,6 @@
   .rules td span { display: block; }
   .rules td.w { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 12px; color: var(--text-2); }
   .rules tr.off { opacity: 0.55; }
-  .allow { display: grid; gap: 6px; }
-  .meter { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; max-width: 360px; }
-  .meter span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
-  .meter span.low { background: var(--danger); }
-  .lim { align-items: center; }
-  .fallbacks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12.5px; }
-  .fb { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2) !important; }
   .small { font-size: 12px; width: 100%; }
   .identform { display: grid; gap: 8px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius); }
   .inline { display: inline !important; }
