@@ -123,8 +123,25 @@
     e.stopPropagation();
     threadAction([t.id], action).catch(() => {});
   }
-  // The row's ⋮ menu (open on one row at a time): the actions that used to pop up on hover.
+  // The row's ⋮ menu (open on one row at a time): the actions that used to pop up on hover. It is drawn
+  // fixed over the whole list (rowMenuAt), since a row clips what spills out of it (its swipe wrapper)
+  // and the rows below paint over it; near the bottom of the window it opens upwards.
   let rowMenu = $state(null);
+  let rowMenuAt = $state('');
+  const ROW_MENU_H = 150;
+  function toggleRowMenu(t, e) {
+    e.stopPropagation();
+    if (rowMenu === t.id) {
+      rowMenu = null;
+      return;
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - 180));
+    rowMenuAt = r.bottom + 4 + ROW_MENU_H > window.innerHeight && r.top > ROW_MENU_H
+      ? `left:${left}px; bottom:${window.innerHeight - r.top + 4}px`
+      : `left:${left}px; top:${r.bottom + 4}px`;
+    rowMenu = t.id;
+  }
   // Copying a sign-in code also marks its conversation read: the code has been used.
   function copyRowCode(t, e) {
     e.stopPropagation();
@@ -423,17 +440,16 @@
               aria-label={`${t.unread ? 'Unread: ' : ''}${t.subject || '(no subject)'}, from ${participantsLabel(t.participants, info.address)}, ${shortDate(t.lastDate)}${t.risk === 'high' ? ', high phishing risk' : ''}${t.starred ? ', starred' : ''}`}
               onclick={() => open(t)}></button>
       <span class="dot" aria-hidden="true"></span>
-      <input type="checkbox" class="sel" checked={list.selected.has(t.id)} onclick={(e) => toggle(t, e)} aria-label="Select" />
       <div class="rowmenu">
         <button class="more" title="Actions" aria-label={`Actions for ${t.subject || '(no subject)'}`} aria-haspopup="menu" aria-expanded={rowMenu === t.id}
                 onpointerdown={(e) => e.stopPropagation()}
-                onclick={(e) => { e.stopPropagation(); rowMenu = rowMenu === t.id ? null : t.id; }}>
-          <Icon name="more" size={16} />
+                onclick={(e) => toggleRowMenu(t, e)}>
+          <Icon name="moreV" size={16} />
         </button>
         {#if rowMenu === t.id}
           <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
           <div class="selscrim" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); rowMenu = null; }}></div>
-          <div class="menu rmenu" role="menu">
+          <div class="menu rmenu" role="menu" style={rowMenuAt}>
             {#if role !== 'archive' && !isTrash}
               <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'archive', e); }}>Archive</button>
             {/if}
@@ -451,6 +467,7 @@
           </div>
         {/if}
       </div>
+      <input type="checkbox" class="sel" checked={list.selected.has(t.id)} onclick={(e) => toggle(t, e)} aria-label="Select" />
       <div class="content">
         <div class="line1">
           <span class="who">
@@ -660,13 +677,14 @@
   .row:hover .star, .star.on { opacity: 1; }
   .star:hover { color: var(--text-2); }
   .star.on { color: var(--star); }
-  .rowmenu { position: relative; z-index: 1; flex: none; margin-top: 1px; }
+  .rowmenu { flex: none; margin: -1px -4px 0 -6px; }
   .more {
-    border: 0; background: none; padding: 2px; margin: 0; cursor: pointer; color: var(--text-3);
+    position: relative; z-index: 1;
+    border: 0; background: none; padding: 2px 1px; margin: 0; cursor: pointer; color: var(--text-3);
     border-radius: 4px; display: grid; place-items: center;
   }
   .more:hover, .more[aria-expanded='true'] { background: var(--bg-hover); color: var(--text); }
-  .rmenu { left: 0; top: calc(100% + 2px); }
+  .menu.rmenu { position: fixed; top: auto; z-index: 41; }
   .skel-row { pointer-events: none; }
   .skel-row .line1, .skel-row .line2 { gap: 10px; margin: 4px 0; }
   .state { padding: 56px 24px; text-align: center; color: var(--text-2); }
