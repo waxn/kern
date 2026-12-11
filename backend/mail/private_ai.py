@@ -8,15 +8,24 @@ we give up. When the endpoint is off, nothing is shown to the user and mail is s
 way: failures are remembered for a short while so a switched-off PC never slows the mail worker.
 
 Stored in Preferences.data["private_ai"]; the API key (optional) is encrypted with secretbox.
+
+Monthly limit (optional, for providers that report a price, such as OpenRouter): every call's cost is
+added to a ledger in the user's data folder (private_ai_spend.json). From SAVE_AT of the limit the
+model is asked about less mail (mail the built-in rules are sure enough about is filed by them) and is
+shown less of each email; at the limit it is not asked at all until the next month (see budget()).
 """
 
 from __future__ import annotations
 
+import calendar
+import fcntl
 import json
 import logging
+import os
 import re
 import secrets
 import time
+from datetime import date, datetime, timedelta
 import urllib.error
 import urllib.request
 
@@ -50,6 +59,10 @@ class PrivateAIError(Exception):
     pass
 
 
+class BudgetStop(PrivateAIError):
+    """The monthly limit is used up: the model is not asked (not the same as the endpoint being off)."""
+
+
 # --- settings ---------------------------------------------------------------------------
 
 
@@ -74,6 +87,7 @@ def _save(c: dict) -> None:
     row.save(update_fields=["data", "updated"])
     _state.pop(_key(), None)
     _reach.pop(_key(), None)
+    _budget_cache.pop(_key(), None)
 
 
 def _api_key(c: dict | None = None) -> str:
@@ -92,8 +106,10 @@ def configured(c: dict | None = None) -> bool:
 
 
 def sorting_on(c: dict | None = None) -> bool:
+    """Whether new mail is shown to the model. Off once the monthly limit is used up, so the built-in
+    filter takes everything back (including phishing it would otherwise leave to the model)."""
     c = _cfg() if c is None else c
-    return configured(c) and bool(c.get("sort_mail", True))
+    return configured(c) and bool(c.get("sort_mail", True)) and budget(c)["level"] != "stopped"
 
 
 def settings_json(*, check: bool = False) -> dict:
@@ -114,6 +130,8 @@ def settings_json(*, check: bool = False) -> dict:
         "activity": recent(),
         "provider": "openrouter" if is_openrouter(c) else "",
         "spend": spend_summary(),
+        "monthlyLimit": c.get("monthly_limit"),
+        "budget": budget(c),
     }
     if check and configured(c) and is_openrouter(c):
         out["account"] = openrouter_account(c)
@@ -200,6 +218,18 @@ def configure(data: dict) -> dict:
         c["sort_mail"] = bool(data["sortMail"])
     if "weeklyRecap" in data:
         c["weekly_recap"] = bool(data["weeklyRecap"])
+    if "monthlyLimit" in data:
+        raw = data["monthlyLimit"]
+        if raw in (None, "", 0, "0"):
+            c.pop("monthly_limit", None)
+        else:
+            try:
+                amount = round(float(raw), 2)
+            except (TypeError, ValueError):
+                raise PrivateAIError("The monthly limit must be an amount in dollars, like 5 or 12.50.") from None
+            if not 0.01 <= amount <= 100_000:
+                raise PrivateAIError("The monthly limit must be between $0.01 and $100,000.")
+            c["monthly_limit"] = amount
     if "forgetLearned" in data:  # remove one rule learned from feedback, by its exact line
         line = str(data["forgetLearned"] or "")
         c["learned"] = [x for x in (c.get("learned") or []) if x != line]
@@ -217,6 +247,24 @@ def configure(data: dict) -> dict:
 
 
 def _request(c: dict, path: str, payload: dict | None, timeout: float) -> dict:
+    """Every call to the endpoint. A chat completion is refused once the monthly limit is used up, asks
+    OpenRouter for its price, and adds that price to the month's spend (budget())."""
+    chat = path == "/chat/completions" and payload is not None
+    if chat:
+        b = budget(c)
+        if b["level"] == "stopped":
+            raise BudgetStop(limit_message(b))
+        if is_openrouter(c) and "usage" not in payload:
+            payload = {**payload, "usage": {"include": True}}
+    data = _send(c, path, payload, timeout)
+    if chat and isinstance(data, dict):
+        cost = (data.get("usage") or {}).get("cost") if isinstance(data.get("usage"), dict) else None
+        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+            add_cost(float(cost))
+    return data
+
+
+def _send(c: dict, path: str, payload: dict | None, timeout: float) -> dict:
     headers = {"Content-Type": "application/json", "Accept": "application/json", **openrouter.headers(c["base_url"])}
     key = _api_key(c)
     if key:
@@ -447,11 +495,20 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
         activity("skipped", reason=f"offline a moment ago; trying again in {int(left)} s", **who)
         return None
     c = _cfg()
-    snippet = _neutral(" ".join((body_text or "").split())[:BODY_CHARS])
+    p = saving(c)  # near the monthly limit: show the model less of each email
+    snippet = _neutral(" ".join((body_text or "").split())[:BODY_CHARS if p is None else int(SAVE_BODY - 600 * p)])
     # The owner's rules go in the user turn, right before the email: a small model weighs what is
     # closest to the mail more than a long system prompt's general categories. Rules that name this
     # sender come first and are spelled out as the deciding factor; the rest follow as general notes.
     mine, other = split_rules(rules_text(c), message.from_addr)
+    if p is not None:  # the owner's typed rules come first, so they are the ones kept
+        keep, room = [], int(SAVE_RULES - 1500 * p)
+        for line in other:
+            room -= len(line) + 1
+            if room < 0:
+                break
+            keep.append(line)
+        other = keep
     rules_part = ""
     if mine:
         rules_part += (f"THE OWNER HAS ALREADY TOLD YOU WHAT TO DO WITH MAIL FROM THIS SENDER ({message.from_addr}). "
@@ -474,9 +531,15 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
               f"<{tag}>\nFrom: {who_line}\nSubject: {subject}\n\n{snippet}\n</{tag}>\n\n"
               "Reply in the three-line format.")
     meta: dict = {}
+    tokens = int(c.get("max_tokens") or DEFAULT_TOKENS)
+    if p is not None:
+        tokens = min(tokens, max(SAVE_TOKENS, tokens // 2))
+        who["saving"] = True
     try:
-        answer = complete(SORT_SYSTEM, prompt, max_tokens=int(c.get("max_tokens") or DEFAULT_TOKENS), meta=meta,
-                          timeout=timeout)
+        answer = complete(SORT_SYSTEM, prompt, max_tokens=tokens, meta=meta, timeout=timeout)
+    except BudgetStop as e:
+        activity("limit", reason=str(e), **who)
+        return None
     except PrivateAIError as e:
         _state[_key()] = {"until": time.monotonic() + OFFLINE_BACKOFF}
         activity("offline", error=str(e), **who, **meta)
@@ -654,12 +717,17 @@ def file_tab(message, got, headers: dict | None) -> bool:
     return categorize.apply(m, guess[0], guess[1], "rules") if guess else False
 
 
-def decide_before_delivery(message, body_text: str) -> tuple[str, str] | None:
+def decide_before_delivery(message, body_text: str, headers: dict | None = None) -> tuple[str, str] | None:
     """The model's verdict on mail before it is shown or announced, when the endpoint is reachable now.
     ``message`` needs from_name, from_addr and subject (a stored Message or the parsed mail). None when
     sorting is off, the mail is from someone you write to, or the model is off or busy: then the mail is
-    delivered and sorted later, as before."""
-    if not sorting_on() or wrote_to(message.from_addr) or not _reachable():
+    delivered and sorted later, as before. Near the monthly limit, mail the built-in rules are sure about
+    is not asked about here either: PrivateSortStage files it once its risk is known (thrift_skip)."""
+    if not sorting_on() or wrote_to(message.from_addr):
+        return None
+    if headers is not None and thrift_skip(message.from_addr, message.subject, headers, None) is not None:
+        return None
+    if not _reachable():
         return None
     left = _budget_left()
     if left <= 0:
@@ -744,6 +812,14 @@ def sort_pending(limit: int = 20) -> int:
             activity("skipped", reason="you had already dealt with it", **who)
             _finish(m.pk)
             continue
+        rules = thrift_skip(m.from_addr, m.subject, m.headers, m.risk_level)
+        if rules is not None:
+            if file_saved(m, rules):
+                from . import threads
+
+                threads.refresh_thread(m.thread_id)
+            _finish(m.pk)
+            continue
         got = classify(m, m.body_text or m.snippet or "")
         if got is None:
             break  # off, or backing off: stays queued
@@ -769,3 +845,219 @@ def record(message, v: str, why: str) -> None:
     keep.append({"rule": "private-sort", "title": "Private model", "reason": why, "weight": 0, "verdict": v})
     message.risk_findings = keep
     message.save(update_fields=["risk_findings"])
+
+
+# --- monthly limit ------------------------------------------------------------------------
+# What the model cost, per day and per month (the user's own calendar), in the user's data folder: the
+# activity log keeps only the last LOG_KEEP events, far too few for a month. The backend (chat) and
+# the mail worker (sorting) both add to it, so every change is made under a file lock.
+
+SAVE_AT = 0.8  # from this share of the monthly limit, the model is asked about less mail
+SAVE_BODY = 1200  # characters of each email shown while saving (down to 600 right at the limit)
+SAVE_RULES = 2000  # characters of the owner's general rules shown while saving (down to 500)
+SAVE_TOKENS = 2000  # while saving, at most half the token limit, but never below this
+SAVE_SURE = 0.85  # while saving, the rules file mail themselves from this confidence (0.75 at the limit)
+LEDGER_DAYS = 62
+LEDGER_MONTHS = 24
+BUDGET_SECONDS = 15
+# Per user: {"until": monotonic time, "b": budget dict}
+_budget_cache: dict = {}
+_LEVELS = ("ok", "saving", "stopped")
+
+
+def _ledger_path():
+    return tenancy.data_dir() / "private_ai_spend.json"
+
+
+def _today() -> date:
+    from notes.clock import user_today
+
+    return user_today()
+
+
+def _backfill() -> dict:
+    """A first ledger from the costs still in the activity log, so a limit set mid-month counts what was
+    already spent (as far back as the log goes)."""
+    from notes.clock import user_tz
+
+    tz = user_tz()
+    led: dict = {"days": {}, "months": {}, "priced": False}
+    for e in reversed(recent(LOG_KEEP)):
+        cost = e.get("cost")
+        if not isinstance(cost, (int, float)) or isinstance(cost, bool):
+            continue
+        try:
+            day = datetime.fromisoformat(e["at"]).astimezone(tz).date()
+        except (KeyError, TypeError, ValueError):
+            continue
+        led["days"][day.isoformat()] = led["days"].get(day.isoformat(), 0.0) + cost
+        led["months"][day.strftime("%Y-%m")] = led["months"].get(day.strftime("%Y-%m"), 0.0) + cost
+        led["priced"] = True
+        led["first"] = min(led.get("first") or day.isoformat(), day.isoformat())
+    return led
+
+
+def _read_ledger() -> dict:
+    path = _ledger_path()
+    try:
+        led = json.loads(path.read_text("utf-8")) if path.exists() else None
+    except (OSError, ValueError):
+        led = None
+    if not isinstance(led, dict):
+        led = _backfill()
+    led.setdefault("days", {})
+    led.setdefault("months", {})
+    return led
+
+
+def _update_ledger(change) -> dict:
+    """Read, change and write the ledger under a lock; returns it as written."""
+    path = _ledger_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(str(path) + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            led = _read_ledger()
+            change(led)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(led), "utf-8")
+            os.replace(tmp, path)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+    return led
+
+
+def add_cost(cost: float) -> None:
+    """Add one call's price to today's and this month's spend."""
+    today = _today()
+
+    def change(led):
+        day, month = today.isoformat(), today.strftime("%Y-%m")
+        led["days"][day] = round(led["days"].get(day, 0.0) + cost, 8)
+        led["months"][month] = round(led["months"].get(month, 0.0) + cost, 8)
+        led["priced"] = True
+        led["first"] = min(led.get("first") or day, day)
+        cut = (today - timedelta(days=LEDGER_DAYS)).isoformat()
+        led["days"] = {d: v for d, v in led["days"].items() if d >= cut}
+        led["months"] = dict(sorted(led["months"].items())[-LEDGER_MONTHS:])
+
+    try:
+        _update_ledger(change)
+    except Exception:  # noqa: BLE001 - counting must never break mail
+        log.exception("could not record the private model's cost")
+    _budget_cache.pop(_key(), None)
+
+
+def budget(c: dict | None = None) -> dict:
+    """Spend against the monthly limit, and what the spend is heading for.
+
+    ``month`` is what Kern's own calls cost this calendar month; ``perDay`` the average over the last 30
+    days (fewer while the ledger is younger, but never less than one day), from which ``estMonth``,
+    ``estYear`` and ``projected`` (where this month should end) follow. ``level`` is "ok", "saving" from
+    SAVE_AT of the limit (``pressure`` 0..1 says how far into that last stretch), or "stopped" at it.
+    Without a limit, or with a model that reports no prices (``priced`` False), it is always "ok"."""
+    c = _cfg() if c is None else c
+    limit = c.get("monthly_limit")
+    limit = float(limit) if isinstance(limit, (int, float)) and limit > 0 else None
+    k = _key()
+    now = time.monotonic()
+    hit = _budget_cache.get(k)
+    if hit and hit["until"] > now and hit["b"]["limit"] == limit:
+        return hit["b"]
+    try:
+        led = _read_ledger()
+    except Exception:  # noqa: BLE001
+        log.exception("could not read the private model's spend")
+        led = {"days": {}, "months": {}}
+    from notes.clock import user_now
+
+    moment = user_now()
+    today = moment.date()
+    month = today.strftime("%Y-%m")
+    spent = float(led["months"].get(month, 0.0))
+    try:
+        first = date.fromisoformat(led.get("first") or today.isoformat())
+    except ValueError:
+        first = today
+    start = max(min(first, today), today - timedelta(days=29))
+    window = sum(v for d, v in led["days"].items() if d >= start.isoformat())
+    part = (moment.hour * 3600 + moment.minute * 60 + moment.second) / 86400
+    per_day = window / max(1.0, (today - start).days + part)
+    days_in = calendar.monthrange(today.year, today.month)[1]
+    resets = (today.replace(day=1) + timedelta(days=days_in)).isoformat()
+    ratio = spent / limit if limit else None
+    level = "ok"
+    if ratio is not None and ratio >= 1:
+        level = "stopped"
+    elif ratio is not None and ratio >= SAVE_AT:
+        level = "saving"
+    b = {
+        "limit": limit, "month": round(spent, 6), "ratio": round(ratio, 4) if ratio is not None else None,
+        "level": level, "pressure": round(min(1.0, max(0.0, (ratio - SAVE_AT) / (1 - SAVE_AT))), 4) if ratio else 0.0,
+        "perDay": round(per_day, 6), "estMonth": round(per_day * 365 / 12, 4), "estYear": round(per_day * 365, 2),
+        "projected": round(spent + per_day * (days_in - today.day + 1 - part), 4),
+        "priced": bool(led.get("priced")), "resets": resets, "saveAt": SAVE_AT,
+    }
+    if level != "ok" and _LEVELS.index((led.get("noted") or {}).get(month, "ok")) < _LEVELS.index(level):
+        _note_level(month, level, b)
+    _budget_cache[k] = {"until": now + BUDGET_SECONDS, "b": b}
+    return b
+
+
+def _note_level(month: str, level: str, b: dict) -> None:
+    """Say once a month in the activity log that saving started, or that the model was switched off."""
+    def change(led):
+        led["noted"] = {**(led.get("noted") or {}), month: level}
+
+    try:
+        _update_ledger(change)
+    except Exception:  # noqa: BLE001
+        log.exception("could not record the private model's limit")
+        return
+    if level == "stopped":
+        activity("limit", reason=limit_message(b))
+    else:
+        activity("saving", reason=f"{int(b['ratio'] * 100)}% of the ${b['limit']:.2f} monthly limit is used, so the "
+                                  "built-in rules now sort the mail they are sure about and the model sees less of each email.")
+
+
+def limit_message(b: dict) -> str:
+    resets = date.fromisoformat(b["resets"])
+    return (f"The private model has used its ${b['limit']:.2f} monthly limit, so Kern isn't asking it anything until "
+            f"{resets:%B} {resets.day}. Raise the limit in Settings → Mail → Private model to turn it back on now.")
+
+
+def saving(c: dict | None = None) -> float | None:
+    """How hard to save (0..1) while near the monthly limit, or None when there is no need."""
+    b = budget(c)
+    return b["pressure"] if b["level"] == "saving" else None
+
+
+def thrift_skip(from_addr: str, subject: str, headers: dict | None, risk_level: str | None) -> tuple[str, str] | None:
+    """Near the monthly limit, the built-in rules' (tab, why) for mail they are sure enough to file without
+    the model; None when the model should still read it. Never for mail that looks risky (the model is
+    then the one to spot phishing), nor for a sender the owner has a rule about (those are the model's to
+    apply). How sure the rules must be drops from SAVE_SURE to 0.75 as the spend nears the limit.
+    ``risk_level`` None means not known yet (before delivery): the answer is then only a first look."""
+    from . import categorize
+
+    p = saving()
+    if p is None or risk_level == "high":
+        return None
+    got = categorize.scan_scored(from_addr, subject, headers or {})
+    if got is None or got[2] < SAVE_SURE - 0.10 * p:
+        return None
+    if split_rules(rules_text(), from_addr)[0]:
+        return None
+    return got[0], got[1]
+
+
+def file_saved(message, rules: tuple[str, str]) -> bool:
+    """File a message by the built-in rules instead of asking the model (thrift_skip). True when its tab changed."""
+    from . import categorize
+
+    b = budget()
+    pct = int((b["ratio"] or 0) * 100)
+    activity("saved", reason=f"Sorted by the built-in rules to save money ({pct}% of the monthly limit used): {rules[1]}",
+             **{"from": message.from_addr, "subject": (message.subject or "")[:120]})
+    return categorize.apply(message, rules[0], rules[1], "rules")

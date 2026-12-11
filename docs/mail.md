@@ -168,6 +168,24 @@ and short reasons; the recap never includes links from an email).
 - **Settings → Mail → Private model → Weekly recap** turns it off, and **Send one now** writes one on demand (it
   arrives when the model has read the week; Recent activity shows "Recap failed" if it couldn't).
 
+### Private model costs and the monthly limit
+
+For a model that reports a price per call (OpenRouter does; a model on your own PC costs nothing), Kern adds
+every call's cost to a ledger in your data folder (`private_ai_spend.json`, `mail/private_ai.py` `budget()`):
+sorting, chat, the weekly recap and the test button alike. **Settings → Mail → Private model** shows what Kern
+spent this calendar month, where the month should end, and an estimate per month and per year from the average
+day of the last 30 days.
+
+Set a **monthly limit** there to cap it. It is Kern's own limit, apart from any limit on an OpenRouter key.
+
+- From 80% of the limit Kern saves. Mail the built-in rules are sure enough about is filed by them without
+  asking the model (more of it as the spend nears the limit), but never mail that looks risky and never a
+  sender you have a rule about. The model is shown a shorter part of each email, fewer of your general rules
+  (the ones naming the sender are always kept) and may write fewer tokens. The weekly recap leaves out its Junk part.
+- At the limit Kern stops using the model until the 1st of next month: the built-in filter sorts everything
+  (phishing included), and chat and the recap pause. Raising the limit turns it back on at once.
+- Recent activity shows "Saved a call", "Saving mode" and "Limit reached".
+
 ### Sign-in codes
 
 A sign-in or verification email shows its **one-time code** above the email with a **Copy code** button (web and

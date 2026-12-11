@@ -210,6 +210,9 @@ def run(messages) -> dict:
     c = private_ai._cfg()
     if not private_ai.configured(c):
         raise ChatError("Set up a private model in Settings → Mail first.", status=503)
+    b = private_ai.budget(c)
+    if b["level"] == "stopped":
+        raise ChatError(private_ai.limit_message(b), status=503)
     if not _lock.acquire(blocking=False):
         raise Busy
     t0 = time.monotonic()

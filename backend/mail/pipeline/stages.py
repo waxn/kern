@@ -253,6 +253,12 @@ class PrivateSortStage(Stage):
         m = ctx.message
         got = getattr(m, "private_verdict", None)  # decided by ingest, before the row existed (ingest.py)
         if got is None:
+            # Near the monthly limit, mail the built-in rules are sure about (and that doesn't look risky)
+            # is filed by them for good; anything else waits for the sorting thread to ask the model.
+            rules = private_ai.thrift_skip(m.from_addr, m.subject, ctx.parsed.headers, m.risk_level)
+            if rules is not None:
+                private_ai.file_saved(m, rules)
+                return None
             return PENDING  # the model was off or busy: the sorting thread asks it later
         verdict, why = got
         private_ai.record(m, verdict, why)

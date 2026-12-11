@@ -91,7 +91,8 @@ def ingest_raw(folder: Folder, uid: int | None, uidvalidity: int | None, flags: 
         from . import private_ai
 
         early = private_ai.decide_before_delivery(
-            SimpleNamespace(from_name=pm.from_name, from_addr=pm.from_addr, subject=pm.subject), pm.text or pm.snippet or "")
+            SimpleNamespace(from_name=pm.from_name, from_addr=pm.from_addr, subject=pm.subject), pm.text or pm.snippet or "",
+            pm.headers or {})
     f = split_flags(flags)
     message_key = pm.message_id or f"synthetic:{blob.sha256}"
     sort_date = pm.date or internal_date or datetime.now(timezone.utc)

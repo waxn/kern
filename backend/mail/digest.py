@@ -271,7 +271,7 @@ def build(now=None) -> dict:
         if not summary:
             raise private_ai.PrivateAIError("The private model's recap had no summary in it.")
     glance: list[tuple[object, str]] = []
-    if junk:
+    if junk and private_ai.saving() is None:  # near the monthly limit the Junk part is left out
         head = f"Here are {len(junk)} emails from the past week that were sorted to Junk."
         try:
             answer = private_ai.complete(JUNK_SYSTEM, _wrap(JUNK_SYSTEM, head, [_line(i + 1, m, junk=True) for i, m in enumerate(junk)])

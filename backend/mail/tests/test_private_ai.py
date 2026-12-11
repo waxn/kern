@@ -464,3 +464,134 @@ def test_the_email_is_delimited_and_cannot_write_the_answer(loaded, on, monkeypa
     assert not re.search(r"verdict\s*:", email, re.I) and "</email>" not in email
     assert p.count(f"<{tag}>") == 2  # the instructions name it once, then it opens the email
 
+
+
+# --- monthly limit ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def priced(monkeypatch):
+    """A model that reports a price per call, as OpenRouter does."""
+    calls = []
+
+    def send(c, path, payload, timeout):
+        if path != "/chat/completions":
+            return {"data": [{"id": "m"}]}
+        calls.append(payload)
+        return {"choices": [{"message": {"content": "VERDICT: junk\nREASON: An ad."}, "finish_reason": "stop"}],
+                "usage": {"completion_tokens": 5, "prompt_tokens": 50, "cost": 0.25}}
+
+    monkeypatch.undo()  # the real _request, so its cost bookkeeping runs
+    monkeypatch.setattr(private_ai, "_send", send)
+    private_ai._budget_cache.clear()
+    return calls
+
+
+def ask():
+    from types import SimpleNamespace
+
+    return private_ai.classify(SimpleNamespace(from_name="P", from_addr="p@shop.test", subject="Sale"), "Buy now")
+
+
+def test_cost_is_counted_and_estimated(api, on, priced):
+    for _ in range(4):
+        ask()
+    b = api.get("/api/private-ai").json()["budget"]
+    assert b["month"] == 1.0 and b["priced"] and b["level"] == "ok" and b["limit"] is None
+    assert b["estMonth"] > 0 and b["estYear"] == pytest.approx(b["perDay"] * 365, abs=0.01)
+    assert b["projected"] >= b["month"]
+
+
+def test_limit_saves_then_stops(api, on, priced):
+    assert api.post("/api/private-ai", {"monthlyLimit": "1.10"}).json()["monthlyLimit"] == 1.1
+    for _ in range(4):
+        ask()  # $1.00 of $1.10: past 80%, so saving
+    b = private_ai.budget()
+    assert b["level"] == "saving" and private_ai.sorting_on()
+    ask()  # $1.25: over the limit
+    assert private_ai.budget()["level"] == "stopped" and not private_ai.sorting_on()
+    n = len(priced)
+    assert ask() is None and len(priced) == n  # never sent
+    events = [a["event"] for a in api.get("/api/private-ai").json()["activity"]]
+    assert "limit" in events and "saving" in events and "offline" not in events
+    # Raising the limit turns it straight back on.
+    api.post("/api/private-ai", {"monthlyLimit": 5})
+    assert private_ai.sorting_on() and private_ai.budget()["level"] == "ok"
+    assert api.post("/api/private-ai", {"monthlyLimit": "abc"}).status_code == 400
+    assert api.post("/api/private-ai", {"monthlyLimit": None}).json()["monthlyLimit"] is None
+
+
+def test_saving_shows_less_of_each_email(api, on, priced):
+    from types import SimpleNamespace
+
+    api.post("/api/private-ai", {"monthlyLimit": 1.0, "maxTokens": 10000})
+    long = "word " * 2000
+    private_ai.classify(SimpleNamespace(from_name="P", from_addr="p@shop.test", subject="Sale"), long)
+    full = len(priced[-1]["messages"][1]["content"])
+    assert priced[-1]["max_tokens"] == 10000
+    for _ in range(3):
+        ask()  # $1.00 → saving... and past the limit at $1.00 exactly
+    api.post("/api/private-ai", {"monthlyLimit": 1.2})  # $1.00 of $1.20: saving
+    private_ai.classify(SimpleNamespace(from_name="P", from_addr="p@shop.test", subject="Sale"), long)
+    assert len(priced[-1]["messages"][1]["content"]) < full - 1000
+    assert priced[-1]["max_tokens"] == 5000
+
+
+def test_month_rollover_starts_fresh(api, on, priced, monkeypatch):
+    import datetime as dt
+
+    api.post("/api/private-ai", {"monthlyLimit": 0.5})
+    ask()
+    ask()
+    assert private_ai.budget()["level"] == "stopped"
+    monkeypatch.setattr(private_ai, "_today", lambda: dt.date.today().replace(day=1) + dt.timedelta(days=40))
+    from notes import clock
+
+    nxt = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=40)
+    monkeypatch.setattr(clock, "user_now", lambda tz=None: nxt)
+    private_ai._budget_cache.clear()
+    b = private_ai.budget()
+    assert b["month"] == 0 and b["level"] == "ok"
+
+
+def test_local_model_without_prices_never_trips(api, on, monkeypatch):
+    def send(c, path, payload, timeout):
+        return {"choices": [{"message": {"content": "inbox"}}], "usage": {"completion_tokens": 900}}
+
+    monkeypatch.undo()
+    monkeypatch.setattr(private_ai, "_send", send)
+    api.post("/api/private-ai", {"monthlyLimit": 0.01})
+    for _ in range(5):
+        ask()
+    b = private_ai.budget()
+    assert b["level"] == "ok" and not b["priced"] and b["month"] == 0
+
+
+def test_saving_files_sure_mail_by_rules_but_not_risky_mail(loaded, api, on, engine, server, monkeypatch):
+    asked = []
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: asked.append(p) or "VERDICT: inbox\nREASON: fine")
+    monkeypatch.setattr(private_ai, "budget", lambda c=None: {"level": "saving", "pressure": 0.5, "ratio": 0.9, "limit": 1.0})
+    # Marketing the rules are sure about: filed by them, the model is never asked.
+    server.deliver("INBOX", corpus.msg([("From", "Shop <deals@shop.test>"), ("To", corpus.ME), ("Subject", "Flash sale: 50% off"),
+                                        ("List-Unsubscribe", "<https://shop.test/u>"), ("Message-ID", "<sv1@shop.test>"),
+                                        ("Date", "Mon, 16 Nov 2026 10:00:00 +0000")], "Shop now"))
+    # Ordinary mail from a stranger: still the model's.
+    server.deliver("INBOX", mail(20, sender="bob@stranger.test", subject="question about Friday"))
+    engine.sync_folder(inbox())
+    private_ai.sort_pending()
+    promo = Message.objects.get(message_id="sv1@shop.test")
+    assert promo.category == "promotions" and promo.folder.role == FolderRole.INBOX
+    assert len(asked) == 1 and "bob@stranger.test" in asked[0]
+    assert any(a["event"] == "saved" for a in private_ai.recent())
+
+
+def test_saving_never_skips_risky_mail():
+    assert private_ai.thrift_skip("deals@shop.test", "Flash sale: 50% off", {"list-unsubscribe": "<x>"}, "high") is None
+
+
+def test_chat_refused_at_the_limit(api, on, monkeypatch):
+    from mail import ai_chat
+
+    monkeypatch.setattr(private_ai, "budget", lambda c=None: {"level": "stopped", "limit": 1.0, "resets": "2027-01-01"})
+    with pytest.raises(ai_chat.ChatError, match="monthly limit"):
+        ai_chat.run([{"role": "user", "content": "anything from Bob?"}])

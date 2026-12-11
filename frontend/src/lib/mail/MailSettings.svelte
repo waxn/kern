@@ -115,10 +115,15 @@
   let privForm = $state({ baseUrl: '', model: '', timeout: 300, maxTokens: 10000, guidance: '', key: '' });
   let privBusy = $state(false);
   let privMsg = $state(null);
+  let limitInput = $state('');
   function privFill(d) {
     priv = d;
+    limitInput = d.monthlyLimit != null ? String(d.monthlyLimit) : '';
     privForm = { baseUrl: d.baseUrl, model: d.model, timeout: d.timeout, maxTokens: d.maxTokens, guidance: d.guidance, key: '' };
   }
+  const money = (n) => '$' + Number(n).toFixed(2);
+  const pct = (r) => Math.round((r || 0) * 100);
+  const resetDay = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
   const usd = (n) => (n < 0.01 && n > 0 ? '<$0.01' : '$' + n.toFixed(n < 1 ? 3 : 2));
   async function loadPrivate() {
     try {
@@ -170,7 +175,7 @@
       ui.toast(e.message);
     }
   }
-  const ACT = { recap: 'Weekly recap', recap_failed: 'Recap failed', junk: 'Junk', inbox: 'Inbox', unclear: 'No clear answer', offline: 'Offline', skipped: 'Skipped', feedback: 'Your feedback' };
+  const ACT = { recap: 'Weekly recap', recap_failed: 'Recap failed', junk: 'Junk', inbox: 'Inbox', unclear: 'No clear answer', offline: 'Offline', skipped: 'Skipped', feedback: 'Your feedback', saved: 'Saved a call', saving: 'Saving mode', limit: 'Limit reached' };
   function actTime(iso) {
     const d = new Date(iso);
     return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -471,11 +476,22 @@
         <div class="item"><div><b>Weekly recap</b><span>Every Monday morning an email lands in your Inbox: what the week's mail was about, what may need you, and the few Junk mails worth a glance. Written by the private model; nothing leaves your machine.</span></div>
           <div class="row"><button class="btn" onclick={sendRecap} title="Write this week's recap now">Send one now</button>
             <input type="checkbox" checked={priv.weeklyRecap} onchange={(e) => savePrivate({ weeklyRecap: e.currentTarget.checked })} /></div></div>
-        {#if priv.provider === 'openrouter' || priv.spend?.calls}
+        {#if priv.provider === 'openrouter' || priv.spend?.calls || priv.budget?.priced}
+          {@const b = priv.budget}
           <div class="item col usage">
             <div><b>Usage{priv.provider === 'openrouter' ? ' on OpenRouter' : ''}</b>
               <span>{priv.spend?.calls ? `Kern has asked the model ${priv.spend.calls.toLocaleString()} time${priv.spend.calls === 1 ? '' : 's'} recently: ${(priv.spend.promptTokens + priv.spend.tokens).toLocaleString()} tokens${priv.spend.cost != null ? `, ${usd(priv.spend.cost)}` : ''}.` : 'Nothing asked yet.'}</span></div>
+            {#if b?.priced}
+              <span class="faint small-label">What Kern spent, and the estimates from its average day over the last 30 days</span>
+              <div class="spends">
+                <div class="spend"><em>{usd(b.month)}</em><span>This month</span></div>
+                <div class="spend" title="This month so far, plus the daily average for the days left"><em>{usd(b.projected)}</em><span>By month’s end</span></div>
+                <div class="spend" title="The daily average of the last 30 days × 365 ÷ 12"><em>≈ {usd(b.estMonth)}</em><span>Per month</span></div>
+                <div class="spend" title="The daily average of the last 30 days × 365"><em>≈ {usd(b.estYear)}</em><span>Per year</span></div>
+              </div>
+            {/if}
             {#if priv.account}
+              <span class="faint small-label">This key on OpenRouter (everything it was used for)</span>
               <div class="spends">
                 {#each [['Today', priv.account.today], ['This week', priv.account.week], ['This month', priv.account.month], ['All time', priv.account.usage]] as [k, v] (k)}
                   {#if v != null}<div class="spend"><em>{usd(v)}</em><span>{k}</span></div>{/if}
@@ -484,6 +500,32 @@
               </div>
             {:else if priv.provider === 'openrouter'}
               <span class="faint small">OpenRouter did not answer for the key's balance. Check the key.</span>
+            {/if}
+          </div>
+        {/if}
+        {#if priv.budget}
+          {@const b = priv.budget}
+          <div class="item col budget">
+            <div><b>Monthly limit</b><span>The most Kern may spend on the private model in a calendar month. Near it ({pct(b.saveAt)}% used), the
+              built-in filter sorts the mail it's sure about without asking the model, and the model is shown less of each email (a shorter
+              part of the message, fewer of your general rules). At the limit Kern stops using the private model until the 1st: the built-in filter
+              sorts everything, and chat and the weekly recap pause. This is Kern's own limit, apart from any limit on an OpenRouter key.</span></div>
+            {#if !b.priced}<span class="faint small">Your model hasn't reported a price for anything yet (a model on your own PC costs nothing), so a limit can't be reached.</span>{/if}
+            <div class="row lim">
+              <span class="faint">$</span><input class="input port" style="width:90px" type="number" min="0.01" step="0.01" bind:value={limitInput} placeholder="No limit" aria-label="Monthly limit in dollars" />
+              <span class="faint">a month</span>
+              <button class="btn" disabled={privBusy || String(limitInput ?? '') === String(priv.monthlyLimit ?? '')} onclick={() => savePrivate({ monthlyLimit: limitInput === '' || limitInput == null ? null : limitInput })}>Save limit</button>
+              {#if priv.monthlyLimit != null}<button class="btn ghost" disabled={privBusy} onclick={() => savePrivate({ monthlyLimit: null })}>No limit</button>{/if}
+            </div>
+            {#if b.limit}
+              <div class="meter" class:warn={b.level === 'saving'} class:over={b.level === 'stopped'} role="meter" aria-valuemin="0" aria-valuemax={b.limit} aria-valuenow={b.month} aria-label="Spent this month">
+                <i style="width:{Math.min(100, pct(b.ratio))}%"></i><s style="left:{pct(b.saveAt)}%" title="Saving starts here"></s>
+              </div>
+              <span class="small budget-state {b.level}">
+                {#if b.level === 'stopped'}<CircleAlert size={13} /> Limit reached: {usd(b.month)} of {money(b.limit)}. Kern isn't using the private model until {resetDay(b.resets)}; raise the limit to turn it back on now.
+                {:else if b.level === 'saving'}<CircleAlert size={13} /> Saving: {usd(b.month)} of {money(b.limit)} used ({pct(b.ratio)}%). The built-in filter now sorts the mail it's sure about, and the model sees less of each email.
+                {:else}{usd(b.month)} of {money(b.limit)} used this month ({pct(b.ratio)}%). Saving starts at {money(b.limit * b.saveAt)}.{#if b.projected > b.limit} At this pace it reaches the limit before the month ends.{/if}{/if}
+              </span>
             {/if}
           </div>
         {/if}
@@ -589,6 +631,14 @@
   .spend { min-width: 92px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2, var(--bg-side)); }
   .spend em { display: block; font-style: normal; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
   .spend span { font-size: 11.5px; }
+  .meter { position: relative; height: 8px; border-radius: 99px; background: var(--bg-sunken); overflow: hidden; }
+  .meter i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--c-green); }
+  .meter.warn i { background: var(--c-orange); }
+  .meter.over i { background: var(--danger); }
+  .meter s { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-3); opacity: .6; }
+  .budget-state { display: flex !important; align-items: center; gap: 6px; }
+  .budget-state.saving { color: var(--c-orange) !important; }
+  .budget-state.stopped { color: var(--danger) !important; }
   .item:first-child { border-top: 0; }
   .item > div:first-child { flex: 1; min-width: 220px; }
   .item b { display: block; font-weight: 550; }
@@ -626,7 +676,8 @@
   .act .ev { flex: none; font-size: 11.5px; padding: 1px 7px; border-radius: 99px; background: var(--bg-sunken); color: var(--text-2); }
   .act .ev-junk { color: var(--danger); }
   .act .ev-inbox { color: var(--c-green); }
-  .act .ev-offline, .act .ev-unclear { color: var(--c-amber, var(--text-2)); }
+  .act .ev-offline, .act .ev-unclear, .act .ev-saving, .act .ev-saved { color: var(--c-amber, var(--text-2)); }
+  .act .ev-limit { color: var(--danger); }
   .test { display: inline-flex !important; align-items: center; gap: 5px; }
   .test.good { color: var(--c-green) !important; }
   .test.bad { color: var(--danger) !important; }
