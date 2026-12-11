@@ -101,6 +101,17 @@
 		tick().then(() => input?.focus());
 	}
 
+	// The answer being written. A new round (after the assistant used a tool) starts its text afresh.
+	let live = $state('');
+	const atBottom = () => !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+	async function onLive(text: string) {
+		const follow = atBottom(); // follow the answer only if the reader hasn't scrolled up
+		live = text;
+		if (!follow) return;
+		await tick();
+		scroller?.scrollTo({ top: scroller.scrollHeight });
+	}
+
 	async function send(text = draft) {
 		text = text.trim();
 		if (!text || sending || answering) return;
@@ -113,7 +124,7 @@
 			chat = await sendChat(chat, text, null, (c) => {
 				chat = c;
 				goto(`/intelligence?c=${c.id}`, { replaceState: true });
-			}, null, chat ? null : pickedModel);
+			}, null, chat ? null : pickedModel, onLive);
 			loadList();
 		} catch (e) {
 			draft = text;
@@ -122,6 +133,7 @@
 		} finally {
 			sending = false;
 			pendingText = '';
+			live = '';
 			await scrollDown();
 			input?.focus();
 		}
@@ -145,7 +157,7 @@
 		answering = a;
 		scrollDown();
 		try {
-			const updated = await answerPermission(c, a);
+			const updated = await answerPermission(c, a, onLive);
 			if (chat?.id === c.id) chat = updated;
 		} catch (e) {
 			ui.error(e);
@@ -153,6 +165,7 @@
 			api.get<Chat>(`/chats/${c.id}`).then((fresh) => { if (chat?.id === c.id) chat = fresh; }).catch(() => {});
 		} finally {
 			answering = null;
+			live = '';
 			scrollDown();
 		}
 	}
@@ -242,7 +255,7 @@
 					{/if}
 				</div>
 			{:else}
-				<div class="thread-wrap"><ChatThread messages={chat?.messages ?? []} {sending} {pendingText} pending={chat?.pending} granted={chat?.granted} {answering} onanswer={answer} onrevoke={revoke} /></div>
+				<div class="thread-wrap"><ChatThread messages={chat?.messages ?? []} {sending} {pendingText} {live} pending={chat?.pending} granted={chat?.granted} {answering} onanswer={answer} onrevoke={revoke} /></div>
 			{/if}
 		</div>
 

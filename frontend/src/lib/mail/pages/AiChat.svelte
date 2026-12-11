@@ -5,11 +5,12 @@
   // private model reads them.
   import { onMount, tick } from 'svelte';
   import { ArrowUp, MessageSquarePlus, PanelLeft, Trash2 } from '@lucide/svelte';
-  import { api, ApiError } from '../api.svelte.js';
+  import { api, gate } from '../api.svelte.js';
   import { navLink } from '../router.svelte.js';
   import { renderMarkdown } from '#lib/ai/md.ts';
   import Sparkle from '#lib/ai/Sparkle.svelte';
   import { ui } from '#lib/state/ui.svelte.ts';
+  import { streamPost } from '#lib/stream.ts';
 
   const IDEAS = [
     'What is waiting for my reply?',
@@ -25,6 +26,9 @@
   let input = $state('');
   let busy = $state(false);
   let pendingText = $state('');
+  // While an answer streams in: the searches and reads so far, and the text being written.
+  let liveSteps = $state([]);
+  let liveText = $state('');
   let error = $state('');
   let listOpen = $state(!narrow());
   let scroller = $state(null);
@@ -33,7 +37,7 @@
   const messages = $derived(chat?.messages ?? []);
 
   function failure(e) {
-    if (e instanceof ApiError && e.status === 409) return 'The assistant is busy with another request. Try again in a moment.';
+    if (e?.status === 409) return 'The assistant is busy with another request. Try again in a moment.';
     return (e && e.message) || 'Something went wrong. Try again.';
   }
 
@@ -98,7 +102,8 @@
     await tick();
     scroll();
     try {
-      const res = await api.post('/ai/chat', { chat: chat?.id ?? null, text });
+      const done = await streamPost('/api/mail/ai/chat/stream', { chat: chat?.id ?? null, text }, onEvent);
+      const { type: _t, ...res } = done;
       if (res.chat) {
         chat = res.chat;
         sessionStorage.setItem(KEY, String(res.chat.id));
@@ -108,7 +113,11 @@
       }
       loadList();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) chat = null;
+      if (e?.status === 404) chat = null;
+      if (e?.status === 403 && String(e.data?.code || '').startsWith('needs_2fa')) {
+        gate.code = e.data.code;
+        gate.detail = e.data.detail;
+      }
       if (!input.trim()) input = text;
       error = failure(e);
       await tick();
@@ -116,10 +125,20 @@
     } finally {
       busy = false;
       pendingText = '';
+      liveSteps = [];
+      liveText = '';
       await tick();
       scroll();
       box?.focus();
     }
+  }
+
+  function onEvent(ev) {
+    const follow = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+    if (ev.type === 'live') liveText = ev.text;
+    else if (ev.type === 'step') liveSteps = [...liveSteps, ev.step];
+    else return;
+    if (follow) tick().then(() => scroll(false));
   }
 
   function scroll(smooth = true) {
@@ -261,7 +280,18 @@
             <div class="msg user"><div class="bubble">{pendingText}</div></div>
             <div class="msg bot">
               <span class="avatar spin"><Sparkle size={15} /></span>
-              <div class="reply"><span class="working">Searching your mail and thinking…</span></div>
+              <div class="reply">
+                {#if liveSteps.length}
+                  <ol class="steps live-steps">
+                    {#each liveSteps as s, j (j)}<li><b>{s.label}</b>{#if s.detail}<span> · {s.detail}</span>{/if}</li>{/each}
+                  </ol>
+                {/if}
+                {#if liveText}
+                  <div class="prose">{@html renderMarkdown(liveText)}</div>
+                {:else}
+                  <span class="working">{liveSteps.length ? 'Reading and thinking…' : 'Searching your mail and thinking…'}</span>
+                {/if}
+              </div>
             </div>
           {/if}
         </div>
@@ -339,6 +369,7 @@
   .thought { margin: 6px 0 2px; padding: 2px 0 2px 14px; border-left: 2px solid var(--border-strong); color: var(--text-3); display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
   .steps { margin: 0; padding-left: 18px; line-height: 1.55; }
   .steps b { font-weight: 550; color: var(--text-2); }
+  .live-steps { margin: 0 0 8px; font-size: 12.5px; color: var(--text-3); }
   .reasoning { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; font-size: 12.5px; }
 
   .prose { line-height: 1.6; overflow-wrap: anywhere; max-width: 100%; }

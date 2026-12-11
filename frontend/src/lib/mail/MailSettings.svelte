@@ -534,7 +534,7 @@
           {@const b = priv.budget}
           <div class="item col usage">
             <div><b>Usage{priv.provider === 'openrouter' ? ' on OpenRouter' : ''}</b>
-              <span>{priv.spend?.calls ? `Kern has asked the model ${priv.spend.calls.toLocaleString()} time${priv.spend.calls === 1 ? '' : 's'} recently: ${(priv.spend.promptTokens + priv.spend.tokens).toLocaleString()} tokens${priv.spend.cost != null ? `, ${usd(priv.spend.cost)}` : ''}.` : 'Nothing asked yet.'}</span></div>
+              <span>{priv.spend?.calls ? `Kern has asked the model ${priv.spend.calls.toLocaleString()} time${priv.spend.calls === 1 ? '' : 's'} recently: ${(priv.spend.promptTokens + priv.spend.tokens).toLocaleString()} tokens${priv.spend.cost != null ? `, ${usd(priv.spend.cost)}` : ''}.` : priv.usage?.length ? '' : 'Nothing asked yet.'}</span></div>
             {#if b?.priced}
               <span class="faint small-label">What Kern spent, and the estimates from its average day over the last 30 days</span>
               <div class="spends">

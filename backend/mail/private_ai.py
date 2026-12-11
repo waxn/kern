@@ -251,10 +251,11 @@ def configure(data: dict) -> dict:
 KINDS = {"sorting": "Sorting mail", "chat": "Ask mail", "recap": "Weekly recap", "test": "Tests", "other": "Other"}
 
 
-def _request(c: dict, path: str, payload: dict | None, timeout: float, kind: str = "other") -> dict:
+def _request(c: dict, path: str, payload: dict | None, timeout: float, kind: str = "other", on_text=None) -> dict:
     """Every call to the endpoint. A chat completion is refused once the monthly limit is used up, asks
     OpenRouter for its price, and is counted under ``kind`` (KINDS) with its tokens and price (budget(),
-    usage_parts())."""
+    usage_parts()). With ``on_text`` the answer is streamed: each piece of its text is passed to it as it
+    arrives, and the whole answer is still returned the same way."""
     chat = path == "/chat/completions" and payload is not None
     if chat:
         b = budget(c)
@@ -262,7 +263,7 @@ def _request(c: dict, path: str, payload: dict | None, timeout: float, kind: str
             raise BudgetStop(limit_message(b))
         if is_openrouter(c) and "usage" not in payload:
             payload = {**payload, "usage": {"include": True}}
-    data = _send(c, path, payload, timeout)
+    data = _send_stream(c, path, payload, timeout, on_text) if chat and on_text else _send(c, path, payload, timeout)
     if chat and isinstance(data, dict):
         record_use(kind, data.get("usage"))
     return data
@@ -282,6 +283,29 @@ def _send(c: dict, path: str, payload: dict | None, timeout: float) -> dict:
     except urllib.error.HTTPError as e:
         raise PrivateAIError(f"The private model answered with an error ({e.code}).") from e
     except (urllib.error.URLError, OSError, ValueError) as e:  # includes timeouts and bad JSON
+        raise PrivateAIError(f"Could not reach the private model ({getattr(e, 'reason', e)}).") from e
+
+
+def _send_stream(c: dict, path: str, payload: dict, timeout: float, on_text) -> dict:
+    """_send, streamed (kern/sse_chat.py). A server that refuses to stream (or to stream with tools) is
+    asked again the plain way."""
+    from kern import sse_chat
+
+    headers = {**openrouter.headers(c["base_url"])}
+    key = _api_key(c)
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    if not is_openrouter(c):
+        payload = {**payload, "stream_options": {"include_usage": True}}
+    try:
+        return sse_chat.post(c["base_url"] + path, headers, payload, timeout, on_text=on_text)
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404, 422, 501):
+            return _send(c, path, {k: v for k, v in payload.items() if k != "stream_options"}, timeout)
+        raise PrivateAIError(f"The private model answered with an error ({e.code}).") from e
+    except sse_chat.StreamError as e:
+        raise PrivateAIError(f"The private model stopped with an error: {e}") from e
+    except (urllib.error.URLError, OSError, ValueError) as e:
         raise PrivateAIError(f"Could not reach the private model ({getattr(e, 'reason', e)}).") from e
 
 

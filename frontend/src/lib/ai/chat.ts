@@ -1,10 +1,17 @@
 import { api } from '../api.ts';
+import { streamPost } from '../stream.ts';
 import { refreshDoc, releaseDoc } from '../editor/doc.svelte.ts';
 import { ws } from '../state/workspace.svelte.ts';
 
 export interface ChatAction { verb: string; detail: string; page?: { id: string; title: string; icon: string } }
 export interface ChatSource { url: string; title: string }
-export interface ChatMessage { role: 'user' | 'assistant'; text: string; actions?: ChatAction[]; sources?: ChatSource[]; at?: string }
+export interface ChatMessage {
+	role: 'user' | 'assistant'; text: string; actions?: ChatAction[]; sources?: ChatSource[]; at?: string;
+	/** How the answer went: the model, seconds spent, tokens written, their speed, and the price (estimated from list prices for Anthropic). */
+	model?: string; seconds?: number; tokens?: number; tps?: number; cost?: number; costEstimated?: boolean; local?: boolean;
+}
+/** Called with the answer as it is being written: the whole text of the current round so far. */
+export type OnLive = (text: string, round: number) => void;
 export interface ChatSummary { id: string; title: string; updated_at: string }
 /** Permission scopes the server knows (backend notes/agent_access.py). */
 export type ChatScope = 'mail.read' | 'bookmarks.write';
@@ -31,7 +38,7 @@ function afterTurn(updated: Chat): Chat {
 }
 
 /** Send one message (creating the chat first if needed); refreshes whatever the assistant changed. */
-export async function sendChat(chat: Chat | null, text: string, page?: string | null, onCreated?: (c: Chat) => void, mailThread?: number | null, model?: ChatModel | null): Promise<Chat> {
+export async function sendChat(chat: Chat | null, text: string, page?: string | null, onCreated?: (c: Chat) => void, mailThread?: number | null, model?: ChatModel | null, onLive?: OnLive): Promise<Chat> {
 	// Save the open page first, so the assistant reads (and snapshots) what is on screen.
 	if (page) await releaseDoc(page, true);
 	let target = chat;
@@ -41,13 +48,21 @@ export async function sendChat(chat: Chat | null, text: string, page?: string | 
 		onCreated?.(target);
 	}
 	const body = mailThread ? { text, page: null, mail_thread: mailThread } : { text, page: page ?? null };
-	return afterTurn(await api.post<Chat>(`/chats/${target.id}/message`, body));
+	return afterTurn(await streamed(`/chats/${target.id}/message`, body, onLive));
 }
 
 /** Answer the waiting permission request; the turn then carries on on the server. */
-export async function answerPermission(chat: Chat, answer: PermissionAnswer): Promise<Chat> {
+export async function answerPermission(chat: Chat, answer: PermissionAnswer, onLive?: OnLive): Promise<Chat> {
 	if (!chat.pending) return chat;
-	return afterTurn(await api.post<Chat>(`/chats/${chat.id}/permission`, { id: chat.pending.id, decision: answer }));
+	return afterTurn(await streamed(`/chats/${chat.id}/permission`, { id: chat.pending.id, decision: answer }, onLive));
+}
+
+/** POST to an endpoint's streamed twin, passing the answer being written to onLive. */
+async function streamed(path: string, body: unknown, onLive?: OnLive): Promise<Chat> {
+	const done = await streamPost(`/api${path}/stream`, body, (ev) => {
+		if (ev.type === 'live') onLive?.(ev.text, ev.round);
+	});
+	return (done.chat ?? done) as Chat;
 }
 
 /** Take back an "allow in this chat" permission. */

@@ -788,6 +788,90 @@ class AgentTests(TestCase):
         self.assertEqual(listing[0]["title"], "make a physics group")
         self.assertEqual(self.c.delete(f"/api/chats/{chat['id']}").status_code, 204)
 
+    def test_streamed_chat_with_openai_provider(self):
+        import io
+        from unittest import mock
+        from kern import streaming
+        from notes import agent
+        self.c.put("/api/ai/config", {"provider": "ollama", "model": "llama"}, format="json")
+        chat = self.c.post("/api/chats", {}, format="json").json()
+        rounds = [
+            [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "create_page", "arguments": ""}}]}}]},
+             {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": json.dumps({"title": "Physics", "kind": "group"})}}]}}]}],
+            [{"choices": [{"delta": {"content": "Created "}}]}, {"choices": [{"delta": {"content": "your group."}}]},
+             {"choices": [], "usage": {"completion_tokens": 6, "cost": 0.0004}}],
+        ]
+        sent = []
+
+        class Res(io.BytesIO):
+            headers = {"Content-Type": "text/event-stream"}
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def fake(req, timeout=None):
+            sent.append(json.loads(req.data))
+            body = "".join(f"data: {json.dumps(c)}\n\n" for c in rounds[len(sent) - 1]) + "data: [DONE]\n\n"
+            return Res(body.encode())
+
+        with mock.patch("urllib.request.urlopen", fake), mock.patch.object(agent, "LIVE_EVERY", 0):
+            r = self.c.post(f"/api/chats/{chat['id']}/message/stream", {"text": "make a physics group"}, format="json")
+            events = streaming.read(r)
+        self.assertTrue(all(s["stream"] for s in sent))
+        lives = [e for e in events if e["type"] == "live"]
+        self.assertEqual(lives[-1], {"type": "live", "round": 2, "text": "Created your group."})
+        done = events[-1]
+        self.assertEqual(done["type"], "done", events)
+        last = done["chat"]["messages"][-1]
+        self.assertEqual(last["text"], "Created your group.")
+        self.assertEqual(last["actions"][0]["verb"], "Created group")
+        self.assertEqual((last["tokens"], last["cost"], last["model"]), (6, 0.0004, "llama"))
+        self.assertIn("seconds", last)
+
+    def test_streamed_chat_with_anthropic_estimates_the_price(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        from kern import streaming
+        from notes import agent
+
+        class Block:
+            type = "text"
+            text = "Hello there."
+            def model_dump(self, **kw): return {"type": "text", "text": self.text}
+
+        final = NS(content=[Block()], stop_reason="end_turn", container=None, model="claude-opus-5-5",
+                   usage=NS(input_tokens=1000, output_tokens=50, cache_read_input_tokens=0, cache_creation_input_tokens=0))
+
+        class Stream:
+            text_stream = iter(["Hello ", "there."])
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def get_final_message(self): return final
+
+        fake = mock.MagicMock()
+        fake.beta.messages.stream.return_value = Stream()
+        fake.messages.stream.return_value = Stream()
+        self.c.put("/api/ai/config", {"provider": "anthropic", "api_key": "sk-ant-test-123456789", "model": "claude-opus-5-5"}, format="json")
+        chat = self.c.post("/api/chats", {}, format="json").json()
+        with mock.patch("anthropic.Anthropic", return_value=fake), mock.patch.object(agent, "LIVE_EVERY", 0):
+            events = streaming.read(self.c.post(f"/api/chats/{chat['id']}/message/stream", {"text": "hi"}, format="json"))
+        self.assertEqual([e["text"] for e in events if e["type"] == "live"], ["Hello ", "Hello there."])
+        last = events[-1]["chat"]["messages"][-1]
+        self.assertEqual(last["text"], "Hello there.")
+        self.assertAlmostEqual(last["cost"], (1000 * 4 + 50 * 20) / 1e6)
+        self.assertTrue(last["costEstimated"])
+        self.assertEqual(last["tokens"], 50)
+        kw = fake.beta.messages.stream.call_args.kwargs
+        self.assertEqual(kw["fallbacks"], "default")
+
+    def test_streamed_chat_needs_setup_first(self):
+        chat = self.c.post("/api/chats", {}, format="json").json()
+        with self.settings():
+            from notes import ai
+            from unittest import mock
+            with mock.patch.object(ai, "is_ready", return_value=False):
+                r = self.c.post(f"/api/chats/{chat['id']}/message/stream", {"text": "hi"}, format="json")
+        self.assertEqual(r.status_code, 409)
+
     def test_web_tools_for_openai_compatible_providers(self):
         from unittest import mock
         self.c.put("/api/ai/config", {"provider": "ollama", "model": "llama"}, format="json")

@@ -129,6 +129,14 @@
 		}
 	}
 
+	// The answer being written; followed down only while the reader is at the bottom.
+	let live = $state('');
+	async function onLive(text: string) {
+		const follow = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
+		live = text;
+		if (follow) scrollDown(false);
+	}
+
 	async function send(text = draft) {
 		text = text.trim();
 		if (!text || sending || answering) return;
@@ -139,7 +147,7 @@
 		draft = '';
 		scrollDown();
 		try {
-			const updated = await sendChat(chat, text, pageId, (c) => remember(key, c.id), mailThread, chat ? null : pickedModel);
+			const updated = await sendChat(chat, text, pageId, (c) => remember(key, c.id), mailThread, chat ? null : pickedModel, (t) => { if (loadedKey === key) onLive(t); });
 			if (loadedKey === key) chat = updated;
 		} catch (e) {
 			draft = text;
@@ -148,6 +156,7 @@
 		} finally {
 			sending = false;
 			pendingText = '';
+			live = '';
 			scrollDown();
 			input?.focus();
 		}
@@ -179,7 +188,7 @@
 		answering = a;
 		scrollDown();
 		try {
-			const updated = await answerPermission(c, a);
+			const updated = await answerPermission(c, a, onLive);
 			if (chat?.id === c.id) chat = updated;
 		} catch (e) {
 			ui.error(e);
@@ -187,6 +196,7 @@
 			api.get<Chat>(`/chats/${c.id}`).then((fresh) => { if (chat?.id === c.id) chat = fresh; }).catch(() => {});
 		} finally {
 			answering = null;
+			live = '';
 			scrollDown();
 		}
 	}
@@ -235,7 +245,7 @@
 
 	<div class="scroll" bind:this={scroller}>
 		{#if chat?.messages.length || sending}
-			<ChatThread messages={chat?.messages ?? []} {sending} {pendingText} compact pending={chat?.pending} granted={chat?.granted} {answering} onanswer={answer} onrevoke={revoke} />
+			<ChatThread messages={chat?.messages ?? []} {sending} {pendingText} {live} compact pending={chat?.pending} granted={chat?.granted} {answering} onanswer={answer} onrevoke={revoke} />
 		{:else}
 			<div class="hello">
 				<p class="muted">{mailThread ? 'Ask about this email, draft a reply to copy, or turn it into a task or a note. It can read this conversation, never send or change mail.' : pageId ? 'Ask about this page, have it edit it, quiz you, or look things up.' : 'Ask about your notes or have it change them.'}</p>

@@ -691,6 +691,46 @@ def chat_permission(request, chat_id):
     return Response(chat_json(c, True))
 
 
+def _chat_stream(c, go):
+    """Answer as server-sent events (kern/streaming.py): "live" with the answer being written, then "done"
+    with the chat as the plain endpoint returns it, or "error". Setup problems still answer plainly."""
+    from kern import streaming
+
+    if not ai_mod.is_ready(ai_mod.config_for_chat(c.ai_override)):
+        return Response({"detail": "The AI assistant is not set up yet. Choose a provider in Settings → AI.", "setup": True}, status=409)
+
+    def work(emit):
+        go(emit)
+        c.refresh_from_db()
+        return {"chat": chat_json(c, True)}
+
+    return streaming.respond(work, (ai_mod.AIError,))
+
+
+@api_view(["POST"])
+def chat_message_stream(request, chat_id):
+    """POST /chats/<id>/message, streamed."""
+    c = _get_chat(chat_id)
+    text = str(request.data.get("text") or "").strip()
+    if not text:
+        return bad("Write a message first.")
+    mail_thread, page, mail_ok = request.data.get("mail_thread"), request.data.get("page"), _mail_ok(request)
+    if mail_thread is not None:
+        from accounts import site
+
+        if not site.get_all().get("allow_mail", True) or not mail_ok:
+            return bad("Mail needs two-factor sign-in on this device.")
+    return _chat_stream(c, lambda emit: agent.chat_turn(c, text[:20000], page, mail_ok=mail_ok, mail_thread=mail_thread, emit=emit))
+
+
+@api_view(["POST"])
+def chat_permission_stream(request, chat_id):
+    """POST /chats/<id>/permission, streamed."""
+    c = _get_chat(chat_id)
+    pid, decision, mail_ok = str(request.data.get("id") or ""), str(request.data.get("decision") or ""), _mail_ok(request)
+    return _chat_stream(c, lambda emit: agent.answer_permission(c, pid, decision, mail_ok=mail_ok, emit=emit))
+
+
 @api_view(["DELETE"])
 def chat_grant(request, chat_id, scope):
     """Take back an "allow in this chat" permission."""

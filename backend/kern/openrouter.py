@@ -8,9 +8,13 @@ APP_NAME = "Kern"
 APP_URL = os.environ.get("KERN_APP_URL") or "http://localhost:8420"
 
 
+def is_openrouter(url: str) -> bool:
+    host = urlsplit(url or "").hostname or ""
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
 def headers(url: str) -> dict:
     """The attribution headers for a request to ``url``; none unless it goes to OpenRouter."""
-    host = urlsplit(url or "").hostname or ""
-    if host != "openrouter.ai" and not host.endswith(".openrouter.ai"):
+    if not is_openrouter(url):
         return {}
     return {"HTTP-Referer": APP_URL, "X-OpenRouter-Title": APP_NAME, "X-Title": APP_NAME}

@@ -6,8 +6,10 @@
 	import { renderMarkdown } from './md.ts';
 	import Sparkle from './Sparkle.svelte';
 
-	let { messages, sending = false, pendingText = '', compact = false, pending = null, granted = [], answering = null, onanswer, onrevoke }: {
+	let { messages, sending = false, pendingText = '', live = '', compact = false, pending = null, granted = [], answering = null, onanswer, onrevoke }: {
 		messages: ChatMessage[]; sending?: boolean; pendingText?: string; compact?: boolean;
+		/** The answer as it is being written (streamed), shown in place of "Working on it…". */
+		live?: string;
 		/** A permission request the assistant is waiting on. */
 		pending?: ChatPending | null; granted?: ChatScope[]; answering?: PermissionAnswer | null;
 		onanswer?: (a: PermissionAnswer) => void; onrevoke?: (s: ChatScope) => void;
@@ -31,6 +33,23 @@
 			e.preventDefault();
 			open(a.getAttribute('href')!, e);
 		}
+	}
+
+	function stamp(iso: string) {
+		const d = new Date(iso);
+		const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+		return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+	}
+	const price = (c: number) => (c === 0 ? '$0' : c < 0.01 ? '$' + Number(c.toPrecision(2)) : '$' + c.toFixed(c < 1 ? 3 : 2));
+	/** Under an answer: when it came, how long it took, how fast the model wrote, and what it cost. */
+	function meta(m: ChatMessage) {
+		const out: { text: string; title: string }[] = [];
+		if (m.at) out.push({ text: stamp(m.at), title: new Date(m.at).toLocaleString() });
+		if (m.seconds != null) out.push({ text: `${m.seconds < 10 ? m.seconds.toFixed(1) : Math.round(m.seconds)} s`, title: 'Time to answer, tools and searches included' });
+		if (m.tps) out.push({ text: `${m.tps >= 100 ? Math.round(m.tps) : m.tps} tok/s`, title: `${m.tokens} tokens written` });
+		if (m.cost != null) out.push({ text: (m.costEstimated ? '≈ ' : '') + price(m.cost), title: m.costEstimated ? "Worked out from the provider's list prices" : 'What the provider charged for this answer' });
+		else if (m.local) out.push({ text: 'Free', title: 'Answered on a machine you run' });
+		return out;
 	}
 
 	const host = (url: string) => {
@@ -75,6 +94,12 @@
 							{/each}
 						</div>
 					{/if}
+					{#if m.model || m.seconds != null}
+						<div class="meta">
+							{#if m.model}<span class="model" title="The model that answered">{m.model}</span>{/if}
+							{#each meta(m) as x, k (k)}{#if k || m.model}<span class="dot" aria-hidden="true">·</span>{/if}<span title={x.title}>{x.text}</span>{/each}
+						</div>
+					{/if}
 				</div>
 			</div>
 		{/if}
@@ -91,7 +116,10 @@
 						{/each}
 					</ul>
 					{#if mailAsk}<p class="ask-note">Read only: it cannot send, change or delete email, and web search is turned off for the rest of this chat.</p>{/if}
-					{#if answering}
+					{#if answering && live}
+						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+						<div class="prose rt live" onclick={clickProse}>{@html renderMarkdown(live, linkFor)}</div>
+					{:else if answering}
 						<span class="thinking">{answering === 'deny' ? 'Telling it no…' : 'Working on it…'}</span>
 					{:else}
 						<div class="ask-btns">
@@ -116,7 +144,14 @@
 		<div class="msg user"><div class="bubble">{pendingText}</div></div>
 		<div class="msg bot">
 			<span class="avatar spin"><Sparkle size={compact ? 14 : 16} /></span>
-			<div class="body"><span class="thinking">Working on it…</span></div>
+			<div class="body">
+				{#if live}
+					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+					<div class="prose rt live" onclick={clickProse}>{@html renderMarkdown(live, linkFor)}</div>
+				{:else}
+					<span class="thinking">Working on it…</span>
+				{/if}
+			</div>
 		</div>
 	{/if}
 </div>
@@ -167,6 +202,11 @@
 	.grants { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: -6px; font-size: 11.5px; color: var(--text-3); }
 	.grant { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px 1px 8px; border-radius: 9px; background: var(--hover); color: var(--text-2); font-size: 11.5px; }
 	.grant:hover { background: var(--active); color: var(--text); }
+	.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 8px; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+	.meta .model { font-family: var(--font-mono); font-size: 11px; }
+	.dot { opacity: 0.6; }
+	.live { margin-top: 10px; }
+	.body > .live { margin-top: 0; }
 	.sources { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 8px; }
 	.src { padding: 1px 7px; border-radius: 9px; font-size: 11.5px; color: var(--text-2); text-decoration: none; background: var(--hover); }
 	.src:hover { color: var(--text); background: var(--active); }

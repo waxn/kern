@@ -228,7 +228,55 @@ def _today_line() -> str:
     return f"Today is {d:%A %Y-%m-%d}."
 
 
-def run(messages) -> dict:
+def precheck() -> None:
+    """The reasons a question can't be asked right now, raised before anything starts (so a streamed
+    request can still answer with a plain error)."""
+    c = private_ai._cfg()
+    if not private_ai.configured(c):
+        raise ChatError("Set up a private model in Settings → Mail first.", status=503)
+    b = private_ai.budget(c)
+    if b["level"] == "stopped":
+        raise ChatError(private_ai.limit_message(b), status=503)
+    if _lock.locked():
+        raise Busy
+
+
+LIVE_EVERY = 0.08  # seconds between live updates of the answer being written
+
+
+class _Live:
+    """Passes the answer being written to ``emit`` as {"type": "live", "round", "text"}: the whole visible
+    text so far (thinking left out, a half-arrived <think> tag held back), at most every LIVE_EVERY."""
+
+    def __init__(self, emit):
+        self.emit, self.round, self.acc, self.last, self.sent = emit, 0, "", 0.0, ""
+
+    def start(self):
+        self.round += 1
+        self.acc, self.sent = "", ""
+
+    def __call__(self, piece: str):
+        self.acc += piece
+        if time.monotonic() - self.last >= LIVE_EVERY:
+            self.flush()
+
+    def flush(self):
+        visible = split_message({"content": self.acc})[0]
+        tail = self.acc[-9:].lower()
+        for tag in ("</think>", "<think>"):
+            for n in range(len(tag) - 1, 0, -1):
+                if tail.endswith(tag[:n]) and visible.lower().endswith(tag[:n]):
+                    visible = visible[:-n].rstrip()
+                    break
+        if visible and visible != self.sent:
+            self.sent = visible
+            self.last = time.monotonic()
+            self.emit({"type": "live", "round": self.round, "text": visible})
+
+
+def run(messages, emit=None) -> dict:
+    """Answer the last question in ``messages``. With ``emit``, the answer is streamed: ``live`` events
+    carry the text as it is written and ``step`` events each search or read as it happens."""
     history = clean_history(messages)
     c = private_ai._cfg()
     if not private_ai.configured(c):
@@ -238,6 +286,7 @@ def run(messages) -> dict:
         raise ChatError(private_ai.limit_message(b), status=503)
     if not _lock.acquire(blocking=False):
         raise Busy
+    live = _Live(emit) if emit else None
     t0 = time.monotonic()
     left = lambda: TOTAL_BUDGET - (time.monotonic() - t0)  # noqa: E731
     try:
@@ -256,7 +305,12 @@ def run(messages) -> dict:
             if c.get("model"):
                 payload["model"] = c["model"]
             t = time.monotonic()
-            data = private_ai._request(c, "/chat/completions", payload, max(10, min(STEP_TIMEOUT, left())), "chat")
+            if live:
+                live.start()
+            data = private_ai._request(c, "/chat/completions", payload, max(10, min(STEP_TIMEOUT, left())), "chat",
+                                       **({"on_text": live} if live else {}))
+            if live:
+                live.flush()
             _tally(use, data, time.monotonic() - t)
             try:
                 return data["choices"][0]["message"]
@@ -285,6 +339,8 @@ def run(messages) -> dict:
                     name = call["function"]["name"]
                     result = run_tool(name, args) if isinstance(args, dict) else {"error": "Bad arguments."}
                     steps.append(_step(name, args if isinstance(args, dict) else {}, result))
+                    if emit:
+                        emit({"type": "step", "step": steps[-1]})
                     if isinstance(result, dict):
                         email_ids.update(i for i in [result.get("email_id")] if isinstance(i, int))
                         if name == "read_email_thread" and isinstance(result.get("thread_id"), int):
@@ -348,7 +404,7 @@ def _title(text: str) -> str:
     return t if len(t) <= 60 else t[:59].rstrip() + "…"
 
 
-def turn(chat_id, text) -> dict:
+def turn(chat_id, text, emit=None) -> dict:
     """Ask `text` in a saved chat (a new one when `chat_id` is None). Both turns are saved only when the
     model answered; a failure (busy, limit, model off) saves nothing. Returns the answer plus the chat."""
     from .models import MailChat
@@ -364,7 +420,7 @@ def turn(chat_id, text) -> dict:
     before = [{"role": m["role"], "content": m["content"]} for m in (chat.messages if chat else [])
               if isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
     asked_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    res = run([*before, {"role": "user", "content": text}])
+    res = run([*before, {"role": "user", "content": text}], emit)
     mine = {"role": "user", "content": text, "at": asked_at}
     theirs = {"role": "assistant", "content": res["reply"], **{k: res.get(k) for k in SHOWN}}
     if chat is None:

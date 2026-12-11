@@ -1979,6 +1979,32 @@ def ai_chat_one(request, pk):
 
 
 @api(("POST",))
+def ai_chat_stream(request):
+    """POST {chat, text}, answered as server-sent events (kern/streaming.py): "live" (the answer so far),
+    "step" (a search or read), then "done" with what POST /ai/chat answers, or "error"."""
+    from kern import streaming
+
+    from .. import ai_chat as chat
+
+    data = body(request)
+    chat_id, text = int_or_none(data.get("chat")), data.get("text")
+    try:
+        chat.precheck()
+    except chat.Busy:
+        raise ApiError("The private model is busy. Try again in a moment.", status=409, code="busy") from None
+    except chat.ChatError as err:
+        raise ApiError(str(err), status=err.status) from None
+
+    def work(emit):
+        try:
+            return chat.turn(chat_id, text, emit)
+        except chat.Busy:
+            raise chat.ChatError("The private model is busy. Try again in a moment.", status=409) from None
+
+    return streaming.respond(work, (chat.ChatError,))
+
+
+@api(("POST",))
 def ai_chat(request):
     from .. import ai_chat as chat
 

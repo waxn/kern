@@ -11,7 +11,10 @@
 }
 
 :80 {
-	encode zstd gzip
+	# Streamed answers (server-sent events) are not compressed: a compressor would hold the pieces back.
+	@stream path_regexp ^/api/.+/stream$
+	@compress not path_regexp ^/api/.+/stream$
+	encode @compress zstd gzip
 
 	header {
 		X-Content-Type-Options nosniff
@@ -24,6 +27,15 @@
 	# The backend is told the visitor's address (see the global options above), always as one
 	# value it can trust: it limits sign-in attempts per address.
 	handle /api/* {
+		# Chat answers as they are written (kern/streaming.py): passed on piece by piece. Caddy tries a
+		# reverse_proxy with a matcher before the one without.
+		reverse_proxy @stream backend:8000 {
+			header_up X-Forwarded-For {http.vars.client_ip}
+			flush_interval -1
+			transport http {
+				read_timeout 15m
+			}
+		}
 		reverse_proxy backend:8000 {
 			header_up X-Forwarded-For {http.vars.client_ip}
 		}

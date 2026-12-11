@@ -213,3 +213,100 @@ def test_old_shape_still_saves_nothing_and_local_models_have_no_price(loaded, ap
     r = api.post("/api/ai/chat", {"messages": [{"role": "user", "content": "hi"}]}).json()
     assert r["reply"] == "ok" and r["cost"] is None and r["tokens"] is None and r["tps"] is None and "chat" not in r
     assert MailChat.objects.count() == 0
+
+
+# --- streamed answers ------------------------------------------------------------------------
+
+def test_sse_reader_joins_text_tool_calls_and_usage(monkeypatch):
+    import io
+
+    from kern import sse_chat
+
+    chunks = [
+        {"choices": [{"delta": {"reasoning": "Let me look. "}}]},
+        {"choices": [{"delta": {"content": "Hel"}}]},
+        {"choices": [{"delta": {"content": "lo"}}]},
+        {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "search_mail", "arguments": '{"qu'}}]}}]},
+        {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": 'ery": "bob"}'}}]}, "finish_reason": "tool_calls"}]},
+        {"choices": [], "usage": {"completion_tokens": 9, "cost": 0.001}},
+    ]
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+
+    class Res(io.BytesIO):
+        headers = {"Content-Type": "text/event-stream"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(sse_chat.urllib.request, "urlopen", lambda req, timeout: Res(body.encode()))
+    seen = []
+    out = sse_chat.post("http://x/v1/chat/completions", {}, {"messages": []}, 5, on_text=seen.append)
+    m = out["choices"][0]["message"]
+    assert seen == ["Hel", "lo"] and m["content"] == "Hello" and m["reasoning"] == "Let me look. "
+    assert m["tool_calls"] == [{"id": "c1", "type": "function", "function": {"name": "search_mail", "arguments": '{"query": "bob"}'}}]
+    assert out["usage"]["cost"] == 0.001 and out["choices"][0]["finish_reason"] == "tool_calls"
+
+
+def streaming_model(monkeypatch, replies):
+    """A model that writes each reply's content in three pieces through on_text."""
+    def fake(c, path, payload, timeout, kind="other", on_text=None):
+        r = replies.pop(0)
+        text = r.get("content") or ""
+        for i in range(0, len(text), max(1, len(text) // 3 + 1)):
+            if on_text:
+                on_text(text[i:i + len(text) // 3 + 1])
+        return {"choices": [{"message": r}], "usage": {"completion_tokens": 30, "cost": 0.002}}
+
+    private_ai._save({"base_url": "http://localhost:1/v1", "model": "m"})
+    monkeypatch.setattr(private_ai, "_request", fake)
+
+
+def test_streamed_ask_mail_sends_live_text_steps_and_saves(loaded, api, monkeypatch):
+    from kern import streaming
+    from mail import ai_chat
+    from mail.models import MailChat
+
+    monkeypatch.setattr(ai_chat, "LIVE_EVERY", 0)
+    subject = Message.objects.first().subject
+    streaming_model(monkeypatch, [
+        {"content": "", "tool_calls": [{"id": "1", "function": {"name": "search_mail", "arguments": json.dumps({"query": subject})}}]},
+        {"content": "<think>hmm</think>Bob wrote about Friday."}])
+    r = api.post("/api/ai/chat/stream", {"chat": None, "text": "anything from Bob?"})
+    assert r.status_code == 200 and r["Content-Type"].startswith("text/event-stream")
+    events = streaming.read(r)
+    kinds = [e["type"] for e in events]
+    assert "step" in kinds and kinds[-1] == "done"
+    lives = [e["text"] for e in events if e["type"] == "live"]
+    assert lives and lives[-1] == "Bob wrote about Friday." and not any("hmm" in t or "<" in t for t in lives)
+    done = events[-1]
+    assert done["reply"] == "Bob wrote about Friday." and done["thinking"] == "hmm" and done["chat"]["id"]
+    assert MailChat.objects.get().messages[-1]["content"] == "Bob wrote about Friday."
+
+
+def test_streamed_ask_mail_refuses_before_streaming(loaded, api, monkeypatch):
+    from mail import ai_chat
+
+    private_ai._save({})
+    assert api.post("/api/ai/chat/stream", {"chat": None, "text": "hi"}).status_code == 503
+    streaming_model(monkeypatch, [])
+    assert ai_chat._lock.acquire(blocking=False)
+    try:
+        assert api.post("/api/ai/chat/stream", {"chat": None, "text": "hi"}).status_code == 409
+    finally:
+        ai_chat._lock.release()
+
+
+def test_streamed_errors_come_as_an_event(loaded, api, monkeypatch):
+    from kern import streaming
+
+    def broken(*a, **k):
+        raise private_ai.PrivateAIError("Could not reach the private model (refused).")
+
+    private_ai._save({"base_url": "http://localhost:1/v1", "model": "m"})
+    monkeypatch.setattr(private_ai, "_request", broken)
+    monkeypatch.setattr("mail.ai_chat._fallback", lambda c, h: (_ for _ in ()).throw(private_ai.PrivateAIError("down")))
+    events = streaming.read(api.post("/api/ai/chat/stream", {"chat": None, "text": "hi"}))
+    assert events[-1]["type"] == "error" and events[-1]["status"] == 503

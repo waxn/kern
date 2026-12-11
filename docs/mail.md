@@ -184,6 +184,15 @@ monthly limit) saves nothing. Under each answer: when it came, how long it took,
 `POST /api/ai/chat {chat, text}` asks in a saved chat (`chat: null` starts one); `GET /api/ai/chats`,
 `GET/DELETE /api/ai/chats/<id>`. The older `{messages}` form (the Android app) still works and saves nothing.
 
+Answers stream: the page asks `POST /api/ai/chat/stream` (same body), which answers with server-sent events
+(`backend/kern/streaming.py`): `step` for each search or read as it happens, `live` with the answer written so
+far (thinking left out), then `done` with what `/ai/chat` returns, or `error`. The model is asked with
+`"stream": true` (`backend/kern/sse_chat.py`); a server that won't stream is asked the plain way. The turn runs
+on in its own thread, so it still finishes and saves if the page is closed. Intelligence streams the same way
+(`/api/chats/<id>/message/stream` and `/permission/stream`) and shows the same line under each answer; for
+Anthropic models the price is worked out from Anthropic's list prices (`notes/agent.py` `ANTHROPIC_PRICES`) and
+marked "≈". Caddy passes `/api/…/stream` through uncompressed and unbuffered (`frontend/Caddyfile`).
+
 ### Private model costs and the monthly limit
 
 For a model that reports a price per call (OpenRouter does; a model on your own PC costs nothing), Kern adds

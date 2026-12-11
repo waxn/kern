@@ -5,12 +5,15 @@ and deletions go to the trash, so nothing it does is permanent.
 """
 import copy
 import json
+import time
 import uuid
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
 from django.http import Http404
-from kern import openrouter, tenancy
+import urllib.error
+
+from kern import openrouter, sse_chat, tenancy
 from django.db.models import Max
 from django.utils import timezone
 
@@ -180,6 +183,7 @@ class Run(AccessTools):
         self.granted: set = set(granted)
         self.mail_ok = bool(mail_ok) and mail_allowed()  # the administrator can turn mail off
         self.mail_seen = mail_seen
+        self.emit = None  # streaming: called with each event (live text); never saved with the run
 
     def state(self) -> dict:
         return {"actions": self.actions, "sources": self.sources, "snapshotted": [str(x) for x in self.snapshotted],
@@ -698,7 +702,7 @@ def pending_json(chat: Chat) -> dict | None:
     return {"id": p["id"], "asks": asks, "scopes": sorted({a["scope"] for a in asks})}
 
 
-def chat_turn(chat: Chat, text: str, page_id=None, mail_ok=False, mail_thread=None) -> Chat:
+def chat_turn(chat: Chat, text: str, page_id=None, mail_ok=False, mail_thread=None, emit=None) -> Chat:
     cfg = ai.config_for_chat(chat.ai_override)
     if not ai.is_ready(cfg):
         raise ai.AIError("The AI assistant is not set up yet. Choose a provider in Settings → AI.", 409)
@@ -727,13 +731,14 @@ def chat_turn(chat: Chat, text: str, page_id=None, mail_ok=False, mail_thread=No
             note += extra
             perms["mail_seen"] = True
     run = Run(perms["granted"], mail_ok, perms["mail_seen"])
+    run.emit = emit
     user_msg = f"<context>{note}</context>\n\n{text}"
     state = {"messages": [*chat.history, {"role": "user", "content": user_msg}], "steps": 0, "container": None,
              "reply": "", "text": text, "logged": False}
     return _drive(chat, cfg, provider_family, run, state)
 
 
-def answer_permission(chat: Chat, pending_id: str, decision: str, mail_ok=False) -> Chat:
+def answer_permission(chat: Chat, pending_id: str, decision: str, mail_ok=False, emit=None) -> Chat:
     """The user answered a permission request: run (or refuse) exactly the stored calls, then carry on."""
     p = chat.pending
     if not isinstance(p, dict) or p.get("id") != pending_id:
@@ -763,6 +768,7 @@ def answer_permission(chat: Chat, pending_id: str, decision: str, mail_ok=False)
             results[c["id"]] = execute(once, c["name"], c["input"])
         run.actions, run.sources, run.mail_seen = once.actions, once.sources, once.mail_seen
         run.snapshotted = once.snapshotted
+    run.emit = emit
     state = p["state"]
     _append_results(family, state["messages"], p["calls"], results)
     return _drive(chat, cfg, family, run, state)
@@ -776,9 +782,87 @@ def _append_results(family: str, messages: list, calls: list[dict], results: dic
         messages.extend({"role": "tool", "tool_call_id": c["id"], "content": results[c["id"]]} for c in calls)
 
 
+def _use(state: dict) -> dict:
+    """This turn's running count (kept in the state, so it survives a wait for permission): seconds spent
+    on it, tokens written, seconds the model spent writing them, and its price when the provider says."""
+    return state.setdefault("use", {"secs": 0.0, "tokens": 0, "gen": 0.0, "cost": 0.0, "priced": False})
+
+
+def _count(state: dict, tokens, secs: float, cost=None) -> None:
+    u = _use(state)
+    if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
+        u["tokens"] += tokens
+        u["gen"] += secs
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        u["cost"] += float(cost)
+        u["priced"] = True
+
+
+# Anthropic's list prices in dollars per million tokens (input, output); its answers carry no price, so
+# Kern works one out. Cache writes cost 1.25x input, cache reads 0.1x. Unknown models get no price.
+ANTHROPIC_PRICES = {
+    "claude-fable-5-2": (8, 40), "claude-fable-5-1": (10, 50), "claude-fable-5": (10, 50),
+    "claude-opus-5-5": (4, 20), "claude-opus-5": (5, 25), "claude-opus-4-8": (5, 25), "claude-opus-4-7": (5, 25),
+    "claude-opus-4-6": (5, 25), "claude-sonnet-5-5": (2, 10), "claude-sonnet-5": (2, 10), "claude-sonnet-4-6": (3, 15),
+    "claude-haiku-5-5": (0.1, 0.5), "claude-haiku-4-5": (1, 5),
+}
+
+
+def anthropic_cost(model: str, usage) -> float | None:
+    price = ANTHROPIC_PRICES.get(model or "")
+    if not price or usage is None:
+        return None
+    def n(k):
+        v = getattr(usage, k, None)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+    inp, out = price
+    return (n("input_tokens") * inp + n("cache_creation_input_tokens") * inp * 1.25
+            + n("cache_read_input_tokens") * inp * 0.1 + n("output_tokens") * out) / 1_000_000
+
+
+def _stats(state: dict) -> dict:
+    u = _use(state)
+    out = {"seconds": round(u["secs"], 1)}
+    if u["tokens"]:
+        out["tokens"] = u["tokens"]
+        if u["gen"] > 0:
+            out["tps"] = round(u["tokens"] / u["gen"], 1)
+    if u["priced"]:
+        out["cost"] = round(u["cost"], 6)
+        if u.get("estimated"):
+            out["costEstimated"] = True
+    return out
+
+
+class _Live:
+    """Streams the answer being written: {"type": "live", "round", "text"} with the whole text of this
+    round so far, at most every LIVE_EVERY seconds (and once more when the round ends)."""
+
+    def __init__(self, emit, state):
+        self.emit, self.state, self.acc, self.last, self.sent = emit, state, "", 0.0, ""
+
+    def __call__(self, piece: str):
+        self.acc += piece
+        if time.monotonic() - self.last >= LIVE_EVERY:
+            self.flush()
+
+    def flush(self):
+        if self.acc and self.acc != self.sent:
+            self.sent, self.last = self.acc, time.monotonic()
+            self.emit({"type": "live", "round": self.state["steps"], "text": self.acc})
+
+
+LIVE_EVERY = 0.08
+
+
 def _drive(chat: Chat, cfg: dict, family: str, run: Run, state: dict) -> Chat:
     loop = _anthropic_loop if family == "anthropic" else _openai_loop
-    waiting = loop(cfg, run, state)
+    t0 = time.monotonic()
+    try:
+        waiting = loop(cfg, run, state)
+    finally:
+        _use(state)["secs"] += time.monotonic() - t0
     if run.mail_seen:
         chat.permissions = {**(chat.permissions or {}), "mail_seen": True}
     if not state["logged"]:
@@ -792,7 +876,10 @@ def _drive(chat: Chat, cfg: dict, family: str, run: Run, state: dict) -> Chat:
                         "results": results, "waiting": pending, "run": run.state()}
         chat.save()
         return chat
-    answer = {"role": "assistant", "text": state["reply"] or "Done.", "actions": run.actions, "at": timezone.now().isoformat()}
+    answer = {"role": "assistant", "text": state["reply"] or "Done.", "actions": run.actions, "at": timezone.now().isoformat(),
+              "model": cfg.get("model") or "", **_stats(state)}
+    if cfg.get("provider") in ("ollama", "lmstudio") and "cost" not in answer:
+        answer["local"] = True  # a model on the user's own machine: shown as free
     if run.sources:
         answer["sources"] = run.sources[:8]
     chat.transcript = [*chat.transcript, answer]
@@ -838,11 +925,20 @@ def _anthropic_loop(cfg: dict, run: Run, state: dict):
             kwargs["output_config"] = {"effort": "medium"}
         if state["container"]:
             kwargs["container"] = state["container"]  # web search filters results in a code container; keep using it
+        t = time.monotonic()
         try:
             if use_fallbacks:
-                msg = client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs)
+                kwargs = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default", **kwargs}
+            api = client.beta.messages if use_fallbacks else client.messages
+            if run.emit:
+                live = _Live(run.emit, state)
+                with api.stream(**kwargs) as stream:
+                    for piece in stream.text_stream:
+                        live(piece)
+                    msg = stream.get_final_message()
+                live.flush()
             else:
-                msg = client.messages.create(**kwargs)
+                msg = api.create(**kwargs)
         except anthropic.AuthenticationError:
             raise ai.AIError("Anthropic rejected the API key. Check it in Settings → AI.", 401)
         except anthropic.NotFoundError:
@@ -855,6 +951,11 @@ def _anthropic_loop(cfg: dict, run: Run, state: dict):
             raise ai.AIError(f"Anthropic returned an error ({e.status_code}). Try again shortly.", 502)
         except anthropic.APIConnectionError:
             raise ai.AIError("Could not reach Anthropic.", 502)
+        usage = getattr(msg, "usage", None)
+        cost = anthropic_cost(getattr(msg, "model", None) or cfg["model"], usage)
+        _count(state, getattr(usage, "output_tokens", None), time.monotonic() - t, cost)
+        if cost is not None:
+            _use(state)["estimated"] = True
         # Keep the assistant turn exactly as returned (thinking and tool-use blocks included).
         content = [b.model_dump(mode="json", exclude_none=True) for b in msg.content]
         messages.append({"role": "assistant", "content": content})
@@ -901,6 +1002,26 @@ def collect_sources(run: Run, content: list[dict]) -> None:
             run.add_source(url, title)
 
 
+def _openai_call(url: str, headers: dict, payload: dict, run: Run, state: dict) -> dict:
+    """One completion; streamed when the page is listening (falling back to a plain request for a server
+    that won't stream with tools)."""
+    import urllib.request
+
+    if run.emit:
+        live = _Live(run.emit, state)
+        streamed = payload if "usage" in payload else {**payload, "stream_options": {"include_usage": True}}
+        try:
+            data = sse_chat.post(url, headers, streamed, 300, on_text=live)
+            live.flush()
+            return data
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 404, 422, 501):
+                raise
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=300) as res:
+        return json.loads(res.read().decode())
+
+
 def _openai_loop(cfg: dict, run: Run, state: dict):
     import urllib.request
     import urllib.error
@@ -913,19 +1034,24 @@ def _openai_loop(cfg: dict, run: Run, state: dict):
         tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
                  for t in offered]
         system = SYSTEM + (MAIL_NO_WEB if run.mail_seen else WEB_KERN)
-        body = json.dumps({"model": cfg["model"], "messages": [{"role": "system", "content": system}, *messages],
-                           "tools": tools, "max_tokens": ai.MAX_TOKENS}).encode()
+        payload = {"model": cfg["model"], "messages": [{"role": "system", "content": system}, *messages],
+                   "tools": tools, "max_tokens": ai.MAX_TOKENS}
+        if openrouter.is_openrouter(cfg["base_url"]):
+            payload["usage"] = {"include": True}  # OpenRouter then reports each call's price
         headers = {"Content-Type": "application/json", **openrouter.headers(cfg["base_url"]),
                    **({"Authorization": f"Bearer {key}"} if key else {})}
-        req = urllib.request.Request(ai.check_base_url(cfg["base_url"]) + "/chat/completions", data=body,
-                                     headers=headers, method="POST")
+        url = ai.check_base_url(cfg["base_url"]) + "/chat/completions"
+        t = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=300) as res:
-                data = json.loads(res.read().decode())
+            data = _openai_call(url, headers, payload, run, state)
+        except sse_chat.StreamError as e:
+            raise ai.AIError(f"The provider stopped with an error: {e}", 502)
         except urllib.error.HTTPError as e:
             raise ai.AIError(f"The provider returned an error ({e.code}). Does this model support tools?", 502)
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
             raise ai.AIError(f"Could not reach {cfg['base_url']} ({getattr(e, 'reason', e)}).", 502)
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        _count(state, usage.get("completion_tokens"), time.monotonic() - t, usage.get("cost"))
         try:
             m = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError):
