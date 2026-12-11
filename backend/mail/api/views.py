@@ -1123,6 +1123,44 @@ def private_ai_view(request):
     return private_ai.settings_json(check=True)
 
 
+@api(("GET", "PUT", "DELETE"))
+def face_view(request):
+    """Your picture on outgoing mail (mail/face.py). PUT {"pixels": base64 of 48×48 RGBA} sets it, DELETE
+    removes it; each answers {"png": data URL or null, "bytes"}."""
+    import base64
+    import binascii
+
+    from .. import face
+
+    if request.method == "PUT":
+        try:
+            face.save(base64.b64decode(str(body(request).get("pixels") or ""), validate=True))
+        except (binascii.Error, ValueError, face.FaceError) as exc:
+            raise ApiError(str(exc) if isinstance(exc, face.FaceError) else "That picture could not be read.") from exc
+    elif request.method == "DELETE":
+        face.remove()
+    png = face.get()
+    return {"png": "data:image/png;base64," + base64.b64encode(png).decode() if png else None,
+            "bytes": len(png) if png else 0}
+
+
+@api()
+def face_gravatar(request):
+    """Whether gravatar.com has a picture for your address (asked through the image proxy's guard, only
+    when you press Check): {"address", "has", "url"}."""
+    import base64
+
+    addr = (_mail_cfg().get("USERNAME") or "").strip()
+    if not addr:
+        raise ApiError("Connect a mail account first.")
+    try:
+        data = contact_photos._get(contact_photos.gravatar_url(addr))
+    except contact_photos.Unreachable as exc:
+        raise ApiError("Gravatar didn't answer. Try again in a minute.") from exc
+    return {"address": addr, "has": bool(data),
+            "url": f"data:{contact_photos.sniff(data) or 'image/png'};base64," + base64.b64encode(data).decode() if data else None}
+
+
 @api(("POST",))
 def private_ai_test(request):
     """Sort a sample promotional email with the private model now; says what it answered."""

@@ -63,6 +63,7 @@
       [trusted, rules, failed, idents] = await Promise.all([api.get('/trusted-senders'), api.get('/risk/rules'), api.get('/ops/failed'),
         api.get('/identities')]);
       loadPrivate(); // not awaited: an off PC takes a few seconds to say so
+      loadFace();
     } catch {
       /* not connected yet */
     }
@@ -108,6 +109,57 @@
     if (!(await ui.confirm({ title: `Stop sending as ${i.address}?`, message: 'Mail you already sent is not affected.', confirmLabel: 'Remove' }))) return;
     await api.del(`/identities/${i.id}`);
     idents = idents.filter((x) => x.id !== i.id);
+  }
+
+  // Your picture on outgoing mail (mail/face.py): scaled to 48×48 here, since the server has no image
+  // library; it reduces the colours until the PNG fits in a Face header and sends back what mail will carry.
+  let face = $state(null);
+  let faceBusy = $state(false);
+  let faceMsg = $state('');
+  let gravatar = $state(null);
+  async function loadFace() {
+    try {
+      face = await api.get('/face');
+    } catch {
+      /* leave it out */
+    }
+  }
+  async function pickFace(e) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    faceBusy = true;
+    faceMsg = '';
+    try {
+      const img = await createImageBitmap(file);
+      const side = Math.min(img.width, img.height); // the middle square, like a profile picture
+      const c = document.createElement('canvas');
+      c.width = c.height = 48;
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, 48, 48);
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 48, 48);
+      const px = g.getImageData(0, 0, 48, 48).data;
+      let bin = '';
+      for (let i = 0; i < px.length; i++) bin += String.fromCharCode(px[i]);
+      face = await api.put('/face', { pixels: btoa(bin) });
+    } catch (err) {
+      faceMsg = err?.message || 'That picture could not be read.';
+    } finally {
+      faceBusy = false;
+    }
+  }
+  async function removeFace() {
+    face = await api.del('/face');
+  }
+  async function checkGravatar() {
+    gravatar = { busy: true };
+    try {
+      gravatar = await api.get('/face/gravatar');
+    } catch (err) {
+      gravatar = { error: err.message };
+    }
   }
 
   // The private model (mail/private_ai.py): an endpoint on your own machine, apart from Intelligence.
@@ -553,6 +605,31 @@
   {#if prefsSrv.loaded}
     <div class="section-title">Writing</div>
     <div class="group">
+      {#if face}
+        <div class="item col facebox">
+          <div><b>Your picture</b><span>Sent inside each email you write, in a small “Face” header: no attachment, nothing to download. Kern and a
+            few other mail apps show it next to your name. Gmail and Outlook don't read it; see below for those.</span></div>
+          <div class="row lim">
+            {#if face.png}<img class="facepic" src={face.png} alt="You, as your mail carries it" width="48" height="48" />{/if}
+            <label class="btn" class:disabled={faceBusy}>{faceBusy ? 'Working…' : face.png ? 'Change picture…' : 'Choose a picture…'}
+              <input type="file" accept="image/*" hidden disabled={faceBusy} onchange={pickFace} /></label>
+            {#if face.png}<button class="btn ghost" disabled={faceBusy} onclick={removeFace}>Remove</button>
+              <span class="faint small-label">48 × 48, {face.bytes} bytes: the colours are reduced so it fits in the header.</span>{/if}
+          </div>
+          {#if faceMsg}<span class="test bad"><CircleAlert size={13} /> {faceMsg}</span>{/if}
+          <p class="hint"><b class="inline">Gravatar.</b> Many apps and websites look your address up on gravatar.com. Sign in there with
+            {acct?.address || 'your address'} and upload the same picture.
+            <a href="https://gravatar.com/connect/" target="_blank" rel="noopener noreferrer">Open Gravatar</a> ·
+            <button class="linkish" disabled={gravatar?.busy} onclick={checkGravatar}>{gravatar?.busy ? 'Checking…' : 'Check mine'}</button>
+            {#if gravatar?.has}<span class="grav ok"><img src={gravatar.url} alt="" width="20" height="20" /> Gravatar has a picture for you.</span>
+            {:else if gravatar?.has === false}<span class="grav">Gravatar has no picture for {gravatar.address} yet.</span>
+            {:else if gravatar?.error}<span class="grav bad">{gravatar.error}</span>{/if}</p>
+          <p class="hint"><b class="inline">Gmail.</b> Gmail shows a sender's picture only when the address is a Google account. If yours isn't a Gmail
+            address, create a free Google account with it (choose “Use your existing email” at
+            <a href="https://accounts.google.com/signup" target="_blank" rel="noopener noreferrer">accounts.google.com/signup</a>) and set a profile
+            picture there; Gmail users then see it next to your mail.</p>
+        </div>
+      {/if}
       <div class="item col"><div><b>Signature</b><span>Plain text, added below new messages after a “-- ” line.</span></div>
         <textarea class="input" rows="3" value={prefsSrv.signature} oninput={(e) => sigSoon(e.currentTarget.value)} placeholder="Your name&#10;example.com"></textarea></div>
       <div class="item"><div><b>Sign replies and forwards too</b></div><input type="checkbox" checked={prefsSrv.signature_on_replies} onchange={(e) => setPref({ signature_on_replies: e.currentTarget.checked })} /></div>
@@ -657,6 +734,15 @@
   .prov { padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text-2); }
   .prov.on { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .hint { margin: 0; font-size: 12.5px; color: var(--text-2); }
+  .facepic { width: 48px; height: 48px; border-radius: 50%; image-rendering: pixelated; border: 1px solid var(--border); }
+  .facebox label.btn { cursor: pointer; }
+  .facebox label.disabled { opacity: .5; pointer-events: none; }
+  .linkish { border: 0; background: none; padding: 0; color: var(--accent-ink); font-weight: 600; cursor: pointer; font-size: inherit; }
+  .linkish:hover { text-decoration: underline; }
+  .grav { display: inline-flex !important; align-items: center; gap: 6px; margin-left: 6px; }
+  .grav img { border-radius: 50%; }
+  .grav.ok { color: var(--c-green) !important; }
+  .grav.bad { color: var(--danger) !important; }
   .learned { display: flex; flex-direction: column; gap: 6px; }
   .small-label { font-size: 12px; }
   .learned ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

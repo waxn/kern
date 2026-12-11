@@ -134,7 +134,11 @@ def build_mime(draft: Draft, *, for_draft: bool = False) -> bytes:
                 maintype, subtype = "application", "octet-stream"
             msg.add_attachment(part.payload(), maintype=maintype or "application",
                                subtype=subtype or "octet-stream", filename=att.filename)
-    return msg.as_bytes()
+    if for_draft:
+        return msg.as_bytes()
+    from . import face
+
+    return face.add_to(msg.as_bytes())  # your picture, when you have set one (mail/face.py)
 
 
 def build_for_send(draft: Draft) -> tuple[bytes, str, list[str]]:

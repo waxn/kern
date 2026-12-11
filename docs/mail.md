@@ -186,6 +186,20 @@ Set a **monthly limit** there to cap it. It is Kern's own limit, apart from any 
   (phishing included), and chat and the recap pause. Raising the limit turns it back on at once.
 - Recent activity shows "Saved a call", "Saving mode" and "Limit reached".
 
+### Your picture on mail you send
+
+**Settings → Mail → Writing → Your picture** puts a picture on every email you send, in a `Face` header
+(`backend/mail/face.py`): a 48×48 PNG inside the message itself, so there is no attachment and nothing to
+fetch. The browser scales your picture down; the server, which has no image library, reduces its colours
+until the PNG fits the header's limit (725 bytes) and folds the header by hand so it is never an encoded word.
+Drafts saved to the server don't carry it, only mail that is sent.
+
+Kern shows a `Face` (mail/contact_photos.py, for mail that passed DMARC or an aligned DKIM check), as do Gnus,
+Claws Mail and a few others. Gmail and Outlook don't: Gmail shows pictures of Google accounts only, so the
+setting explains how to make a free Google account with your own address and set a photo there. It also links
+to Gravatar, which many apps and sites look up by address, and **Check mine** asks gravatar.com (through the
+image proxy's guard) whether it has one for you.
+
 ### Sign-in codes
 
 A sign-in or verification email shows its **one-time code** above the email with a **Copy code** button (web and
