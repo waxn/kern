@@ -2869,3 +2869,35 @@ class HardeningTests(TestCase):
 def timezone_now():
     from django.utils import timezone
     return timezone.now()
+
+
+class CalendarTests(TestCase):
+    """The Notes calendar: events and dated tasks from one endpoint, served without the mail gate."""
+
+    def setUp(self):
+        self.c = authed()
+
+    def test_window_holds_events_and_tasks(self):
+        t = self.c.post("/api/tasks", {"title": "Pay rent", "due": "2026-12-12"}, format="json").json()
+        self.c.post("/api/tasks", {"title": "Later", "due": "2027-02-01"}, format="json")
+        e = self.c.post("/api/calendar/events", {"title": "Dentist", "start": "2026-12-10T09:00:00Z",
+                                                 "end": "2026-12-10T10:00:00Z"}, format="json")
+        self.assertEqual(e.status_code, 201, e.content)
+        got = self.c.get("/api/calendar", {"from": "2026-12-01", "to": "2027-01-01"}).json()
+        self.assertEqual([x["title"] for x in got["events"]], ["Dentist"])
+        self.assertEqual([x["id"] for x in got["tasks"]], [t["id"]])
+
+    def test_repeating_event_and_edits(self):
+        r = self.c.post("/api/calendar/events", {"title": "Standup", "start": "2026-12-01T09:00:00Z",
+                                                 "recurrence": {"freq": "week", "interval": 1}}, format="json")
+        got = self.c.get("/api/calendar", {"from": "2026-12-08", "to": "2026-12-23"}).json()
+        self.assertEqual([x["occurrence_start"][:10] for x in got["events"]], ["2026-12-08", "2026-12-15", "2026-12-22"])
+        eid = r.json()["id"]
+        self.assertEqual(self.c.patch(f"/api/calendar/events/{eid}", {"title": "Sync"}, format="json").json()["title"], "Sync")
+        self.assertEqual(self.c.delete(f"/api/calendar/events/{eid}").status_code, 200)
+        self.assertEqual(self.c.delete(f"/api/calendar/events/{eid}").status_code, 404)
+
+    def test_bad_input(self):
+        self.assertEqual(self.c.get("/api/calendar", {"from": "nope", "to": "2027-01-01"}).status_code, 400)
+        self.assertEqual(self.c.get("/api/calendar", {"from": "2026-01-01", "to": "2027-12-31"}).status_code, 400)
+        self.assertEqual(self.c.post("/api/calendar/events", {"title": "", "start": "2026-12-10T09:00:00Z"}, format="json").status_code, 400)

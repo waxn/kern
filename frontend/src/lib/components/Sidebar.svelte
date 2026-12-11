@@ -140,6 +140,9 @@
 		<a class="nav" class:active={path === '/tasks'} href="/tasks" onclick={(e) => nav(e, '/tasks')}>
 			<CircleCheck size={15} strokeWidth={1.75} /><span>Tasks</span>{#if counts.today}<em class="badge">{counts.today}</em>{/if}
 		</a>
+		<a class="nav" class:active={path === '/calendar'} href="/calendar" onclick={(e) => nav(e, '/calendar')}>
+			<Calendar size={15} strokeWidth={1.75} /><span>Calendar</span>
+		</a>
 		<a class="nav" class:active={path === '/cards' || path === '/review'} href="/cards" onclick={(e) => nav(e, '/cards')}>
 			<Layers size={15} strokeWidth={1.75} /><span>Flashcards</span>{#if counts.due}<em class="badge">{counts.due}</em>{/if}
 		</a>

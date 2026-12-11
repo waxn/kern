@@ -19,6 +19,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +63,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.kern.data.ApiError
+import app.kern.data.KernJson
+import app.kern.data.Task
 import app.kern.data.jsonOf
 import app.kern.data.qs
 import app.kern.data.str
@@ -69,7 +78,6 @@ import app.kern.ui.theme.kern
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -89,8 +97,8 @@ import java.time.temporal.WeekFields
 import java.util.Locale
 
 /**
- * One occurrence from GET /mail/events. All-day events keep the calendar dates the server wrote
- * (so a server in another zone doesn't move them a day); timed ones are shown in this device's zone.
+ * One occurrence from GET /calendar. Every event is an instant that is shown in this device's zone;
+ * an all-day one starts at local midnight and ends at the midnight after its last day.
  */
 private class CalEvent(
     val key: String,
@@ -102,6 +110,9 @@ private class CalEvent(
     val location: String,
     val notes: String,
     val repeats: Boolean,
+    /** The repeat rule as the server names it: day, week, month or year (empty when the event does not repeat). */
+    val freq: String = "",
+    val interval: Int = 1,
 ) {
     /** Whether this occurrence falls on [day] (a timed event that runs over midnight counts on both days). */
     fun covers(day: LocalDate, zone: ZoneId): Boolean {
@@ -124,13 +135,15 @@ private data class CalDraft(
     val startTime: LocalTime,
     val endTime: LocalTime,
     val repeats: Boolean,
+    val freq: String = "",
+    val interval: Int = 1,
 )
 
 private enum class CalPick { NONE, DATE, END_DATE, START_TIME, END_TIME }
 
 /**
- * Month grid and the agenda for the selected day (GET /mail/events). Only the visible month is
- * fetched. Nothing here schedules alarms or notifications.
+ * Month grid and the agenda for the selected day: events and tasks that are due, from GET /calendar. Only the
+ * visible month is fetched. Nothing here schedules alarms or notifications.
  */
 @Composable
 fun CalendarScreen(ws: Workspace, nav: Nav) {
@@ -141,6 +154,8 @@ fun CalendarScreen(ws: Workspace, nav: Nav) {
     var month by remember { mutableStateOf(YearMonth.now()) }
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var rows by remember { mutableStateOf<List<CalEvent>>(emptyList()) }
+    var tasks by remember { mutableStateOf<List<Task>>(emptyList()) }
+    var draft by remember { mutableStateOf("") }
     // The month the rows were fetched for: rows from another month never show on this grid.
     var rowsMonth by remember { mutableStateOf<YearMonth?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -154,7 +169,9 @@ fun CalendarScreen(ws: Workspace, nav: Nav) {
         loading = true
         error = null
         try {
-            rows = loadCalendarMonth(ws, month, zone)
+            val (e, t) = loadCalendarMonth(ws, month, zone)
+            rows = e
+            tasks = t
             rowsMonth = month
             loading = false
         } catch (e: CancellationException) {
@@ -186,8 +203,8 @@ fun CalendarScreen(ws: Workspace, nav: Nav) {
         scope.launch {
             try {
                 val body = calPayload(d, zone, timing)
-                if (d.id == null) ws.kern.api.post<JsonObject>("/mail/events", body)
-                else ws.kern.api.patch<JsonObject>("/mail/events/${d.id}", body)
+                if (d.id == null) ws.kern.api.post<JsonObject>("/calendar/events", body)
+                else ws.kern.api.patch<JsonObject>("/calendar/events/${d.id}", body)
                 dialog = null
                 attempt++
             } catch (e: CancellationException) {
@@ -205,7 +222,7 @@ fun CalendarScreen(ws: Workspace, nav: Nav) {
         saving = true
         scope.launch {
             try {
-                ws.kern.api.delete("/mail/events/$id")
+                ws.kern.api.delete("/calendar/events/$id")
                 dialog = null
                 attempt++
             } catch (e: CancellationException) {
@@ -218,7 +235,44 @@ fun CalendarScreen(ws: Workspace, nav: Nav) {
         }
     }
 
+    fun toggleTask(t: Task) {
+        tasks = tasks.map { if (it.id == t.id) it.copy(done = !t.done) else it }
+        scope.launch {
+            try {
+                ws.kern.updateTask(t.id, "done" to !t.done)
+                if (t.recurrence != null) attempt++ // a repeating task moves to its next day
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                tasks = tasks.map { if (it.id == t.id) it.copy(done = t.done) else it }
+                snack.show(calError(e))
+            }
+        }
+    }
+
+    fun addTask() {
+        val title = draft.trim()
+        if (title.isEmpty() || saving) return
+        saving = true
+        draft = ""
+        scope.launch {
+            try {
+                ws.kern.createTask(title, due = selected.toString())
+                attempt++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                draft = title
+                snack.show(calError(e))
+            } finally {
+                saving = false
+            }
+        }
+    }
+
     val visible = if (rowsMonth == month) rows else emptyList()
+    val visibleTasks = if (rowsMonth == month) tasks else emptyList()
+    val todayKey = LocalDate.now().toString()
     val k = kern
     Column(Modifier.fillMaxSize().background(k.bg).statusBarsPadding().navigationBarsPadding()) {
         KTopBar("Calendar", onBack = { nav.back() }) {
@@ -258,6 +312,9 @@ fun CalendarScreen(ws: Workspace, nav: Nav) {
                                 val isSelected = day == selected
                                 val isToday = day == LocalDate.now()
                                 val hasEvent = visible.any { it.covers(day, zone) }
+                                val dayTasks = visibleTasks.filter { it.due == day.toString() }
+                                val hasTask = dayTasks.isNotEmpty()
+                                val late = dayTasks.any { !it.done && day.toString() < todayKey }
                                 Column(
                                     Modifier.fillMaxSize().clickable { selected = day },
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -275,7 +332,10 @@ fun CalendarScreen(ws: Workspace, nav: Nav) {
                                         )
                                     }
                                     Spacer(Modifier.height(3.dp))
-                                    Box(Modifier.size(5.dp).background(if (hasEvent) k.accent else Color.Transparent, CircleShape))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Box(Modifier.size(5.dp).background(if (hasEvent) k.accent else Color.Transparent, CircleShape))
+                                        Box(Modifier.size(5.dp).background(if (hasTask) (if (late) k.danger else k.green) else Color.Transparent, CircleShape))
+                                    }
                                 }
                             }
                         }
@@ -293,13 +353,21 @@ fun CalendarScreen(ws: Workspace, nav: Nav) {
         }
 
         val dayRows = visible.filter { it.covers(selected, zone) }.sortedWith(compareBy<CalEvent>({ !it.allDay }, { it.start.toInstant() }))
+        val dayTasks = visibleTasks.filter { it.due == selected.toString() }.sortedBy { it.done }
         val err = error
+        // Adding a task here puts it on the selected day, so the calendar and the task list are one thing.
+        KField(
+            draft, { draft = it }, "Add a task for this day", Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            keyboard = KeyboardOptions(imeAction = ImeAction.Done),
+            actions = KeyboardActions(onDone = { addTask() }),
+        )
         when {
             err != null -> ErrorState(err) { attempt++ }
-            dayRows.isEmpty() && !loading -> Text("Nothing on this day.", style = MaterialTheme.typography.bodyMedium, color = k.text3,
+            dayRows.isEmpty() && dayTasks.isEmpty() && !loading -> Text("Nothing on this day.", style = MaterialTheme.typography.bodyMedium, color = k.text3,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
             else -> LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                 items(dayRows) { e -> CalEventRow(e) { dialog = draftFor(e) } }
+                items(dayTasks, key = { it.id }) { t -> TaskRow(t, onToggle = { toggleTask(t) }, onClick = { nav.go("tasks?task=${t.id}") }) }
             }
         }
     }
@@ -362,6 +430,7 @@ private fun CalEventDialog(initial: CalDraft, busy: Boolean, onDismiss: () -> Un
     var startTime by remember { mutableStateOf(initial.startTime) }
     var endTime by remember { mutableStateOf(initial.endTime) }
     var picking by remember { mutableStateOf(CalPick.NONE) }
+    var freq by remember { mutableStateOf(initial.freq) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -381,6 +450,7 @@ private fun CalEventDialog(initial: CalDraft, busy: Boolean, onDismiss: () -> Un
                     CalPickRow("Starts", calTimeText(startTime, is24)) { picking = CalPick.START_TIME }
                     CalPickRow("Ends", calTimeText(endTime, is24)) { picking = CalPick.END_TIME }
                 }
+                CalRepeatChips(freq) { freq = it }
                 KField(notes, { notes = it }, "Notes", singleLine = false, minLines = 3)
                 if (initial.repeats) {
                     Text("This event repeats. Changes and deleting apply to the whole series.",
@@ -395,6 +465,7 @@ private fun CalEventDialog(initial: CalDraft, busy: Boolean, onDismiss: () -> Un
                     onSave(CalDraft(
                         id = initial.id, title = title.trim(), location = location.trim(), notes = notes.trim(), allDay = allDay,
                         date = date, endDate = maxOf(endDate, date), startTime = startTime, endTime = endTime, repeats = initial.repeats,
+                        freq = freq, interval = initial.interval,
                     ))
                 },
             ) { Text("Save", color = if (title.isNotBlank() && !busy) k.accent else k.text3) }
@@ -449,6 +520,22 @@ private fun CalEventDialog(initial: CalDraft, busy: Boolean, onDismiss: () -> Un
     }
 }
 
+/** How often an event repeats. The values are the server's: day, week, month, year. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CalRepeatChips(freq: String, onPick: (String) -> Unit) {
+    val k = kern
+    Text("Repeats", style = MaterialTheme.typography.labelMedium, color = k.text3, modifier = Modifier.padding(top = 4.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((value, label) in listOf("" to "Never", "day" to "Daily", "week" to "Weekly", "month" to "Monthly", "year" to "Yearly")) {
+            FilterChip(
+                selected = freq == value, onClick = { onPick(value) }, label = { Text(label) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = k.accent, selectedLabelColor = k.onAccent),
+            )
+        }
+    }
+}
+
 private fun calDateText(d: LocalDate): String = d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
 
 private fun calTimeText(t: LocalTime, is24: Boolean): String =
@@ -466,19 +553,21 @@ private fun draftFor(e: CalEvent): CalDraft {
     return CalDraft(
         id = e.id, title = e.title, location = e.location, notes = e.notes, allDay = e.allDay,
         date = startDate, endDate = e.end.toLocalDate(), startTime = e.start.toLocalTime(), endTime = endTime, repeats = e.repeats,
+        freq = e.freq, interval = e.interval,
     )
 }
 
 /**
  * Request body for POST and PATCH. The timing keys are left out when [timing] is false, so a PATCH
- * that only renames an event doesn't touch its start or end. All-day events run from midnight to
- * 23:59 of their last day.
+ * that only renames an event doesn't touch its start or end. All-day events run from midnight to the
+ * midnight after their last day, the way the web calendar writes them.
  */
 private fun calPayload(d: CalDraft, zone: ZoneId, timing: Boolean): JsonObject {
-    val fields = mutableListOf<Pair<String, Any?>>("title" to d.title, "location" to d.location, "notes" to d.notes)
+    val fields = mutableListOf<Pair<String, Any?>>("title" to d.title, "location" to d.location, "notes" to d.notes,
+        "recurrence" to if (d.freq.isEmpty()) null else mapOf("freq" to d.freq, "interval" to d.interval.coerceAtLeast(1)))
     if (timing) {
         val (start, end) = if (d.allDay) {
-            d.date.atStartOfDay(zone) to maxOf(d.endDate, d.date).atTime(23, 59).atZone(zone)
+            d.date.atStartOfDay(zone) to maxOf(d.endDate, d.date).plusDays(1).atStartOfDay(zone)
         } else {
             ZonedDateTime.of(d.date, d.startTime, zone) to ZonedDateTime.of(d.date, d.endTime, zone)
         }
@@ -492,12 +581,12 @@ private fun calPayload(d: CalDraft, zone: ZoneId, timing: Boolean): JsonObject {
 /** ISO 8601 with the offset, e.g. 2026-12-10T09:00:00+01:00, which the server reads as an aware datetime. */
 private fun calIso(z: ZonedDateTime): String = z.toOffsetDateTime().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
 
-/** Fetches the events of [month]: from its first day to the first day of the next month (the server's `to` is exclusive). */
-private suspend fun loadCalendarMonth(ws: Workspace, month: YearMonth, zone: ZoneId): List<CalEvent> {
-    val from = month.atDay(1).atStartOfDay(zone)
-    val to = month.plusMonths(1).atDay(1).atStartOfDay(zone)
-    val arr = ws.kern.api.get<JsonArray>("/mail/events" + qs("from" to calIso(from), "to" to calIso(to)))
-    return arr.mapNotNull { (it as? JsonObject)?.let(::calEvent) }
+/** Fetches the events and the tasks due in [month]: its first day to the first day of the next (the server's `to` is exclusive). */
+private suspend fun loadCalendarMonth(ws: Workspace, month: YearMonth, zone: ZoneId): Pair<List<CalEvent>, List<Task>> {
+    val res = ws.kern.api.get<JsonObject>("/calendar" + qs("from" to month.atDay(1).toString(), "to" to month.plusMonths(1).atDay(1).toString()))
+    val events = (res["events"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::calEvent) }
+    val tasks = (res["tasks"] as? JsonArray).orEmpty().mapNotNull { runCatching { KernJson.decodeFromJsonElement(Task.serializer(), it) }.getOrNull() }
+    return events to tasks
 }
 
 private fun calEvent(o: JsonObject): CalEvent? {
@@ -511,14 +600,23 @@ private fun calEvent(o: JsonObject): CalEvent? {
     val start: ZonedDateTime
     val end: ZonedDateTime
     if (allDay) {
-        val startDate = startRaw.toLocalDate()
+        // Stored as local midnight (an instant); the end is the midnight after the last day, or an older 23:59 on it.
+        val s0 = startRaw.atZoneSameInstant(zone)
+        val startDate = s0.toLocalDate()
+        val e0 = endRaw?.atZoneSameInstant(zone)
+        val lastDate = when {
+            e0 == null || !e0.isAfter(s0) -> startDate
+            e0.toLocalTime() == LocalTime.MIDNIGHT -> e0.toLocalDate().minusDays(1)
+            else -> e0.toLocalDate()
+        }
         start = startDate.atStartOfDay(zone)
-        end = maxOf(endRaw?.toLocalDate() ?: startDate, startDate).atStartOfDay(zone)
+        end = maxOf(lastDate, startDate).atStartOfDay(zone)
     } else {
         start = startRaw.atZoneSameInstant(zone)
         end = endRaw?.atZoneSameInstant(zone) ?: start
     }
-    val repeats = o["recurrence"]?.let { it !is JsonNull } == true
+    val rule = o["recurrence"] as? JsonObject
+    val repeats = rule != null
     return CalEvent(
         key = "$id|${o.str("occurrence_start") ?: o.str("start")}",
         id = id,
@@ -529,6 +627,8 @@ private fun calEvent(o: JsonObject): CalEvent? {
         location = o.str("location").orEmpty(),
         notes = o.str("notes").orEmpty(),
         repeats = repeats,
+        freq = rule.str("freq").orEmpty(),
+        interval = rule.str("interval")?.toIntOrNull() ?: 1,
     )
 }
 

@@ -2,6 +2,7 @@ from django.urls import path
 
 from . import views as v
 from . import views_db as db
+from . import views_calendar as cal
 from . import views_learn as learn
 from . import views_data as data
 from . import views_ci as civ
@@ -99,6 +100,9 @@ urlpatterns = [
     path("cards/stats", learn.card_stats),
     path("cards/undo", learn.card_undo),
     path("cards/<str:card_id>/review", learn.card_review),
+    path("calendar", cal.calendar),
+    path("calendar/events", cal.event_create),
+    path("calendar/events/<int:pk>", cal.event_detail),
     path("tasks", learn.task_list),
     path("tasks/summary", learn.task_summary),
     path("tasks/<str:task_id>", learn.task_detail),

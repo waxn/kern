@@ -72,7 +72,7 @@ SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
 # Paths Kern itself uses at the top level. An app can never take one of these. Keep in sync with
 # frontend/src/routes (kernapps/tests.py checks it) and frontend/src/lib/kernRoutes.ts.
 KERN_ROUTES = {
-    "apps", "archive", "cards", "developer", "doc", "files", "git", "graph", "intelligence", "login",
+    "apps", "archive", "calendar", "cards", "developer", "doc", "files", "git", "graph", "intelligence", "login",
     "mail", "review", "search", "settings", "signup", "tag", "tags", "tasks", "templates", "trash", "web",
 }
 RESERVED = KERN_ROUTES | {

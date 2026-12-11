@@ -22,7 +22,6 @@
   import StatsPage from '../pages/StatsPage.svelte';
   import ContactsPage from '../pages/ContactsPage.svelte';
   import AiChat from '../pages/AiChat.svelte';
-  import Calendar from '../pages/Calendar.svelte';
   import { loadTemplates } from '../templates.svelte.js';
   import Icon from './Icon.svelte';
 
@@ -274,8 +273,6 @@
       <ContactsPage />
     {:else if route.page === 'ai'}
       <AiChat />
-    {:else if route.page === 'calendar'}
-      <Calendar />
     {/if}
   </div>
   <!-- Connection trouble floats over the bottom instead of pushing the list down. -->

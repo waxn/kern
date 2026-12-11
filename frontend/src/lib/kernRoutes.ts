@@ -1,7 +1,7 @@
 // Kern's own top-level paths. Everything else at the top level may be an app (/<slug>/…, served by
 // the apps service). Keep in sync with src/routes and backend/kernapps/core.py (its tests check both).
 export const KERN_ROUTES = [
-	'apps', 'archive', 'cards', 'developer', 'doc', 'files', 'git', 'graph', 'intelligence', 'login',
+	'apps', 'archive', 'calendar', 'cards', 'developer', 'doc', 'files', 'git', 'graph', 'intelligence', 'login',
 	'mail', 'review', 'search', 'settings', 'signup', 'tag', 'tags', 'tasks', 'templates', 'trash', 'web'
 ];
 

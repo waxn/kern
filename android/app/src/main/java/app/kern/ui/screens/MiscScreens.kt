@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.AudioFile
 import app.kern.ui.components.sparkleIcon
 import app.kern.ui.components.tintOr
@@ -118,6 +119,7 @@ fun MoreScreen(ws: Workspace, nav: Nav) {
         item { Heading("Workspace") }
         item {
             Bordered {
+                MoreRow(Icons.Outlined.CalendarMonth, "Calendar") { nav.go("calendar") }
                 if (site?.allowMail != false) MoreRow(Icons.Outlined.Email, "Mail") { nav.go("mail") }
                 MoreRow(sparkleIcon, "Intelligence") { nav.go("intelligence") }
                 MoreRow(Icons.Outlined.Bookmark, "Bookmarks") { nav.go("bookmarks") }

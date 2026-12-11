@@ -21,7 +21,7 @@ export function tabInfo(path: string): { title: string; icon: string } {
 	}
 	const names: Record<string, string> = {
 		'/': 'Home', '/tags': 'Tags', '/trash': 'Trash', '/archive': 'Archive', '/settings': 'Settings',
-		'/templates': 'Templates', '/graph': 'Graph', '/tasks': 'Tasks', '/cards': 'Flashcards', '/review': 'Review',
+		'/templates': 'Templates', '/graph': 'Graph', '/tasks': 'Tasks', '/calendar': 'Calendar', '/cards': 'Flashcards', '/review': 'Review',
 		'/files': 'Files', '/developer': 'API', '/search': 'Search', '/intelligence': 'Intelligence', '/git': 'Git'
 	};
 	return { title: names[path] ?? 'Kern', icon: '' };
