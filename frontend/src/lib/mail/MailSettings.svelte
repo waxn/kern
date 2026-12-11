@@ -497,8 +497,10 @@
         </div>
         <div class="row lim"><span class="faint">Let it write up to</span><input class="input port" style="width:90px" type="number" min="200" max="200000" bind:value={privForm.maxTokens} aria-label="Most tokens it may write" /><span class="faint">tokens per email (thinking models use thousands before answering)</span>
         </div>
-        <textarea class="input" rows="4" maxlength="6000" bind:value={privForm.guidance} placeholder="Your own sorting rules, optional. e.g. “Anything from pentel.com or a shop's newsletter is junk. Mail from my school is always inbox.”" aria-label="Your own sorting rules"></textarea>
-        <p class="hint">Your rules, which the model reads before every email. Feedback you give on a single email is kept apart, under “Learned from your feedback”.</p>
+        <textarea class="input" rows="4" maxlength="6000" bind:value={privForm.guidance} placeholder="Your own sorting rules, one per line, optional. e.g. “Anything from pentel.com is junk.” “Mail from myschool.edu is always inbox.”" aria-label="Your own sorting rules"></textarea>
+        <p class="hint">One rule per line, each naming a sender's address or domain. The model is shown only the lines that name
+          the sender of the email it is sorting (its address, or its domain), so a line that names no address or domain is never
+          used. Feedback you give on a single email is kept apart, under “Learned from your feedback”.</p>
         {#if priv?.learned?.length}
           <div class="learned">
             <span class="faint small-label">Learned from your feedback ({priv.learned.length})</span>

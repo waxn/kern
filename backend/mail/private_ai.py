@@ -498,17 +498,10 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
     p = saving(c)  # near the monthly limit: show the model less of each email
     snippet = _neutral(" ".join((body_text or "").split())[:BODY_CHARS if p is None else int(SAVE_BODY - 600 * p)])
     # The owner's rules go in the user turn, right before the email: a small model weighs what is
-    # closest to the mail more than a long system prompt's general categories. Rules that name this
-    # sender come first and are spelled out as the deciding factor; the rest follow as general notes.
-    mine, other = split_rules(rules_text(c), message.from_addr)
-    if p is not None:  # the owner's typed rules come first, so they are the ones kept
-        keep, room = [], int(SAVE_RULES - 1500 * p)
-        for line in other:
-            room -= len(line) + 1
-            if room < 0:
-                break
-            keep.append(line)
-        other = keep
+    # closest to the mail more than a long system prompt's general categories. Only the rules that name
+    # this sender (their address, or their domain) are shown, spelled out as the deciding factor: rules
+    # about other senders would only cost tokens and could pull the verdict the wrong way.
+    mine = split_rules(rules_text(c), message.from_addr)[0]
     rules_part = ""
     if mine:
         rules_part += (f"THE OWNER HAS ALREADY TOLD YOU WHAT TO DO WITH MAIL FROM THIS SENDER ({message.from_addr}). "
@@ -518,9 +511,6 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
                        "kept (important, needed, keep, should be in the inbox) means VERDICT: inbox. Do not overrule "
                        "them because the mail looks like an account alert, notification or update, and quote only "
                        "rules written above in your REASON.\n\n")
-    if other:
-        rules_part += ("Other rules from the owner, which override the general guidance. Apply any that fit this "
-                       "email:\n" + "\n".join(other) + "\n\n")
     # The email between delimiters no sender can guess, its own text defused (_neutral): it is data,
     # never part of the instructions or of the answer.
     tag = f"email-{secrets.token_hex(4)}"

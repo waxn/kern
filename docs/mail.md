@@ -147,6 +147,10 @@ conversation's tab is its newest Inbox message's, kept in `ThreadFolder.category
 - **The private model**, when on, also names a tab (a `CATEGORY:` line in its answer) and its choice replaces the
   scan's. Junk is still decided as before; ordinary marketing the model calls junk goes to Junk, not to Promotions,
   unless your rules in Settings tell it to keep such mail.
+- **Your rules** (Settings → Mail → Private model) are read one line at a time. For each email the model is shown only
+  the lines that name its sender's address or domain (a subdomain counts: a rule about `myschool.edu` covers
+  `mail.myschool.edu`, but a rule about `alice@bank.example` is not shown for `eve@bank.example`); a line that names no
+  address or domain is never shown (`private_ai.split_rules`).
 
 `GET /api/threads?view=inbox&category=promotions` lists one tab (`primary` for Primary), the same `category` goes in
 the `all` scope of `POST /api/threads/actions`, and `GET /api/folders` returns `tabs` with each tab's unread and total.

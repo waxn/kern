@@ -364,15 +364,21 @@ def test_a_learned_rule_can_be_forgotten_and_typed_rules_stay(api):
 
 
 
-def test_typed_rules_reach_the_model_just_before_each_email(loaded, on, api, monkeypatch):
-    """The owner's own rules are in the message the model answers, before the email, on every sort."""
-    api.post("/api/private-ai", {"guidance": "Mail from my school is always inbox."})
+def test_only_rules_for_the_senders_domain_reach_the_model(loaded, on, api, monkeypatch):
+    """The model is shown the rule lines naming this sender's address or domain, before the email, and no others."""
+    api.post("/api/private-ai", {"guidance": "Mail from myschool.edu is always inbox.\nAnything from shop.example is junk.\n"
+                                             "Newsletters are junk."})
     prompts = []
     monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: prompts.append(p) or "VERDICT: junk\nREASON: An ad.")
     m = Message.objects.filter(folder__role=FolderRole.INBOX).first()
+    m.from_addr = "office@mail.myschool.edu"
     private_ai.classify(m, "Buy now")
-    assert "Mail from my school is always inbox." in prompts[-1]
-    assert prompts[-1].index("Mail from my school") < prompts[-1].index("From:")
+    p = prompts[-1]
+    assert "Mail from myschool.edu is always inbox." in p and p.index("myschool.edu is always") < p.index("From:")
+    assert "shop.example" not in p and "Newsletters are junk" not in p
+    m.from_addr = "deals@elsewhere.example"
+    private_ai.classify(m, "Buy now")
+    assert "ALREADY TOLD YOU" not in prompts[-1] and "myschool" not in prompts[-1]
 
 
 def test_mail_you_already_read_or_moved_back_is_not_judged_again(loaded, on, reachable, engine, server, monkeypatch):
@@ -427,9 +433,8 @@ def test_rules_naming_the_sender_come_first_and_say_how_to_read_them(loaded, on,
     p = prompts[-1]
     assert "ALREADY TOLD YOU" in p and "means VERDICT: junk" in p
     head = p[:p.index("From:")]
-    assert "railway notifications are useless" in head.split("Other rules")[0]
-    assert "linkedin.com" not in head.split("Other rules")[0]  # the LinkedIn rule is only a general note here
-    assert "notifications-noreply@linkedin.com" in head.split("Other rules")[1]
+    assert "railway notifications are useless" in head
+    assert "linkedin.com" not in p  # a rule about another sender is not shown at all
 
 
 def test_verdict_only_from_the_answer_format():
