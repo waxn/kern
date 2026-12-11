@@ -190,7 +190,8 @@ For a model that reports a price per call (OpenRouter does; a model on your own 
 every call's cost to a ledger in your data folder (`private_ai_spend.json`, `mail/private_ai.py` `budget()`):
 sorting, chat, the weekly recap and the test button alike. **Settings → Mail → Private model** shows what Kern
 spent this calendar month, where the month should end, and an estimate per month and per year from the average
-day of the last 30 days.
+day of the last 30 days. Below them, **this month by use** splits the calls, tokens and spend into sorting mail, Ask mail,
+the weekly recap and tests (`private_ai.usage_parts`; spend recorded before this split shows as "Earlier").
 
 Set a **monthly limit** there to cap it. It is Kern's own limit, apart from any limit on an OpenRouter key.
 

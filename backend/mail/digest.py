@@ -266,7 +266,7 @@ def build(now=None) -> dict:
     if mail:
         head = f"Here are {len(mail)} emails from the past week, newest first."
         prompt = _wrap(RECAP_SYSTEM, head, [_line(i + 1, m) for i, m in enumerate(mail)])
-        answer = private_ai.complete(RECAP_SYSTEM, prompt + "\n\nReply in the format.", max_tokens=_tokens())
+        answer = private_ai.complete(RECAP_SYSTEM, prompt + "\n\nReply in the format.", max_tokens=_tokens(), kind="recap")
         summary, checks = parse_recap(answer, len(mail))
         if not summary:
             raise private_ai.PrivateAIError("The private model's recap had no summary in it.")
@@ -275,7 +275,7 @@ def build(now=None) -> dict:
         head = f"Here are {len(junk)} emails from the past week that were sorted to Junk."
         try:
             answer = private_ai.complete(JUNK_SYSTEM, _wrap(JUNK_SYSTEM, head, [_line(i + 1, m, junk=True) for i, m in enumerate(junk)])
-                                         + "\n\nReply in the format.", max_tokens=_tokens())
+                                         + "\n\nReply in the format.", max_tokens=_tokens(), kind="recap")
             glance = [(junk[n - 1], why) for n, why in _numbers(answer, len(junk))[:MAX_JUNK_SHOWN]]
         except private_ai.PrivateAIError as e:  # the main recap still goes out
             log.info("junk part of the weekly recap skipped: %s", e)

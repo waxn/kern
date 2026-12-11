@@ -209,7 +209,7 @@ def _fallback(c, history) -> tuple[str, set]:
                       for m in rows) or "No emails match."
     convo = "\n".join(f"{m['role']}: {m['content']}" for m in history[:-1])
     prompt = f"{convo}\n\nEmails found for the question ({UNTRUSTED}):\n{found}\n\nQuestion: {history[-1]['content']}"
-    text = private_ai.complete(SYSTEM, prompt, max_tokens=_tokens(c), timeout=STEP_TIMEOUT)
+    text = private_ai.complete(SYSTEM, prompt, max_tokens=_tokens(c), timeout=STEP_TIMEOUT, kind="chat")
     answer, thought = split_message({"content": text})
     return answer, thought, {m.id for m in rows}, len(rows)
 
@@ -256,7 +256,7 @@ def run(messages) -> dict:
             if c.get("model"):
                 payload["model"] = c["model"]
             t = time.monotonic()
-            data = private_ai._request(c, "/chat/completions", payload, max(10, min(STEP_TIMEOUT, left())))
+            data = private_ai._request(c, "/chat/completions", payload, max(10, min(STEP_TIMEOUT, left())), "chat")
             _tally(use, data, time.monotonic() - t)
             try:
                 return data["choices"][0]["message"]

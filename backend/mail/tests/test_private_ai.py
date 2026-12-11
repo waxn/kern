@@ -621,3 +621,34 @@ def test_chat_refused_at_the_limit(api, on, monkeypatch):
     monkeypatch.setattr(private_ai, "budget", lambda c=None: {"level": "stopped", "limit": 1.0, "resets": "2027-01-01"})
     with pytest.raises(ai_chat.ChatError, match="monthly limit"):
         ai_chat.run([{"role": "user", "content": "anything from Bob?"}])
+
+
+def test_usage_is_split_by_use(api, on, priced):
+    ask()
+    ask()
+    private_ai.complete("s", "p", kind="chat")
+    private_ai.complete("s", "p", kind="recap")
+    parts = {p["kind"]: p for p in api.get("/api/private-ai").json()["usage"]}
+    assert parts["sorting"]["calls"] == 2 and parts["sorting"]["tokens"] == 110 and parts["sorting"]["cost"] == pytest.approx(0.5)
+    assert parts["chat"]["label"] == "Ask mail" and parts["chat"]["cost"] == pytest.approx(0.25)
+    assert parts["recap"]["calls"] == 1 and "earlier" not in parts
+    assert sum(p["cost"] for p in parts.values()) == pytest.approx(private_ai.budget()["month"])
+
+
+def test_old_unsplit_spend_shows_as_earlier(api, on, priced):
+    month = private_ai._today().strftime("%Y-%m")
+    private_ai._update_ledger(lambda led: led["months"].__setitem__(month, 0.4))  # spend from before uses were split
+    ask()
+    parts = {p["kind"]: p for p in private_ai.usage_parts()}
+    assert parts["earlier"]["cost"] == pytest.approx(0.4) and parts["sorting"]["cost"] == pytest.approx(0.25)
+
+
+def test_local_model_calls_are_counted_without_a_price(api, on, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(private_ai, "_send", lambda *a, **k: {"choices": [{"message": {"content": "VERDICT: inbox\nREASON: ok"}}],
+                                                              "usage": {"completion_tokens": 7, "prompt_tokens": 30}})
+    private_ai._budget_cache.clear()
+    ask()
+    parts = {p["kind"]: p for p in private_ai.usage_parts()}
+    assert parts["sorting"]["calls"] == 1 and parts["sorting"]["tokens"] == 37 and parts["sorting"]["cost"] == 0
+    assert private_ai.budget()["priced"] is False and private_ai.budget()["month"] == 0

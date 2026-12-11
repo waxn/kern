@@ -13,7 +13,7 @@ def model(monkeypatch, replies):
     """Stand in for the private model: each call returns the next reply (a dict message)."""
     calls = []
 
-    def fake(c, path, payload, timeout):
+    def fake(c, path, payload, timeout, kind="other"):
         calls.append(payload)
         r = replies.pop(0)
         if isinstance(r, Exception):
@@ -159,7 +159,7 @@ def priced(monkeypatch, replies):
     """Like model(), with OpenRouter-style usage (tokens written, price) on each answer."""
     calls = []
 
-    def fake(c, path, payload, timeout):
+    def fake(c, path, payload, timeout, kind="other"):
         calls.append(payload)
         return {"choices": [{"message": replies.pop(0)}], "usage": {"completion_tokens": 40, "cost": 0.0021}}
 

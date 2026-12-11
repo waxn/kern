@@ -133,6 +133,7 @@ def settings_json(*, check: bool = False) -> dict:
         "spend": spend_summary(),
         "monthlyLimit": c.get("monthly_limit"),
         "budget": budget(c),
+        "usage": usage_parts(),
     }
     if check and configured(c) and is_openrouter(c):
         out["account"] = openrouter_account(c)
@@ -247,9 +248,13 @@ def configure(data: dict) -> dict:
 # --- talking to the endpoint --------------------------------------------------------------
 
 
-def _request(c: dict, path: str, payload: dict | None, timeout: float) -> dict:
+KINDS = {"sorting": "Sorting mail", "chat": "Ask mail", "recap": "Weekly recap", "test": "Tests", "other": "Other"}
+
+
+def _request(c: dict, path: str, payload: dict | None, timeout: float, kind: str = "other") -> dict:
     """Every call to the endpoint. A chat completion is refused once the monthly limit is used up, asks
-    OpenRouter for its price, and adds that price to the month's spend (budget())."""
+    OpenRouter for its price, and is counted under ``kind`` (KINDS) with its tokens and price (budget(),
+    usage_parts())."""
     chat = path == "/chat/completions" and payload is not None
     if chat:
         b = budget(c)
@@ -259,9 +264,7 @@ def _request(c: dict, path: str, payload: dict | None, timeout: float) -> dict:
             payload = {**payload, "usage": {"include": True}}
     data = _send(c, path, payload, timeout)
     if chat and isinstance(data, dict):
-        cost = (data.get("usage") or {}).get("cost") if isinstance(data.get("usage"), dict) else None
-        if isinstance(cost, (int, float)) and not isinstance(cost, bool):
-            add_cost(float(cost))
+        record_use(kind, data.get("usage"))
     return data
 
 
@@ -292,7 +295,7 @@ def list_models(c: dict | None = None) -> list[str]:
 
 
 def complete(system: str, prompt: str, *, max_tokens: int = 400, meta: dict | None = None,
-             timeout: int | None = None) -> str:
+             timeout: int | None = None, kind: str = "other") -> str:
     """One chat completion. Raises PrivateAIError when it can't be had. ``meta``, when given, is
     filled with how it went (seconds, finish reason, token counts) for the activity log."""
     c = _cfg()
@@ -310,7 +313,7 @@ def complete(system: str, prompt: str, *, max_tokens: int = 400, meta: dict | No
         payload["usage"] = {"include": True}  # OpenRouter then reports the dollar cost of each call
     t0 = time.monotonic()
     try:
-        data = _request(c, "/chat/completions", payload, timeout or int(c.get("timeout") or DEFAULT_TIMEOUT))
+        data = _request(c, "/chat/completions", payload, timeout or int(c.get("timeout") or DEFAULT_TIMEOUT), kind)
     finally:
         if meta is not None:
             meta["secs"] = round(time.monotonic() - t0, 1)
@@ -523,7 +526,8 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
     meta: dict = {}
     tokens = int(c.get("max_tokens") or DEFAULT_TOKENS)
     try:
-        answer = complete(SORT_SYSTEM, prompt, max_tokens=tokens, meta=meta, timeout=timeout)
+        answer = complete(SORT_SYSTEM, prompt, max_tokens=tokens, meta=meta, timeout=timeout,
+                          kind="test" if test else "sorting")
     except BudgetStop as e:
         activity("limit", reason=str(e), **who)
         return None
@@ -910,16 +914,36 @@ def _update_ledger(change) -> dict:
     return led
 
 
-def add_cost(cost: float) -> None:
-    """Add one call's price to today's and this month's spend."""
+def _num(v) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+
+
+def record_use(kind: str, usage) -> None:
+    """Count one model call under ``kind``: its tokens always, its price when the model reports one
+    (which also adds it to today's and this month's spend, for budget())."""
+    usage = usage if isinstance(usage, dict) else {}
+    tokens = int((_num(usage.get("prompt_tokens")) or 0) + (_num(usage.get("completion_tokens")) or 0))
+    add_cost(_num(usage.get("cost")), kind=kind if kind in KINDS else "other", tokens=tokens)
+
+
+def add_cost(cost: float | None, *, kind: str = "other", tokens: int = 0) -> None:
+    """Add one call to this month's count for ``kind`` and, when it has a price, to the spend."""
     today = _today()
 
     def change(led):
         day, month = today.isoformat(), today.strftime("%Y-%m")
-        led["days"][day] = round(led["days"].get(day, 0.0) + cost, 8)
-        led["months"][month] = round(led["months"].get(month, 0.0) + cost, 8)
-        led["priced"] = True
-        led["first"] = min(led.get("first") or day, day)
+        if cost is not None:
+            led["days"][day] = round(led["days"].get(day, 0.0) + cost, 8)
+            led["months"][month] = round(led["months"].get(month, 0.0) + cost, 8)
+            led["priced"] = True
+            led["first"] = min(led.get("first") or day, day)
+        kinds = led.get("kinds") if isinstance(led.get("kinds"), dict) else {}
+        k = {"calls": 0, "tokens": 0, "cost": 0.0, **((kinds.get(month) or {}).get(kind) or {})}
+        k["calls"] += 1
+        k["tokens"] += tokens
+        k["cost"] = round(k["cost"] + (cost or 0.0), 8)
+        kinds[month] = {**(kinds.get(month) or {}), kind: k}
+        led["kinds"] = dict(sorted(kinds.items())[-LEDGER_MONTHS:])
         cut = (today - timedelta(days=LEDGER_DAYS)).isoformat()
         led["days"] = {d: v for d, v in led["days"].items() if d >= cut}
         led["months"] = dict(sorted(led["months"].items())[-LEDGER_MONTHS:])
@@ -929,6 +953,24 @@ def add_cost(cost: float) -> None:
     except Exception:  # noqa: BLE001 - counting must never break mail
         log.exception("could not record the private model's cost")
     _budget_cache.pop(_key(), None)
+
+
+def usage_parts() -> list[dict]:
+    """This month's calls, tokens and spend by use (KINDS), largest spend first. Spend from before uses
+    were counted apart shows as one "Earlier (not split)" line, so the parts add up to the month."""
+    today = _today()
+    month = today.strftime("%Y-%m")
+    try:
+        led = _read_ledger()
+    except Exception:  # noqa: BLE001
+        return []
+    kinds = ((led.get("kinds") or {}).get(month) or {}) if isinstance(led.get("kinds"), dict) else {}
+    out = [{"kind": k, "label": KINDS.get(k, k), "calls": int(v.get("calls") or 0), "tokens": int(v.get("tokens") or 0),
+            "cost": round(float(v.get("cost") or 0.0), 6)} for k, v in kinds.items() if isinstance(v, dict)]
+    rest = float(led["months"].get(month, 0.0)) - sum(p["cost"] for p in out)
+    if rest > 0.0005:
+        out.append({"kind": "earlier", "label": "Earlier (not split)", "calls": None, "tokens": None, "cost": round(rest, 6)})
+    return sorted(out, key=lambda p: (-p["cost"], -(p["calls"] or 0)))
 
 
 def budget(c: dict | None = None) -> dict:

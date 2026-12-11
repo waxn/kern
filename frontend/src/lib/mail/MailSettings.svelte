@@ -530,7 +530,7 @@
         <div class="item"><div><b>Weekly recap</b><span>Every Monday morning an email lands in your Inbox: what the week's mail was about, what may need you, and the few Junk mails worth a glance. Written by the private model; nothing leaves your machine.</span></div>
           <div class="row"><button class="btn" onclick={sendRecap} title="Write this week's recap now">Send one now</button>
             <input type="checkbox" checked={priv.weeklyRecap} onchange={(e) => savePrivate({ weeklyRecap: e.currentTarget.checked })} /></div></div>
-        {#if priv.provider === 'openrouter' || priv.spend?.calls || priv.budget?.priced}
+        {#if priv.provider === 'openrouter' || priv.spend?.calls || priv.budget?.priced || priv.usage?.length}
           {@const b = priv.budget}
           <div class="item col usage">
             <div><b>Usage{priv.provider === 'openrouter' ? ' on OpenRouter' : ''}</b>
@@ -543,6 +543,26 @@
                 <div class="spend" title="The daily average of the last 30 days × 365 ÷ 12"><em>≈ {usd(b.estMonth)}</em><span>Per month</span></div>
                 <div class="spend" title="The daily average of the last 30 days × 365"><em>≈ {usd(b.estYear)}</em><span>Per year</span></div>
               </div>
+            {/if}
+            {#if priv.usage?.length}
+              {@const total = priv.usage.reduce((n, p) => n + (p.cost || 0), 0)}
+              <span class="faint small-label">This month by use</span>
+              <table class="uses">
+                <thead><tr><th>Use</th><th class="num">Calls</th><th class="num">Tokens</th>{#if b?.priced}<th class="num">Spent</th><th></th>{/if}</tr></thead>
+                <tbody>
+                  {#each priv.usage as p (p.kind)}
+                    <tr>
+                      <td>{p.label}</td>
+                      <td class="num">{p.calls != null ? p.calls.toLocaleString() : '—'}</td>
+                      <td class="num">{p.tokens != null ? p.tokens.toLocaleString() : '—'}</td>
+                      {#if b?.priced}
+                        <td class="num">{p.cost ? usd(p.cost) : '$0'}</td>
+                        <td class="share"><span class="bar" style="width:{total ? Math.round((p.cost / total) * 100) : 0}%"></span></td>
+                      {/if}
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
             {/if}
             {#if priv.account}
               <span class="faint small-label">This key on OpenRouter (everything it was used for)</span>
@@ -707,6 +727,13 @@
   .item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
   .item.col { flex-direction: column; align-items: stretch; }
   .spends { display: flex; flex-wrap: wrap; gap: 8px; }
+  .uses { width: 100%; max-width: 520px; border-collapse: collapse; font-size: 12.5px; }
+  .uses th { text-align: left; font-weight: 550; color: var(--text-3); padding: 4px 8px 4px 0; border-bottom: 1px solid var(--border); }
+  .uses td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--border); }
+  .uses tr:last-child td { border-bottom: 0; }
+  .uses .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .uses .share { width: 30%; }
+  .uses .bar { display: block; height: 6px; min-width: 2px; border-radius: 3px; background: var(--accent); opacity: .75; }
   .spend { min-width: 92px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2, var(--bg-side)); }
   .spend em { display: block; font-style: normal; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
   .spend span { font-size: 11.5px; }
