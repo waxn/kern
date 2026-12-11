@@ -151,3 +151,65 @@ def test_recurring_event_expands_in_window(api):
                              "recurrence": {"freq": "week", "interval": 1}})
     got = api.get("/api/events", **{"from": "2026-12-08T00:00:00Z", "to": "2026-12-23T00:00:00Z"}).json()
     assert [e["occurrence_start"][:10] for e in got] == ["2026-12-08", "2026-12-15", "2026-12-22"]
+
+
+# --- saved Ask mail chats and the line under each reply -------------------------------------
+
+def priced(monkeypatch, replies):
+    """Like model(), with OpenRouter-style usage (tokens written, price) on each answer."""
+    calls = []
+
+    def fake(c, path, payload, timeout):
+        calls.append(payload)
+        return {"choices": [{"message": replies.pop(0)}], "usage": {"completion_tokens": 40, "cost": 0.0021}}
+
+    private_ai._save({"base_url": "http://localhost:1/v1", "model": "m"})
+    monkeypatch.setattr(private_ai, "_request", fake)
+    return calls
+
+
+def test_saved_chat_keeps_both_turns_and_sends_the_history(loaded, api, monkeypatch):
+    from mail.models import MailChat
+
+    calls = priced(monkeypatch, [{"content": "First answer."}, {"content": "Second answer."}])
+    r = api.post("/api/ai/chat", {"chat": None, "text": "  What came in today?  "}).json()
+    assert r["reply"] == "First answer." and r["chat"]["title"] == "What came in today?"
+    assert r["tokens"] == 40 and r["cost"] == pytest.approx(0.0021) and r["tps"] > 0 and r["at"]
+    cid = r["chat"]["id"]
+    r2 = api.post("/api/ai/chat", {"chat": cid, "text": "And yesterday?"}).json()
+    sent = [m["content"] for m in calls[1]["messages"] if m["role"] in ("user", "assistant")]
+    assert sent == ["What came in today?", "First answer.", "And yesterday?"]
+    msgs = r2["chat"]["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant"]
+    assert msgs[3]["content"] == "Second answer." and msgs[3]["cost"] == pytest.approx(0.0021) and msgs[0]["at"]
+    assert MailChat.objects.count() == 1
+    listed = api.get("/api/ai/chats").json()
+    assert [c["id"] for c in listed] == [cid]
+    assert api.get(f"/api/ai/chats/{cid}").json()["messages"] == msgs
+    assert api.delete(f"/api/ai/chats/{cid}").status_code == 200
+    assert api.get("/api/ai/chats").json() == [] and api.get(f"/api/ai/chats/{cid}").status_code == 404
+    assert api.post("/api/ai/chat", {"chat": cid, "text": "hi"}).status_code == 404
+
+
+def test_failed_turn_saves_nothing(loaded, api, monkeypatch):
+    from mail import ai_chat
+    from mail.models import MailChat
+
+    model(monkeypatch, [])
+    assert ai_chat._lock.acquire(blocking=False)
+    try:
+        assert api.post("/api/ai/chat", {"chat": None, "text": "hi"}).status_code == 409
+    finally:
+        ai_chat._lock.release()
+    private_ai._save({})
+    assert api.post("/api/ai/chat", {"chat": None, "text": "hi"}).status_code == 503
+    assert MailChat.objects.count() == 0
+
+
+def test_old_shape_still_saves_nothing_and_local_models_have_no_price(loaded, api, monkeypatch):
+    from mail.models import MailChat
+
+    model(monkeypatch, [{"content": "ok"}])
+    r = api.post("/api/ai/chat", {"messages": [{"role": "user", "content": "hi"}]}).json()
+    assert r["reply"] == "ok" and r["cost"] is None and r["tokens"] is None and r["tps"] is None and "chat" not in r
+    assert MailChat.objects.count() == 0

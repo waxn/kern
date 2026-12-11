@@ -168,6 +168,18 @@ and short reasons; the recap never includes links from an email).
 - **Settings → Mail → Private model → Weekly recap** turns it off, and **Send one now** writes one on demand (it
   arrives when the model has read the week; Recent activity shows "Recap failed" if it couldn't).
 
+### Ask mail
+
+**Ask mail** (in the mail sidebar) is a chat with your private model about your mail, calendar and tasks
+(`backend/mail/ai_chat.py`). It searches and reads mail through tools, shows the steps it took and links the
+conversations it used. Chats are saved on your server (`MailChat`, one table per user) and listed on the left,
+like Intelligence's; only the private model ever reads them. A question that fails (model off, busy, at the
+monthly limit) saves nothing. Under each answer: when it came, how long it took, how fast the model wrote
+(tokens per second) and, for OpenRouter, what it cost. A model on your own PC shows "Free".
+
+`POST /api/ai/chat {chat, text}` asks in a saved chat (`chat: null` starts one); `GET /api/ai/chats`,
+`GET/DELETE /api/ai/chats/<id>`. The older `{messages}` form (the Android app) still works and saves nothing.
+
 ### Private model costs and the monthly limit
 
 For a model that reports a price per call (OpenRouter does; a model on your own PC costs nothing), Kern adds

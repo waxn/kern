@@ -63,6 +63,29 @@ def _tools():
     return out
 
 
+def _tally(use: dict, data, seconds: float) -> None:
+    """Add one model call's written tokens, generation time and price (OpenRouter reports one) to `use`."""
+    u = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(u, dict):
+        return
+    n = u.get("completion_tokens")
+    if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+        use["tokens"] += n
+        use["gen"] += seconds
+        use["counted"] = True
+    cost = u.get("cost")
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+        use["cost"] += float(cost)
+        use["priced"] = True
+
+
+def _stats(use: dict) -> dict:
+    """For the line under a reply: tokens the model wrote, their speed, and the answer's price (None if unknown)."""
+    tps = round(use["tokens"] / use["gen"], 1) if use["counted"] and use["gen"] > 0 and use["tokens"] else None
+    return {"tokens": use["tokens"] if use["counted"] else None, "tps": tps,
+            "cost": round(use["cost"], 6) if use["priced"] else None}
+
+
 def clean_history(messages) -> list[dict]:
     if not isinstance(messages, list) or not messages:
         raise ChatError("Send at least one message.")
@@ -224,6 +247,7 @@ def run(messages) -> dict:
         convo = [{"role": "system", "content": f"{SYSTEM} {_today_line()}"}, *history]
         reply = ""
         limit = _tokens(c)
+        use = {"tokens": 0, "gen": 0.0, "cost": 0.0, "priced": False, "counted": False}
 
         def ask(with_tools: bool):
             payload = {"messages": convo, "temperature": 0, "max_tokens": limit, "stream": False}
@@ -231,7 +255,9 @@ def run(messages) -> dict:
                 payload["tools"] = tools
             if c.get("model"):
                 payload["model"] = c["model"]
+            t = time.monotonic()
             data = private_ai._request(c, "/chat/completions", payload, max(10, min(STEP_TIMEOUT, left())))
+            _tally(use, data, time.monotonic() - t)
             try:
                 return data["choices"][0]["message"]
             except (KeyError, IndexError, TypeError):
@@ -290,6 +316,64 @@ def run(messages) -> dict:
         return {"reply": reply or "The model didn't write an answer. Try asking again, or raise its token limit in "
                                   "Settings → Mail.",
                 "thinking": thinking, "steps": steps, "sources": _sources(email_ids, thread_ids),
-                "local": not private_ai.is_openrouter(c), "seconds": round(time.monotonic() - t0, 1)}
+                "local": not private_ai.is_openrouter(c), "seconds": round(time.monotonic() - t0, 1),
+                "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), **_stats(use)}
     finally:
         _lock.release()
+
+
+# --- saved chats ----------------------------------------------------------------------------
+
+MAX_CHATS = 100       # older ones are dropped
+MAX_TURNS = 200       # messages kept per chat (the model only ever sees the last MAX_HISTORY)
+SHOWN = ("thinking", "steps", "sources", "local", "seconds", "at", "tokens", "tps", "cost")
+
+
+def chat_summary(chat) -> dict:
+    return {"id": chat.id, "title": chat.title, "updated_at": chat.updated.isoformat()}
+
+
+def chat_json(chat) -> dict:
+    return {**chat_summary(chat), "messages": chat.messages}
+
+
+def chats() -> list[dict]:
+    from .models import MailChat
+
+    return [chat_summary(c) for c in MailChat.objects.all()[:MAX_CHATS]]
+
+
+def _title(text: str) -> str:
+    t = " ".join(text.split())
+    return t if len(t) <= 60 else t[:59].rstrip() + "…"
+
+
+def turn(chat_id, text) -> dict:
+    """Ask `text` in a saved chat (a new one when `chat_id` is None). Both turns are saved only when the
+    model answered; a failure (busy, limit, model off) saves nothing. Returns the answer plus the chat."""
+    from .models import MailChat
+
+    if not isinstance(text, str) or not text.strip():
+        raise ChatError("Type a question.")
+    text = text.strip()[:MAX_CONTENT]
+    chat = None
+    if chat_id is not None:
+        chat = MailChat.objects.filter(pk=chat_id).first()
+        if chat is None:
+            raise ChatError("That chat was deleted.", status=404)
+    before = [{"role": m["role"], "content": m["content"]} for m in (chat.messages if chat else [])
+              if isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
+    asked_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    res = run([*before, {"role": "user", "content": text}])
+    mine = {"role": "user", "content": text, "at": asked_at}
+    theirs = {"role": "assistant", "content": res["reply"], **{k: res.get(k) for k in SHOWN}}
+    if chat is None:
+        chat = MailChat.objects.create(title=_title(text), messages=[mine, theirs])
+        for old in MailChat.objects.all()[MAX_CHATS:]:
+            old.delete()
+    else:
+        chat = MailChat.objects.filter(pk=chat.pk).first()  # it may have been deleted while the model worked
+        if chat is not None:
+            chat.messages = [*chat.messages, mine, theirs][-MAX_TURNS:]
+            chat.save(update_fields=["messages", "updated"])
+    return {**res, "chat": chat_json(chat) if chat else None}

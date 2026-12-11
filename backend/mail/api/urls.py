@@ -41,6 +41,8 @@ urlpatterns = [
     path("events", views.events),
     path("events/<int:pk>", views.event_detail),
     path("ai/chat", views.ai_chat),
+    path("ai/chats", views.ai_chats),
+    path("ai/chats/<int:pk>", views.ai_chat_one),
     path("private-ai", views.private_ai_view),
     path("face", views.face_view),
     path("face/gravatar", views.face_gravatar),

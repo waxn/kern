@@ -1956,12 +1956,37 @@ def event_detail(request, pk: int):
 
 # --- private mail chat --------------------------------------------------------
 
+@api()
+def ai_chats(request):
+    """Saved Ask mail chats, newest first: [{id, title, updated_at}]."""
+    from .. import ai_chat as chat
+
+    return chat.chats()
+
+
+@api(("GET", "DELETE"))
+def ai_chat_one(request, pk):
+    from .. import ai_chat as chat
+    from ..models import MailChat
+
+    c = MailChat.objects.filter(pk=pk).first()
+    if c is None:
+        raise ApiError("That chat was deleted.", status=404)
+    if request.method == "DELETE":
+        c.delete()
+        return {"ok": True}
+    return chat.chat_json(c)
+
+
 @api(("POST",))
 def ai_chat(request):
     from .. import ai_chat as chat
 
+    data = body(request)
     try:
-        return chat.run(body(request).get("messages"))
+        if "text" in data:  # the web app: a saved chat ({chat: id or null, text})
+            return chat.turn(int_or_none(data.get("chat")), data.get("text"))
+        return chat.run(data.get("messages"))  # the whole history each time, nothing saved (Android 1.22)
     except chat.Busy:
         raise ApiError("The private model is busy. Try again in a moment.", status=409, code="busy") from None
     except chat.ChatError as err:

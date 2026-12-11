@@ -605,3 +605,16 @@ class Event(models.Model):
 
     class Meta:
         ordering = ["start", "id"]
+
+
+class MailChat(models.Model):
+    """A saved Ask mail conversation (mail/ai_chat.py): the turns as shown, thinking and sources included.
+    Only the private model ever reads them."""
+
+    title = models.CharField(max_length=120)
+    messages = models.JSONField(default=list)
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated", "-id"]
