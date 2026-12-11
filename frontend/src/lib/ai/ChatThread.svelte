@@ -143,7 +143,7 @@
 	{#if sending}
 		<div class="msg user"><div class="bubble">{pendingText}</div></div>
 		<div class="msg bot">
-			<span class="avatar spin"><Sparkle size={compact ? 14 : 16} /></span>
+			<span class="avatar busy"><Sparkle size={compact ? 14 : 16} /></span>
 			<div class="body">
 				{#if live}
 					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -166,8 +166,9 @@
 	.compact .msg.bot { gap: 9px; }
 	.avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); }
 	.compact .avatar { width: 24px; height: 24px; border-radius: 7px; }
-	.avatar.spin :global(.sparkle) { animation: spin 1.6s linear infinite; }
-	@keyframes spin { to { transform: rotate(360deg); } }
+	.avatar.busy :global(.sparkle) { animation: star-breathe 1.6s ease-in-out infinite; transform-origin: center; }
+	@keyframes star-breathe { 0%, 100% { transform: scale(0.78); opacity: 0.65; } 50% { transform: scale(1.08); opacity: 1; } }
+	@media (prefers-reduced-motion: reduce) { .avatar.busy :global(.sparkle) { animation: none; } }
 	.body { flex: 1; min-width: 0; padding-top: 3px; }
 	.thinking { background: linear-gradient(90deg, var(--text-3), var(--text), var(--text-3)); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.8s linear infinite; }
 	@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
