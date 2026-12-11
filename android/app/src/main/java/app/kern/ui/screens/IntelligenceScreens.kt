@@ -35,7 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Add
 import app.kern.ui.components.Sparkle
 import app.kern.ui.components.sparkleIcon
@@ -341,7 +341,7 @@ fun ChatScreen(ws: Workspace, nav: Nav, id: String, page: String?, mailThread: L
             }
             Spacer(Modifier.width(8.dp))
             IconButton(onClick = { send() }, enabled = text.isNotBlank() && !sending, modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(if (text.isNotBlank()) k.accent else k.surface2)) {
-                Icon(Icons.AutoMirrored.Outlined.Send, "Send", tint = if (text.isNotBlank()) k.onAccent else k.text3)
+                Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = if (text.isNotBlank()) k.onAccent else k.text3)
             }
         }
     }

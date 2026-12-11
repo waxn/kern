@@ -37,7 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Icon
@@ -202,7 +202,7 @@ fun AiChatScreen(ws: Workspace, nav: Nav) {
                 IconButton(
                     onClick = { send() }, enabled = canSend,
                     modifier = Modifier.padding(end = 4.dp).size(36.dp).clip(CircleShape).background(if (canSend) k.accent else k.surface2),
-                ) { Icon(Icons.AutoMirrored.Outlined.Send, "Send", tint = if (canSend) k.onAccent else k.text3, modifier = Modifier.size(18.dp)) }
+                ) { Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = if (canSend) k.onAccent else k.text3, modifier = Modifier.size(18.dp)) }
             },
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = k.accent, unfocusedBorderColor = k.borderStrong, cursorColor = k.accent,

@@ -62,7 +62,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.ReplyAll
-import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -108,6 +108,23 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.toArgb
@@ -129,6 +146,7 @@ import app.kern.ui.components.EmptyState
 import app.kern.ui.components.ErrorState
 import app.kern.ui.components.KButton
 import app.kern.ui.components.KField
+import app.kern.ui.components.Divider
 import app.kern.ui.components.KTopBar
 import app.kern.ui.components.Loading
 import app.kern.ui.components.LocalSnack
@@ -1764,39 +1782,98 @@ fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: Stri
     fun leave() { if (changed && !leaving) asking = true else nav.back() }
     androidx.activity.compose.BackHandler(enabled = changed && !leaving) { asking = true }
 
-    Column(Modifier.fillMaxSize().background(kern.bg).statusBarsPadding().imePadding()) {
+    val k = kern
+    val toFocus = remember { FocusRequester() }
+    val bodyFocus = remember { FocusRequester() }
+    var menu by remember { mutableStateOf(false) }
+    var showQuote by remember { mutableStateOf(false) }
+    // Like Gmail: a new message starts in To, a reply in the message.
+    LaunchedEffect(ready) {
+        if (!ready) return@LaunchedEffect
+        kotlinx.coroutines.delay(150)
+        runCatching { if (to.isBlank()) toFocus.requestFocus() else if (text.isBlank()) bodyFocus.requestFocus() }
+    }
+
+    Column(Modifier.fillMaxSize().background(k.bg).statusBarsPadding().imePadding()) {
         KTopBar(when (m) { "reply", "reply_all" -> "Reply"; "forward" -> "Forward"; else -> if (onServer) "Draft" else "New message" }, onBack = { leave() }) {
-            IconButton(onClick = { send() }, enabled = ready && !busy, modifier = Modifier.padding(end = 4.dp)) { Icon(Icons.AutoMirrored.Outlined.Send, "Send", tint = kern.accent) }
+            // A solid amber Send, Kern's primary button, rather than a bare outline icon.
+            androidx.compose.material3.Surface(
+                onClick = { send() }, enabled = ready && !busy, shape = RoundedCornerShape(10.dp),
+                color = k.accent.copy(alpha = if (ready) 1f else 0.5f), contentColor = k.onAccent,
+                modifier = Modifier.padding(end = 2.dp).height(36.dp),
+            ) {
+                Row(Modifier.padding(start = 12.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = k.onAccent)
+                    else Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text(if (busy) "Sending" else "Send", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Box {
+                IconButton(onClick = { menu = true }, enabled = ready && !busy) { Icon(Icons.Outlined.MoreVert, "More") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = k.surface) {
+                    DropdownMenuItem(text = { Text("Save draft") }, onClick = { menu = false; saveAndLeave() })
+                    DropdownMenuItem(text = { Text(if (onServer) "Discard changes" else "Discard", color = k.danger) }, onClick = { menu = false; discardAndLeave() })
+                }
+            }
         }
-        if (!ready) Loading() else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Divider()
+        if (!ready) Loading() else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             val i = info
-            if (i != null && i.identities.isNotEmpty()) Box {
+            if (i != null) {
                 val label = i.identities.firstOrNull { it.address.equals(from, true) }?.let { if (it.name.isBlank()) it.address else "${it.name} <${it.address}>" }
                     ?: if (i.fromName.isBlank()) i.address else "${i.fromName} <${i.address}>"
-                Text("From  $label", style = MaterialTheme.typography.bodyMedium, color = kern.text2, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).clickable { fromMenu = true }.padding(vertical = 10.dp, horizontal = 4.dp))
-                DropdownMenu(expanded = fromMenu, onDismissRequest = { fromMenu = false }) {
-                    DropdownMenuItem(text = { Text(i.address) }, onClick = { from = ""; fromMenu = false })
-                    i.identities.forEach { id -> DropdownMenuItem(text = { Text(id.address) }, onClick = { from = id.address; fromMenu = false }) }
+                val pickable = i.identities.isNotEmpty()
+                ComposeRow("From", Modifier.then(if (pickable) Modifier.clickable { fromMenu = true } else Modifier)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, style = MaterialTheme.typography.bodyLarge, color = k.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (pickable) Icon(Icons.Outlined.ExpandMore, null, Modifier.padding(start = 4.dp).size(20.dp), tint = k.text3)
+                    }
+                    DropdownMenu(expanded = fromMenu, onDismissRequest = { fromMenu = false }, containerColor = k.surface) {
+                        DropdownMenuItem(text = { Text(i.address) }, onClick = { from = ""; fromMenu = false })
+                        i.identities.forEach { id -> DropdownMenuItem(text = { Text(id.address) }, onClick = { from = id.address; fromMenu = false }) }
+                    }
                 }
             }
             val showCopies = copies || cc.isNotBlank() || bcc.isNotBlank() || m == "reply_all"
-            RecipientField(ws, to, { to = it }, "To", trailing = if (showCopies) null else {
-                { app.kern.ui.components.TextAction("Cc Bcc") { copies = true } }
+            ComposeRecipients(ws, to, { to = it }, "To", toFocus, trailing = if (showCopies) null else {
+                { IconButton(onClick = { copies = true }) { Icon(Icons.Outlined.ExpandMore, "Add Cc and Bcc", tint = k.text3) } }
             })
             if (showCopies) {
-                RecipientField(ws, cc, { cc = it }, "Cc")
-                RecipientField(ws, bcc, { bcc = it }, "Bcc")
+                ComposeRecipients(ws, cc, { cc = it }, "Cc")
+                ComposeRecipients(ws, bcc, { bcc = it }, "Bcc")
             }
-            KField(subject, { subject = it }, "Subject")
-            KField(text, { text = it }, "Message", singleLine = false, minLines = 8)
-            if (signature.isNotBlank()) Text("-- \n$signature", style = MaterialTheme.typography.bodySmall, color = kern.text3)
-            if (quoted.isNotBlank()) Text(if (m == "forward") "The forwarded message is added below." else "The earlier message is quoted below your reply.",
-                style = MaterialTheme.typography.bodySmall, color = kern.text3)
-            // Room around Send so it isn't cramped against the fields or the keyboard.
-            KButton(if (busy) "Sending…" else "Send", Modifier.fillMaxWidth().padding(top = 16.dp).height(52.dp), primary = true, enabled = !busy && ready,
-                icon = Icons.AutoMirrored.Outlined.Send) { send() }
+            val focus = LocalFocusManager.current
+            Column(Modifier.fillMaxWidth()) {
+                ComposeText(subject, { subject = it }, "Subject", MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight(550)),
+                    Modifier.padding(horizontal = 16.dp, vertical = 16.dp), singleLine = true,
+                    keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                    actions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }))
+                Divider()
+            }
+            ComposeText(text, { text = it }, "Compose email", MaterialTheme.typography.bodyLarge,
+                Modifier.focusRequester(bodyFocus).heightIn(min = 220.dp).padding(horizontal = 16.dp, vertical = 16.dp),
+                keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+            if (signature.isNotBlank()) Text("-- \n$signature", style = MaterialTheme.typography.bodyMedium, color = k.text3,
+                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
+            if (quoted.isNotBlank()) Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
+                // Gmail's "•••": the earlier message goes out with the reply, shown here only on a tap.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("•••", style = MaterialTheme.typography.labelLarge, color = k.text2,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(k.surface2).border(1.dp, k.border, RoundedCornerShape(6.dp))
+                            .clickable { showQuote = !showQuote }.padding(horizontal = 10.dp, vertical = 2.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(if (m == "forward") "Forwarded message" else "Earlier message", style = MaterialTheme.typography.bodySmall, color = k.text3)
+                }
+                if (showQuote) {
+                    val q = remember(quoted) { htmlToText(quoted) }
+                    Row(Modifier.padding(top = 10.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+                        Box(Modifier.width(2.dp).fillMaxHeight().background(k.borderStrong))
+                        Spacer(Modifier.width(10.dp))
+                        Text(q, style = MaterialTheme.typography.bodyMedium, color = k.text2)
+                    }
+                }
+            }
             Spacer(Modifier.height(32.dp).navigationBarsPadding())
         }
     }
@@ -1810,6 +1887,167 @@ fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: Stri
     )
 }
 
+
+/** One flat line of the compose sheet, Gmail-style: a quiet label, the field, a hairline under it. */
+@Composable
+private fun ComposeRow(label: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
+    val k = kern
+    Column(Modifier.fillMaxWidth()) {
+        Row(modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = if (trailing != null) 4.dp else 16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = k.text3, modifier = Modifier.width(48.dp))
+            Box(Modifier.weight(1f).padding(vertical = 8.dp)) { content() }
+            trailing?.invoke()
+        }
+        Divider()
+    }
+}
+
+/** A field with no box around it: the text and a placeholder, nothing else. */
+@Composable
+private fun ComposeText(
+    value: String, onChange: (String) -> Unit, placeholder: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier,
+    singleLine: Boolean = false, keyboard: KeyboardOptions = KeyboardOptions.Default, actions: KeyboardActions = KeyboardActions.Default,
+) {
+    val k = kern
+    BasicTextField(
+        value = value, onValueChange = onChange, singleLine = singleLine,
+        textStyle = style.copy(color = k.text), cursorBrush = SolidColor(k.accent),
+        keyboardOptions = keyboard, keyboardActions = actions,
+        modifier = modifier.fillMaxWidth(),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) Text(placeholder, style = style, color = k.text3, maxLines = 1)
+                inner()
+            }
+        },
+    )
+}
+
+/** [base] with [t] after it, a comma between them. */
+private fun joinRecipient(base: String, t: String): String = when {
+    t.isEmpty() -> base
+    base.isBlank() -> t
+    base.trimEnd().endsWith(',') || base.trimEnd().endsWith(';') -> base.trimEnd() + " " + t
+    else -> base.trimEnd() + ", " + t
+}
+
+/**
+ * To, Cc or Bcc as chips, with a box at the end for the next address. The line stays the plain
+ * `a, "Doe, Jane" <b@x.org>, c` string that drafts and sending use; chips are only how it's drawn.
+ * What's in the box is the end of that string, so nothing is lost if it never becomes a chip.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ComposeRecipients(
+    ws: Workspace, value: String, onChange: (String) -> Unit, label: String,
+    focus: FocusRequester = remember { FocusRequester() }, trailing: (@Composable () -> Unit)? = null,
+) {
+    val k = kern
+    val focusManager = LocalFocusManager.current
+    var field by remember { mutableStateOf(TextFieldValue("")) }
+    // The box holds the end of the line only while the line still ends with it (a draft loading in resets it).
+    if (field.text.isNotEmpty() && !value.endsWith(field.text)) field = TextFieldValue("")
+    val typed = field.text
+    val chipsText = value.dropLast(typed.length)
+    val chips = remember(chipsText) { parseAddrs(chipsText) }
+    var focused by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<List<app.kern.data.MailSuggestion>>(emptyList()) }
+    val query = typed.trim()
+
+    LaunchedEffect(query, focused) {
+        if (!focused || query.length < 2) { found = emptyList(); return@LaunchedEffect }
+        kotlinx.coroutines.delay(200)
+        val entered = chips.map { it.addr.lowercase() }.toSet()
+        found = try {
+            ws.kern.mailSuggest(query).filter { it.addr.lowercase() !in entered && !it.addr.equals(query, true) }.take(5)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { emptyList() }
+    }
+
+    /** Whatever is in the box becomes a chip: the line already has it, so only the box empties. */
+    fun commit() { if (typed.isNotEmpty()) field = TextFieldValue("") }
+    fun edit(v: TextFieldValue) {
+        val t = v.text
+        val done = t.endsWith(',') || t.endsWith(';') || (t.endsWith(' ') && t.isNotBlank() && badAddr(parseAddrs(t)) == null)
+        if (done) {
+            val clean = t.trim().trimEnd(',', ';').trim()
+            field = TextFieldValue("")
+            onChange(if (clean.isEmpty()) chipsText else joinRecipient(chipsText, clean))
+        } else {
+            field = v
+            onChange(joinRecipient(chipsText, t).let { if (t.isEmpty()) chipsText else it })
+        }
+    }
+    fun remove(i: Int) {
+        val rest = chips.filterIndexed { j, _ -> j != i }
+        onChange(joinRecipient(if (rest.isEmpty()) "" else addrsText(rest), typed))
+    }
+    fun pick(a: MailAddr) {
+        field = TextFieldValue("")
+        found = emptyList()
+        onChange(joinRecipient(chipsText, addrsText(listOf(a))))
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { runCatching { focus.requestFocus() } }
+            .padding(start = 16.dp, end = if (trailing != null) 4.dp else 16.dp),
+            verticalAlignment = Alignment.Top) {
+            // Top-aligned with the first line of chips, as the lines wrap.
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = k.text3, modifier = Modifier.width(48.dp).padding(top = 16.dp))
+            FlowRow(Modifier.weight(1f).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                chips.forEachIndexed { i, a -> RecipientChip(a) { remove(i) } }
+                BasicTextField(
+                    value = field, onValueChange = { edit(it) }, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = k.text), cursorBrush = SolidColor(k.accent),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = {
+                        if (found.isNotEmpty() && query.isNotEmpty()) pick(found.first().let { MailAddr(it.name, it.addr) })
+                        else { commit(); focusManager.moveFocus(FocusDirection.Down) }
+                    }),
+                    // Room to type only while typing, so an idle box doesn't push itself onto a line of its own.
+                    modifier = Modifier.weight(1f).widthIn(min = if (focused || typed.isNotEmpty()) 120.dp else 8.dp).height(32.dp).focusRequester(focus)
+                        .onFocusChanged { val was = focused; focused = it.isFocused; if (was && !it.isFocused) commit() },
+                    decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { inner() } },
+                )
+            }
+            if (trailing != null) Box(Modifier.padding(top = 2.dp)) { trailing() }
+        }
+        found.forEach { s ->
+            val who = MailAddr(s.name, s.addr)
+            Row(Modifier.fillMaxWidth().clickable { pick(who) }.padding(start = 64.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                MailAvatar(who, 32.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(who.display, style = MaterialTheme.typography.bodyMedium, color = k.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.addr, style = MaterialTheme.typography.bodySmall, color = k.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        Divider()
+    }
+}
+
+/** One recipient: their picture and name in a pill, × to take them off. Red when it isn't an address. */
+@Composable
+private fun RecipientChip(a: MailAddr, onRemove: () -> Unit) {
+    val k = kern
+    val bad = badAddr(listOf(a)) != null
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.height(32.dp).clip(shape).background(if (bad) k.tint(k.danger) else k.surface2)
+        .border(1.dp, if (bad) k.danger.copy(alpha = 0.4f) else k.border, shape).padding(start = 3.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (bad) Spacer(Modifier.width(7.dp)) else { MailAvatar(a, 24.dp); Spacer(Modifier.width(7.dp)) }
+        Text(if (bad) a.addr.ifBlank { a.name } else a.display, style = MaterialTheme.typography.labelLarge, color = if (bad) k.danger else k.text,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+        Icon(Icons.Outlined.Close, "Remove ${a.addr}", tint = k.text3,
+            modifier = Modifier.padding(start = 2.dp).size(28.dp).clip(CircleShape).clickable(onClick = onRemove).padding(6.dp))
+    }
+}
 
 /** The choices for a swipe in Settings: (stored value, label). */
 internal val SWIPE_CHOICES = listOf("archive" to "Archive", "trash" to "Trash", "snooze" to "Snooze", "read" to "Read / unread", "star" to "Star", "none" to "Nothing")
