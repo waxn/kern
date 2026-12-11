@@ -560,9 +560,9 @@
         {#if priv.budget}
           {@const b = priv.budget}
           <div class="item col budget">
-            <div><b>Monthly limit</b><span>The most Kern may spend on the private model in a calendar month. Near it ({pct(b.saveAt)}% used), the
-              built-in filter sorts the mail it's sure about without asking the model, and the model is shown less of each email (a shorter
-              part of the message, fewer of your general rules). At the limit Kern stops using the private model until the 1st: the built-in filter
+            <div><b>Monthly limit</b><span>The most Kern may spend on the private model in a calendar month. Up to {pct(b.saveAt)}% of it nothing
+              changes. From there the built-in filter sorts a growing share of new mail instead of the model: almost none at {pct(b.saveAt)}%,
+              about half halfway to the limit, nearly all just before it (never mail that looks risky, nor a sender you have a rule about). At the limit Kern stops using the private model until the 1st: the built-in filter
               sorts everything, and chat and the weekly recap pause. This is Kern's own limit, apart from any limit on an OpenRouter key.</span></div>
             {#if !b.priced}<span class="faint small">Your model hasn't reported a price for anything yet (a model on your own PC costs nothing), so a limit can't be reached.</span>{/if}
             <div class="row lim">
@@ -577,7 +577,7 @@
               </div>
               <span class="small budget-state {b.level}">
                 {#if b.level === 'stopped'}<CircleAlert size={13} /> Limit reached: {usd(b.month)} of {money(b.limit)}. Kern isn't using the private model until {resetDay(b.resets)}; raise the limit to turn it back on now.
-                {:else if b.level === 'saving'}<CircleAlert size={13} /> Saving: {usd(b.month)} of {money(b.limit)} used ({pct(b.ratio)}%). The built-in filter now sorts the mail it's sure about, and the model sees less of each email.
+                {:else if b.level === 'saving'}<CircleAlert size={13} /> Saving: {usd(b.month)} of {money(b.limit)} used ({pct(b.ratio)}%). The built-in filter now sorts about {Math.round((b.pressure || 0) * 100)}% of new mail instead of the model.
                 {:else}{usd(b.month)} of {money(b.limit)} used this month ({pct(b.ratio)}%). Saving starts at {money(b.limit * b.saveAt)}.{#if b.projected > b.limit} At this pace it reaches the limit before the month ends.{/if}{/if}
               </span>
             {/if}

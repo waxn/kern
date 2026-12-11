@@ -526,20 +526,39 @@ def test_limit_saves_then_stops(api, on, priced):
     assert api.post("/api/private-ai", {"monthlyLimit": None}).json()["monthlyLimit"] is None
 
 
-def test_saving_shows_less_of_each_email(api, on, priced):
+def test_prompt_is_the_same_below_and_above_80_percent(api, on, priced):
     from types import SimpleNamespace
 
-    api.post("/api/private-ai", {"monthlyLimit": 1.0, "maxTokens": 10000})
+    api.post("/api/private-ai", {"monthlyLimit": 1.2, "maxTokens": 10000})
     long = "word " * 2000
-    private_ai.classify(SimpleNamespace(from_name="P", from_addr="p@shop.test", subject="Sale"), long)
-    full = len(priced[-1]["messages"][1]["content"])
-    assert priced[-1]["max_tokens"] == 10000
+    msg = SimpleNamespace(from_name="P", from_addr="p@shop.test", subject="Sale")
+    private_ai.classify(msg, long)
+    before = priced[-1]
     for _ in range(3):
-        ask()  # $1.00 → saving... and past the limit at $1.00 exactly
-    api.post("/api/private-ai", {"monthlyLimit": 1.2})  # $1.00 of $1.20: saving
-    private_ai.classify(SimpleNamespace(from_name="P", from_addr="p@shop.test", subject="Sale"), long)
-    assert len(priced[-1]["messages"][1]["content"]) < full - 1000
-    assert priced[-1]["max_tokens"] == 5000
+        ask()  # the first sort and these: $1.00 of $1.20, past 80%
+    assert private_ai.budget()["level"] == "saving"
+    private_ai.classify(msg, long)
+    after = priced[-1]
+    assert after["max_tokens"] == before["max_tokens"] == 10000
+    assert len(after["messages"][1]["content"]) == len(before["messages"][1]["content"])
+
+
+def test_built_in_share_grows_evenly_with_the_spend(db, monkeypatch):
+    senders = [(f"user{i}@site{i % 37}.example", f"Subject number {i}") for i in range(2000)]
+
+    def share(p):
+        monkeypatch.setattr(private_ai, "saving", lambda c=None: p)
+        return sum(private_ai.thrift_skip(a, s, {}, "low") is not None for a, s in senders) / len(senders)
+
+    monkeypatch.setattr(private_ai, "saving", lambda c=None: None)
+    assert private_ai.thrift_skip("a@b.example", "hi", {}, "low") is None  # under 80%: the model reads everything
+    shares = [share(p) for p in (0.0, 0.05, 0.25, 0.5, 0.75, 0.99)]
+    assert shares[0] == 0 and shares[1] < 0.1 and 0.4 < shares[3] < 0.6 and shares[5] > 0.95
+    assert shares == sorted(shares)
+    # The same mail gets the same answer each time it is asked.
+    monkeypatch.setattr(private_ai, "saving", lambda c=None: 0.5)
+    assert [private_ai.thrift_skip(a, s, {}, None) for a, s in senders[:50]] == \
+        [private_ai.thrift_skip(a, s, {}, None) for a, s in senders[:50]]
 
 
 def test_month_rollover_starts_fresh(api, on, priced, monkeypatch):
@@ -576,11 +595,12 @@ def test_saving_files_sure_mail_by_rules_but_not_risky_mail(loaded, api, on, eng
     asked = []
     monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: asked.append(p) or "VERDICT: inbox\nREASON: fine")
     monkeypatch.setattr(private_ai, "budget", lambda c=None: {"level": "saving", "pressure": 0.5, "ratio": 0.9, "limit": 1.0})
-    # Marketing the rules are sure about: filed by them, the model is never asked.
+    monkeypatch.setattr(private_ai, "share_of", lambda f, s: 0.2 if "shop" in f else 0.9)
+    # Mail in the built-in rules' share: filed by them, the model is never asked.
     server.deliver("INBOX", corpus.msg([("From", "Shop <deals@shop.test>"), ("To", corpus.ME), ("Subject", "Flash sale: 50% off"),
                                         ("List-Unsubscribe", "<https://shop.test/u>"), ("Message-ID", "<sv1@shop.test>"),
                                         ("Date", "Mon, 16 Nov 2026 10:00:00 +0000")], "Shop now"))
-    # Ordinary mail from a stranger: still the model's.
+    # Mail outside that share: still the model's.
     server.deliver("INBOX", mail(20, sender="bob@stranger.test", subject="question about Friday"))
     engine.sync_folder(inbox())
     private_ai.sort_pending()
@@ -590,7 +610,8 @@ def test_saving_files_sure_mail_by_rules_but_not_risky_mail(loaded, api, on, eng
     assert any(a["event"] == "saved" for a in private_ai.recent())
 
 
-def test_saving_never_skips_risky_mail():
+def test_saving_never_skips_risky_mail(monkeypatch):
+    monkeypatch.setattr(private_ai, "saving", lambda c=None: 1.0)
     assert private_ai.thrift_skip("deals@shop.test", "Flash sale: 50% off", {"list-unsubscribe": "<x>"}, "high") is None
 
 

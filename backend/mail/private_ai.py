@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import calendar
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -495,8 +496,7 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
         activity("skipped", reason=f"offline a moment ago; trying again in {int(left)} s", **who)
         return None
     c = _cfg()
-    p = saving(c)  # near the monthly limit: show the model less of each email
-    snippet = _neutral(" ".join((body_text or "").split())[:BODY_CHARS if p is None else int(SAVE_BODY - 600 * p)])
+    snippet = _neutral(" ".join((body_text or "").split())[:BODY_CHARS])
     # The owner's rules go in the user turn, right before the email: a small model weighs what is
     # closest to the mail more than a long system prompt's general categories. Only the rules that name
     # this sender (their address, or their domain) are shown, spelled out as the deciding factor: rules
@@ -522,9 +522,6 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
               "Reply in the three-line format.")
     meta: dict = {}
     tokens = int(c.get("max_tokens") or DEFAULT_TOKENS)
-    if p is not None:
-        tokens = min(tokens, max(SAVE_TOKENS, tokens // 2))
-        who["saving"] = True
     try:
         answer = complete(SORT_SYSTEM, prompt, max_tokens=tokens, meta=meta, timeout=timeout)
     except BudgetStop as e:
@@ -842,11 +839,7 @@ def record(message, v: str, why: str) -> None:
 # activity log keeps only the last LOG_KEEP events, far too few for a month. The backend (chat) and
 # the mail worker (sorting) both add to it, so every change is made under a file lock.
 
-SAVE_AT = 0.8  # from this share of the monthly limit, the model is asked about less mail
-SAVE_BODY = 1200  # characters of each email shown while saving (down to 600 right at the limit)
-SAVE_RULES = 2000  # characters of the owner's general rules shown while saving (down to 500)
-SAVE_TOKENS = 2000  # while saving, at most half the token limit, but never below this
-SAVE_SURE = 0.85  # while saving, the rules file mail themselves from this confidence (0.75 at the limit)
+SAVE_AT = 0.8  # from this share of the monthly limit, the built-in rules take over a growing share of the sorting
 LEDGER_DAYS = 62
 LEDGER_MONTHS = 24
 BUDGET_SECONDS = 15
@@ -1008,7 +1001,8 @@ def _note_level(month: str, level: str, b: dict) -> None:
         activity("limit", reason=limit_message(b))
     else:
         activity("saving", reason=f"{int(b['ratio'] * 100)}% of the ${b['limit']:.2f} monthly limit is used, so the "
-                                  "built-in rules now sort the mail they are sure about and the model sees less of each email.")
+                                  "built-in rules now sort a share of new mail instead of the model, more of it as the "
+                                  "spend nears the limit.")
 
 
 def limit_message(b: dict) -> str:
@@ -1023,22 +1017,29 @@ def saving(c: dict | None = None) -> float | None:
     return b["pressure"] if b["level"] == "saving" else None
 
 
+def share_of(from_addr: str, subject: str) -> float:
+    """Where a message falls in 0..1, the same every time it is asked (at delivery and again in the stage)."""
+    h = hashlib.sha256(f"{(from_addr or '').strip().lower()}\n{' '.join((subject or '').split())}".encode()).digest()
+    return int.from_bytes(h[:8], "big") / 2**64
+
+
 def thrift_skip(from_addr: str, subject: str, headers: dict | None, risk_level: str | None) -> tuple[str, str] | None:
-    """Near the monthly limit, the built-in rules' (tab, why) for mail they are sure enough to file without
-    the model; None when the model should still read it. Never for mail that looks risky (the model is
-    then the one to spot phishing), nor for a sender the owner has a rule about (those are the model's to
-    apply). How sure the rules must be drops from SAVE_SURE to 0.75 as the spend nears the limit.
-    ``risk_level`` None means not known yet (before delivery): the answer is then only a first look."""
+    """Past SAVE_AT of the monthly limit, the built-in rules' (tab, why) for mail they sort instead of the
+    model; None when the model should still read it. The share grows evenly with the spend: none at SAVE_AT,
+    about half halfway to the limit, all of it at the limit (share_of decides which mail, so it is the same
+    answer each time). Never mail that looks risky (the model is the one to spot phishing), nor a sender
+    the owner has a rule about (those are the model's to apply). ``risk_level`` None means not known yet
+    (before delivery): the answer is then only a first look."""
     from . import categorize
 
     p = saving()
-    if p is None or risk_level == "high":
-        return None
-    got = categorize.scan_scored(from_addr, subject, headers or {})
-    if got is None or got[2] < SAVE_SURE - 0.10 * p:
+    if not p or risk_level == "high" or share_of(from_addr, subject) >= p:
         return None
     if split_rules(rules_text(), from_addr)[0]:
         return None
+    got = categorize.scan_scored(from_addr, subject, headers or {})
+    if got is None:
+        return "", "The built-in rules found nothing special, so it stays in Primary."
     return got[0], got[1]
 
 

@@ -194,10 +194,11 @@ day of the last 30 days.
 
 Set a **monthly limit** there to cap it. It is Kern's own limit, apart from any limit on an OpenRouter key.
 
-- From 80% of the limit Kern saves. Mail the built-in rules are sure enough about is filed by them without
-  asking the model (more of it as the spend nears the limit), but never mail that looks risky and never a
-  sender you have a rule about. The model is shown a shorter part of each email, fewer of your general rules
-  (the ones naming the sender are always kept) and may write fewer tokens. The weekly recap leaves out its Junk part.
+- Up to 80% of the limit nothing changes. From there the built-in rules sort a share of new mail instead of the
+  model, growing evenly with the spend: none at 80%, about half at 90%, all of it at the limit
+  (`private_ai.thrift_skip`; a hash of the sender and subject decides which mail, so it is the same answer at
+  delivery and in the pipeline). Mail that looks risky and senders you have a rule about always go to the model.
+  What the model is shown for the rest is unchanged.
 - At the limit Kern stops using the model until the 1st of next month: the built-in filter sorts everything
   (phishing included), and chat and the recap pause. Raising the limit turns it back on at once.
 - Recent activity shows "Saved a call", "Saving mode" and "Limit reached".
