@@ -38,7 +38,63 @@ def test_chat_searches_and_stores_nothing(loaded, api, monkeypatch):
     data = r.json()
     assert data["reply"] == "Found it." and data["sources"] and data["local"] is True
     assert Chat.objects.count() == 0
-    assert {t["function"]["name"] for t in calls[0]["tools"]} == {"search_mail", "read_email_thread", "list_events"}
+    assert {t["function"]["name"] for t in calls[0]["tools"]} == {"search_mail", "read_email_thread", "list_events", "list_tasks"}
+
+
+def tool_call(i, query):
+    return {"content": "", "tool_calls": [{"id": str(i), "function": {"name": "search_mail",
+                                                                      "arguments": json.dumps({"query": query})}}]}
+
+
+def test_chat_still_answers_after_the_search_rounds_run_out(loaded, api, monkeypatch):
+    """The bug that showed only emails: the model kept searching, so no answer was ever written."""
+    from mail import ai_chat
+
+    subject = Message.objects.first().subject
+    replies = [tool_call(i, subject) for i in range(ai_chat.MAX_STEPS)] + [{"content": "Sam wants the invoice by Friday."}]
+    calls = model(monkeypatch, replies)
+    r = api.post("/api/ai/chat", {"messages": [{"role": "user", "content": "what does Sam want?"}]})
+    data = r.json()
+    assert data["reply"] == "Sam wants the invoice by Friday."
+    assert "tools" in calls[0] and "tools" not in calls[-1]  # the last call asks for the answer, with no tools
+    assert calls[-1]["messages"][-1]["role"] == "user"
+    assert len(data["steps"]) == ai_chat.MAX_STEPS and data["steps"][0]["label"].startswith("Searched mail")
+    assert data["sources"]
+
+
+def test_chat_asks_again_when_the_answer_is_empty(loaded, api, monkeypatch):
+    """A reasoning model that used its whole token budget thinking sends back no content at all."""
+    calls = model(monkeypatch, [{"content": "", "reasoning_content": "hmm, let me think"}, {"content": "It is Tuesday."}])
+    data = api.post("/api/ai/chat", {"messages": [{"role": "user", "content": "when?"}]}).json()
+    assert data["reply"] == "It is Tuesday." and data["thinking"] == "hmm, let me think"
+    assert len(calls) == 2 and calls[0]["max_tokens"] >= private_ai.DEFAULT_TOKENS
+
+
+def test_chat_keeps_thinking_out_of_the_answer(loaded, api, monkeypatch):
+    model(monkeypatch, [{"content": "<think>first I check</think>The answer is 4."}])
+    data = api.post("/api/ai/chat", {"messages": [{"role": "user", "content": "2+2"}]}).json()
+    assert data["reply"] == "The answer is 4." and data["thinking"] == "first I check"
+
+
+def test_split_message_shapes():
+    from mail.ai_chat import split_message
+
+    assert split_message({"content": "a", "reasoning": "r"}) == ("a", "r")
+    assert split_message({"content": "t</think>done"}) == ("done", "t")  # opening tag swallowed by the template
+    assert split_message({"content": "ok<think>cut off"}) == ("ok", "cut off")
+    assert split_message({"content": [{"type": "text", "text": "x"}]}) == ("x", "")
+
+
+def test_chat_lists_tasks(loaded, api, monkeypatch):
+    from notes.models import Task
+
+    Task.objects.create(title="Pay rent", due="2026-12-12")
+    calls = model(monkeypatch, [
+        {"content": "", "tool_calls": [{"id": "1", "function": {"name": "list_tasks", "arguments": "{}"}}]},
+        {"content": "Pay rent on the 12th."}])
+    data = api.post("/api/ai/chat", {"messages": [{"role": "user", "content": "what is due?"}]}).json()
+    assert data["reply"] == "Pay rent on the 12th." and data["steps"][0]["detail"] == "1 open"
+    assert "Pay rent" in calls[1]["messages"][-1]["content"]
 
 
 def test_chat_rejects_bad_history(loaded, api, monkeypatch):
