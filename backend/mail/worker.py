@@ -147,6 +147,20 @@ class Worker:
                 close_old_connections()
             self.stop.wait(1 if busy else 5)
 
+    def write_recap(self):
+        """The weekly recap (mail/digest.py), in its own thread: the model can take minutes to read a
+        week of mail, and syncing must never wait for it."""
+        from . import digest
+
+        while not self.stop.is_set():
+            try:
+                digest.check_due()
+            except Exception:  # noqa: BLE001 - the recap must never take the worker down
+                log.exception("weekly recap failed")
+            finally:
+                close_old_connections()
+            self.stop.wait(5)
+
     def run_forever(self):
         if self.require_config and not _mail_cfg()["USERNAME"]:
             log.error("MAIL_USERNAME not set; worker idle. See .env.example.")
@@ -162,6 +176,7 @@ class Worker:
 
             tenancy.spawn(self.sort_private)
             tenancy.spawn(self.find_photos)
+            tenancy.spawn(self.write_recap)
         backoff = 5
         while not self.stop.is_set():
             server: MailServer | None = None

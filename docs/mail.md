@@ -52,6 +52,7 @@ on the local network** (off by default, see Security).
 - **Mail and Notes are two modes** (the switch at the top of the sidebar, Alt+M). Each has its
   own sidebar with the same top (hide-sidebar, Kern, the switch, then Search, New and Home on the
   same rows), so switching moves nothing; Home, Settings and Intelligence belong to both.
+- **Reading a conversation marks it read as mail arrives.** While a conversation is open and the tab is visible, a new message in it is marked read as it lands (the same Settings → Mail → Mark as read choice as opening one: immediately, after 2 s, or never), and it opens so you see it arrive. Web only.
 - **Intelligence on an email** (the sparkle in a conversation): the assistant gets that
   conversation's text without asking (you picked it), marked as untrusted data, from a two-factor
   session only. It can make tasks, pages and flashcards from it; it has no way to send,
@@ -149,6 +150,23 @@ conversation's tab is its newest Inbox message's, kept in `ThreadFolder.category
 
 `GET /api/threads?view=inbox&category=promotions` lists one tab (`primary` for Primary), the same `category` goes in
 the `all` scope of `POST /api/threads/actions`, and `GET /api/folders` returns `tabs` with each tab's unread and total.
+
+### Weekly recap
+
+With a private model set up (Settings → Mail → Private model), Kern writes you an email every Monday morning
+(08:00 server time) and puts it in your Inbox, unread, from "Kern weekly recap" (`backend/mail/digest.py`). It has a
+short summary of the week's mail, **things to check on** (conversations the model thinks may need a reply, a
+payment or a look, plus any "nudge me if nobody replies" still waiting), and **worth a glance in Junk**: the few
+Junk mails that look like they might be meant for you, each with a one-line summary. Mail is shown only to the
+private model, never to a public one, and its text is passed as untrusted data (the model returns only numbers
+and short reasons; the recap never includes links from an email).
+
+- It is an ordinary message appended to your mailbox, so it shows on your phone's mail app too. Kern's filters,
+  sorter, contact list and risk checks leave it alone (`digest.is_recap`).
+- If the model is off, nothing is written; the mail worker tries again every hour until it answers. A week without
+  mail writes nothing. Turning the feature on never sends one right away: the first recap is the next Monday's.
+- **Settings → Mail → Private model → Weekly recap** turns it off, and **Send one now** writes one on demand (it
+  arrives when the model has read the week; Recent activity shows "Recap failed" if it couldn't).
 
 ### Sign-in codes
 

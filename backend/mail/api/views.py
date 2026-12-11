@@ -1134,6 +1134,18 @@ def private_ai_test(request):
 
 
 @api(("POST",))
+def private_ai_recap(request):
+    """Ask for the weekly recap now (mail/digest.py): the mail worker writes it, and it arrives in the
+    Inbox when the private model has read the week (a minute or more)."""
+    from .. import digest, private_ai
+
+    if not private_ai.configured():
+        raise ApiError("Set up the private model first.")
+    digest.request_now()
+    return {"ok": True, "queued": True}
+
+
+@api(("POST",))
 def private_ai_feedback(request, pk: int):
     """{text}: the owner's correction on how the private model sorted this message. It becomes a
     rule the model reads before every email, and the message is sorted again with it: {rule,

@@ -4,7 +4,7 @@
 // up within a fraction of a second; in the background it checks every 30 s.
 
 import { api } from './api.svelte.js';
-import { loadInfo, net, noteChecked, prefs, scheduleRefresh, syncProgress, toast } from './state.svelte.js';
+import { account, loadInfo, net, noteChecked, prefs, scheduleRefresh, syncProgress, threadAction, toast } from './state.svelte.js';
 
 const PACKAGE_NEWS = {
   out_for_delivery: 'A package is out for delivery.',
@@ -86,7 +86,23 @@ function handle(data) {
     }
     const touchesThread = route.threadId && (data.thread === route.threadId || (data.threads || []).includes(route.threadId));
     scheduleRefresh({ thread: touchesThread || kind === 'sent' });
+    markReadIfWatching(kind, data);
     notify(kind, data);
+}
+
+// A new message arrives in the conversation you have open and are looking at: it is read the moment it
+// lands, as if you had opened it (the same "mark as read" setting applies). Not when the tab is hidden,
+// or when you chose to mark mail read yourself.
+function markReadIfWatching(kind, data) {
+  if (kind !== 'message' || !data.new || !data.thread) return;
+  const id = data.thread;
+  if (route.threadId !== id || document.visibilityState !== 'visible') return;
+  if (account.mark_read === 'manual') return;
+  const mark = () => {
+    if (route.threadId === id && document.visibilityState === 'visible') threadAction([id], 'read', { silent: true }).catch(() => {});
+  };
+  if (account.mark_read === 'delay') setTimeout(mark, 2000);
+  else mark();
 }
 
 
