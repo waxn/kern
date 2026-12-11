@@ -11,6 +11,16 @@ if [ "$(id -u)" = "0" ]; then
 	fi
 	groups="--init-groups"
 	if [ "${1:-}" = "apps-worker" ]; then
+		# Kern reads an app's folder through the "kern" group. Folders made by an image where that group
+		# had another id are handed back to it (no app is running yet; links are never followed).
+		for home in "${KERN_DATA_DIR:-/data}"/apps/*/home; do
+			if [ -d "$home" ] && [ ! -L "$home" ] && [ "$(stat -c %g "$home")" != "$(id -g kern)" ]; then
+				echo "kern: fixing the group of $home"
+				# -depth: home itself comes last, so an interrupted run is picked up again.
+				find "$home" -depth ! -group kern -execdir chgrp -h kern {} + \
+					|| echo "kern: could not fix every file in $home" >&2
+			fi
+		done
 		# The apps service starts every app as a user of its own (kernapps/isolation.py), so it keeps
 		# exactly the capabilities that needs: switching users, handing an app its folder, stopping it.
 		caps="+setuid,+setgid,+chown,+kill"

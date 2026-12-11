@@ -20,7 +20,10 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
-RUN useradd --system --uid 10001 --user-group --home-dir /data --no-create-home kern \
+# The group id is fixed: app folders on the data volume are shared with Kern through this group, and an
+# unpinned id changes when the packages above change.
+RUN groupadd --system --gid 10001 kern \
+	&& useradd --system --uid 10001 --gid kern --home-dir /data --no-create-home kern \
 	&& mkdir -p /data && chown kern:kern /data && chmod +x /app/entrypoint.sh
 VOLUME /data
 EXPOSE 8000
