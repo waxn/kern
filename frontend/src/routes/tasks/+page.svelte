@@ -247,8 +247,10 @@
 	.tile b { font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; }
 	.tile span { font-size: 12px; color: var(--text-3); }
 	.tile.danger b { color: var(--danger); }
-	.views { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin-bottom: 10px; overflow-x: auto; }
-	.views button { display: flex; align-items: center; gap: 6px; padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+	/* The line is a shadow, not a border, so the active underline covers it without poking out of the strip
+	   (which scrolls sideways and would clip it). */
+	.views { display: flex; gap: 2px; box-shadow: inset 0 -1px 0 var(--border); margin-bottom: 10px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+	.views button { display: flex; align-items: center; gap: 6px; padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; white-space: nowrap; }
 	.views button:hover { color: var(--text-2); }
 	.views button.on { color: var(--text); border-bottom-color: var(--accent); }
 	.add { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); }

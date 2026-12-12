@@ -33,7 +33,7 @@
   <div class="inner">
     <h1>Scheduled</h1>
     <p class="ledger sub">
-      {scheduled.items.length ? `${scheduled.items.length} waiting to be sent` : 'nothing waiting'}{#if scheduled.items.length} · next {describeWhen(new Date(scheduled.items[0].sendAt))}{/if}
+      {scheduled.items.length ? `${scheduled.items.length} waiting to be sent` : 'nothing waiting'}{#if scheduled.items.length}{' '}· next {describeWhen(new Date(scheduled.items[0].sendAt))}{/if}
     </p>
 
     {#if scheduled.loaded && !scheduled.items.length}

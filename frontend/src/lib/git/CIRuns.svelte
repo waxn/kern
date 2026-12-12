@@ -258,7 +258,7 @@
 					<span class="main">
 						<span class="subj truncate">{r.subject || short(r.sha)}</span>
 						<span class="sub faint">
-							#{r.id} · {how(r)}{#if r.status === 'error' && r.error} · <span class="err">{r.error}</span>{/if}
+							#{r.id} · {how(r)}{#if r.status === 'error' && r.error}{' '}· <span class="err">{r.error}</span>{/if}
 						</span>
 					</span>
 					<span class="chip ref">{#if r.tag}<Tag size={11} />{:else}<GitBranch size={11} />{/if}{refLabel(r)}</span>

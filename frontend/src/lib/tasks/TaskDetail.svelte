@@ -108,7 +108,7 @@
 	<div class="lbl">Notes</div>
 	<textarea class="input desc" rows="6" value={task.description} placeholder="Details, links, sub-steps…"
 		onchange={(e) => onchange({ description: e.currentTarget.value })}></textarea>
-	<p class="faint small">Created {new Date(task.created_at).toLocaleString()}{#if task.completed_at} · last completed {new Date(task.completed_at).toLocaleString()}{/if}</p>
+	<p class="faint small">Created {new Date(task.created_at).toLocaleString()}{#if task.completed_at}{' '}· last completed {new Date(task.completed_at).toLocaleString()}{/if}</p>
 </aside>
 
 <style>

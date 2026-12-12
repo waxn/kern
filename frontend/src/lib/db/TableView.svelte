@@ -162,7 +162,7 @@
 		</div>
 		<button class="newrow" onclick={newRow}><Plus size={14} />New</button>
 	</div>
-	<div class="count faint">{rows.length} {rows.length === 1 ? 'entry' : 'entries'}{#if TITLE && db.data && rows.length !== db.data.rows.length} · {db.data.rows.length - rows.length} hidden by filters{/if}</div>
+	<div class="count faint">{rows.length} {rows.length === 1 ? 'entry' : 'entries'}{#if TITLE && db.data && rows.length !== db.data.rows.length}{' '}· {db.data.rows.length - rows.length} hidden by filters{/if}</div>
 </div>
 
 <style>

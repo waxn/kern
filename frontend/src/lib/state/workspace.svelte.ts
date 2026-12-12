@@ -2,6 +2,11 @@ import { api } from '#lib/api.ts';
 import type { Doc, Tag } from '#lib/types.ts';
 import { ui } from './ui.svelte';
 
+/** A change that makes a blank page worth keeping: the client stops treating it as one to discard on leaving. */
+function keepsPage(p: Partial<Doc>): boolean {
+	return !!(p.title?.trim() || p.icon || p.cover || p.tags?.length || p.is_favorite || p.is_archived);
+}
+
 class Workspace {
 	docs = $state<Record<string, Doc>>({});
 	tags = $state<Tag[]>([]);
@@ -102,6 +107,8 @@ class Workspace {
 	async createDoc(init: { parent?: string | null; title?: string; icon?: string; kind?: 'page' | 'group' } = {}): Promise<Doc> {
 		const doc = await api.post<Doc>('/documents', init);
 		this.docs[doc.id] = doc;
+		// A page with a sub-page is kept (the server agrees), so leaving it must not try to discard it.
+		if (init.parent && this.docs[init.parent]) this.docs[init.parent].empty = false;
 		return doc;
 	}
 
@@ -109,7 +116,7 @@ class Workspace {
 	async updateDoc(id: string, patch: Partial<Doc>) {
 		const doc = this.docs[id];
 		const before = doc ? { ...doc } : null;
-		if (doc) Object.assign(doc, patch, patch.title?.trim() || patch.icon ? { empty: false } : {});
+		if (doc) Object.assign(doc, patch, keepsPage(patch) ? { empty: false } : {});
 		try {
 			const saved = await api.patch<Doc>(`/documents/${id}`, patch);
 			if (this.docs[id]) {

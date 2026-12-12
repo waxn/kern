@@ -5,7 +5,7 @@
 	import { ChevronRight, CloudOff, Ellipsis, FileText, Image, Layers, Maximize2, Minimize2, PanelRight, Smile, Star } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
-	import { docMenu, newPage } from '#lib/actions.ts';
+	import { docMenu, newPage, setArchived } from '#lib/actions.ts';
 	import { api } from '#lib/api.ts';
 	import { blockEl } from '#lib/editor/dom.ts';
 	import { getDoc, releaseDoc } from '#lib/editor/doc.svelte.ts';
@@ -54,10 +54,15 @@
 		]);
 	}
 
-	const saveTitle = debounce(
-		(title: string) => api.patch(`/documents/${id}`, { title }).catch((e) => ui.error(e)),
-		400
-	);
+	// The last title save sent, so leaving the page can wait for one already on its way.
+	let titleSaving: Promise<boolean> | null = null;
+	const saveTitle = debounce((title: string) => {
+		titleSaving = api.patch(`/documents/${id}`, { title }).then(
+			() => true,
+			(e) => (ui.error(e), false)
+		);
+		return titleSaving;
+	}, 400);
 
 	// Keep the heading in step with renames made elsewhere (sidebar, other tab).
 	$effect(() => {
@@ -67,8 +72,10 @@
 
 	function onTitleInput() {
 		const title = (titleEl!.textContent ?? '').replace(/\n/g, ' ');
-		if (ws.docs[id]) ws.docs[id].title = title;
-		else if (doc.meta) doc.meta.title = title;
+		if (ws.docs[id]) {
+			ws.docs[id].title = title;
+			if (title.trim()) ws.docs[id].empty = false;
+		} else if (doc.meta) doc.meta.title = title;
 		saveTitle(title);
 	}
 
@@ -124,19 +131,28 @@
 	});
 
 	onMount(() => () => {
+		// Read now: once the teardown is over, `id` already names the page being opened.
+		const left = id;
 		// A title typed just before leaving is saved first, so the page is not taken for an empty one.
-		const titleSaved = saveTitle.flush();
-		// Leaving a page nothing was typed into: don't keep it.
-		Promise.all([titleSaved, doc.flush()]).then(async () => {
-			if (!ws.docs[id]?.empty) return;
-			try {
-				const r = await api.post<{ discarded: boolean }>(`/documents/${id}/discard`);
-				if (r?.discarded) {
-					delete ws.docs[id];
-					closeTabsFor([id]);
-					await releaseDoc(id);
-				}
-			} catch {}
+		const titleSaved = saveTitle.flush() ?? titleSaving ?? true;
+		// The blocks after the teardown, not in it: while Svelte destroys a page, reading state gives its value
+		// from before this update, so an edit handed over on the way out (a table cell on blur) would be saved
+		// in its old form. Blocks queue their own hand-over the same way (TableBlock); being torn down before
+		// this page, theirs runs first and lands in the flush below.
+		queueMicrotask(() => {
+			// Leaving a page nothing was typed into: don't keep it. Only once everything saved: discarding
+			// deletes for good, and a save that failed may hold the only copy of what was typed.
+			Promise.all([titleSaved, doc.flush()]).then(async ([titleOk, blocksOk]) => {
+				if (!titleOk || !blocksOk || doc.hasUnsaved || !ws.docs[left]?.empty) return;
+				try {
+					const r = await api.post<{ discarded: boolean }>(`/documents/${left}/discard`);
+					if (r?.discarded) {
+						delete ws.docs[left];
+						closeTabsFor([left]);
+						await releaseDoc(left);
+					}
+				} catch {}
+			});
 		});
 	});
 
@@ -209,6 +225,9 @@
 			{:else}
 				{#if doc.trashed}
 					<div class="banner">This page is in the trash. <button class="btn" onclick={restore}>Restore</button></div>
+				{:else if meta?.is_archived}
+					<!-- Opened from a link, search or the Archive: say why it is missing from the sidebar. -->
+					<div class="banner quiet">This page is archived. <button class="btn" onclick={() => setArchived(id, false)}>Unarchive</button></div>
 				{/if}
 				{#if doc.isTemplate}<TemplateBar id={id} />{/if}
 				{#if meta?.cover}
@@ -330,6 +349,7 @@
 	.sheet[data-width='db'] { max-width: calc(1240px + 152px); }
 	.state { padding-top: 60px; }
 	.banner { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px; background: color-mix(in srgb, var(--danger) 16%, transparent); }
+	.banner.quiet { background: var(--surface-2); }
 
 	.cover { position: relative; height: 200px; background-size: cover; background-position: center; }
 	.cover-acts { position: absolute; right: 16px; bottom: 12px; display: flex; gap: 6px; opacity: 0; transition: opacity 0.12s; }

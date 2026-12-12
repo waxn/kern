@@ -177,7 +177,7 @@
 			])}>Import / export</button>
 			<AiButton title="Generate flashcards with AI" onclick={() => (aiOpen = true)} />
 			<button class="btn" onclick={newCard}><Plus size={14} />New card</button>
-			<button class="btn primary" disabled={!studyCount} onclick={() => goto('/review')}>Study now{#if studyCount} · {studyCount}{/if}</button>
+			<button class="btn primary" disabled={!studyCount} onclick={() => goto('/review')}>Study now{#if studyCount}{' '}· {studyCount}{/if}</button>
 		</div>
 
 		{#if tab === 'overview'}
@@ -187,7 +187,7 @@
 					<div class="tile"><span>Due today</span><b>{stats.due_today}</b>{#if stats.due_total > stats.due_today}<em>{stats.due_total - stats.due_today} over the daily limit</em>{/if}</div>
 					<div class="tile"><span>New available</span><b>{stats.new_available}</b><em>{stats.counts.new} new in total</em></div>
 					<div class="tile"><span>Reviewed today</span><b>{stats.reviewed_today}</b><em>{Math.round(stats.time_today_ms / 60000)} min</em></div>
-					<div class="tile"><span>Recall</span><b>{stats.accuracy_30d ?? '—'}{#if stats.accuracy_30d !== null}%{/if}</b><em>last 30 days{#if stats.accuracy_today !== null} · {stats.accuracy_today}% today{/if}</em></div>
+					<div class="tile"><span>Recall</span><b>{stats.accuracy_30d ?? '—'}{#if stats.accuracy_30d !== null}%{/if}</b><em>last 30 days{#if stats.accuracy_today !== null}{' '}· {stats.accuracy_today}% today{/if}</em></div>
 					<div class="tile"><span>Streak</span><b>{streak}</b><em>{streak === 1 ? 'day' : 'days'} in a row</em></div>
 				</div>
 
@@ -292,7 +292,7 @@
 						<span class="faint">{c.kind}{c.kind === 'cloze' || c.kind === 'concept' ? ` ${c.ordinal + 1}` : ''}</span>
 						<span class="truncate">{deckName(c.deck)}</span>
 						<span>{dueLabel(c)}</span>
-						<span class="faint">{c.reps}{#if c.lapses} · {c.lapses} lapses{/if}</span>
+						<span class="faint">{c.reps}{#if c.lapses}{' '}· {c.lapses} lapses{/if}</span>
 						{#if c.document}
 							<a class="truncate" href="/doc/{c.document}" onclick={(e) => { e.preventDefault(); open(`/doc/${c.document}${c.block ? '#' + c.block : ''}`, e); }}>{c.doc_title || 'Untitled'}</a>
 						{:else}<span class="faint">—</span>{/if}
@@ -357,7 +357,7 @@
 	.tr a { text-decoration: none; color: var(--text-2); }
 	.tr a:hover { color: var(--accent); }
 	@media (max-width: 860px) {
-		.grid2 { grid-template-columns: 1fr; }
+		.grid2 { grid-template-columns: minmax(0, 1fr); }
 		.tr { grid-template-columns: 24px minmax(0, 1fr) 90px; }
 		.tr > :nth-child(n + 4) { display: none; }
 	}

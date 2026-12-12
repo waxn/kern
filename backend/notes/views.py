@@ -274,6 +274,7 @@ def tree(request):
             # A page nobody has typed anything into: hidden from Recent / Home.
             j["empty"] = (
                 d.kind == "page" and not d.title.strip() and not d.icon and not d.cover
+                and not (d.is_favorite or d.is_archived or d.is_template)
                 and not j["tags"] and not j["database"] and not d.entry_of_id
                 and d.id not in has_content and d.id not in has_children
             )
@@ -317,12 +318,16 @@ def document_create(request):
             raise
         # Two retries of the same offline create raced; the other one made the page.
         return Response({**doc_json(existing), "detail": "A page with this id already exists."}, status=409)
-    return Response(doc_json(doc, []), status=201)
+    # Says so as the document list does, so leaving the new page with nothing typed in discards it.
+    return Response({**doc_json(doc, []), "empty": is_blank_page(doc)}, status=201)
 
 
 def is_blank_page(doc: Document) -> bool:
     """An untitled page nobody has typed anything into."""
     if doc.kind != "page" or doc.title.strip() or doc.icon or doc.cover or doc.entry_of_id:
+        return False
+    # Starred, archived or made a template: someone chose to keep it.
+    if doc.is_favorite or doc.is_archived or doc.is_template:
         return False
     if doc.tags.exists() or doc.children.exists() or db_id_of(doc):
         return False

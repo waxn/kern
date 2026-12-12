@@ -48,6 +48,24 @@ class ApiTests(TestCase):
         r = APIClient().post("/api/documents", {"title": "x"}, format="json")
         self.assertEqual(r.status_code, 403)
 
+    def test_a_new_blank_page_says_so_and_can_be_discarded(self):
+        blank = self.make_doc()
+        self.assertTrue(blank["empty"])  # the client discards it on leaving if nothing gets typed
+        self.assertFalse(self.make_doc(title="Named")["empty"])
+        self.assertFalse(self.make_doc(kind="group")["empty"])
+        r = self.c.post(f"/api/documents/{blank['id']}/discard")
+        self.assertEqual(r.json(), {"discarded": True})
+
+    def test_a_starred_archived_or_template_page_is_never_discarded(self):
+        from notes.models import Document
+
+        for change in ({"is_favorite": True}, {"is_archived": True}, {"is_template": True}):
+            doc = self.make_doc()
+            Document.objects.filter(id=doc["id"]).update(**change)  # templates are made as copies, not by PATCH
+            r = self.c.post(f"/api/documents/{doc['id']}/discard")
+            self.assertEqual(r.json(), {"discarded": False}, change)
+            self.assertEqual(self.c.get(f"/api/documents/{doc['id']}").status_code, 200)
+
     def test_sync_nesting_and_sanitising(self):
         doc = self.make_doc(title="Alpha")
         a, b = uid(), uid()

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { session } from '#lib/state/session.svelte.ts';
 	import { goto } from '$app/navigation';
 	import LostNode from '#lib/components/LostNode.svelte';
 	import { House, ArrowLeft } from '@lucide/svelte';
@@ -9,7 +10,7 @@
 	const LAYERS = 14;
 </script>
 
-<svelte:head><title>{missing ? 'Not found' : 'Error'} · Kern</title></svelte:head>
+<svelte:head><title>{missing ? 'Not found' : 'Error'} · {session.site?.site_name || 'Kern'}</title></svelte:head>
 
 <div class="stage">
 	<LostNode />

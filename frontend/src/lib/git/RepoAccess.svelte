@@ -120,7 +120,7 @@
 		<div class="txt">
 			<b>{#if repo.public}<Globe size={14} /> Public{:else}<Lock size={14} /> Private{/if}</b>
 			<span>
-				{#if repo.public}Anyone with the link can clone and fetch without signing in. Pushing always needs credentials.{:else}Only you{#if repo.has_pull_password}, holders of an access token and anyone with the repository's password{:else} and holders of an access token{/if} can clone.{/if}
+				{#if repo.public}Anyone with the link can clone and fetch without signing in. Pushing always needs credentials.{:else}Only you{#if repo.has_pull_password}, holders of an access token and anyone with the repository's password{:else}{' '}and holders of an access token{/if} can clone.{/if}
 			</span>
 		</div>
 		<label class="switch">

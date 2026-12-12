@@ -61,8 +61,6 @@
 	const ACCESS_ICON = { private: Lock, users: Users, public: Globe };
 </script>
 
-<svelte:head><title>Apps</title></svelte:head>
-
 <div class="page-scroll">
 	<div class="page wide">
 		<div class="titlebar">

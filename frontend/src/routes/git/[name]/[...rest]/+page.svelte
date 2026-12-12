@@ -109,7 +109,9 @@
 		more = d.more;
 	}
 
-	const href = (kind: string, arg = '', r = refParam) => `/git/${name}${kind ? '/' + kind : ''}${arg ? '/' + arg : ''}${r ? '?ref=' + encodeURIComponent(r) : ''}`;
+	// Each path segment is escaped, so files named with "#", "?" or "%" open too (params come back decoded).
+	const pathPart = (p: string) => p.split('/').map(encodeURIComponent).join('/');
+	const href = (kind: string, arg = '', r = refParam) => `/git/${name}${kind ? '/' + kind : ''}${arg ? '/' + pathPart(arg) : ''}${r ? '?ref=' + encodeURIComponent(r) : ''}`;
 	function go(e: MouseEvent, url: string) {
 		if (e.ctrlKey || e.metaKey || e.button === 1) return;
 		e.preventDefault();
@@ -338,7 +340,7 @@ git push -u origin main</code></pre>
 					<div class="box">
 						{@render commitBar(blob.last_commit)}
 						<div class="bh">
-							<span class="faint">{#if blob.lines != null}{blob.lines} lines · {/if}{fileSize(blob.size)}</span>
+							<span class="faint">{#if blob.lines != null}{blob.lines} lines ·{' '}{/if}{fileSize(blob.size)}</span>
 							<span class="grow"></span>
 							{#if isMarkdown}
 								<div class="seg"><button class:on={mdMode === 'preview'} onclick={() => (mdMode = 'preview')}>Preview</button><button class:on={mdMode === 'code'} onclick={() => (mdMode = 'code')}>Code</button></div>

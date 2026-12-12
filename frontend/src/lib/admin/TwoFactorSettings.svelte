@@ -105,7 +105,7 @@
 		</div>
 	{:else if status.enabled}
 		<div class="item">
-			<div><b class="on"><ShieldCheck size={15} /> On</b><span>Signing in needs your password and a code from your authenticator app. {status.recovery_left} recovery code{status.recovery_left === 1 ? '' : 's'} left.{#if !status.session_verified} This browser signed in before it was turned on; sign in again to open mail.{/if}</span></div>
+			<div><b class="on"><ShieldCheck size={15} /> On</b><span>Signing in needs your password and a code from your authenticator app. {status.recovery_left} recovery code{status.recovery_left === 1 ? '' : 's'} left.{#if !status.session_verified}{' '}This browser signed in before it was turned on; sign in again to open mail.{/if}</span></div>
 			<div class="row">
 				<button class="btn" onclick={() => (step = step === 'regen' ? '' : 'regen')}>New recovery codes</button>
 				<button class="btn ghost" onclick={() => (step = step === 'disable' ? '' : 'disable')}>Turn off</button>
@@ -162,7 +162,7 @@
 <style>
 	.group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
 	.item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
-	.item.col { flex-direction: column; align-items: stretch; }
+	.item.col { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
 	.item:first-child { border-top: 0; }
 	.item > div:first-child { flex: 1; min-width: 200px; }
 	.item b { display: block; font-weight: 550; }

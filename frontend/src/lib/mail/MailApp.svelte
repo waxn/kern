@@ -6,7 +6,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { KeyRound, LogOut, Mail, Settings } from '@lucide/svelte';
   import { goto } from '$app/navigation';
-  import { logout } from '#lib/state/session.svelte.ts';
+  import { logout, session } from '#lib/state/session.svelte.ts';
   import { gate } from './api.svelte.js';
   import { sync } from './router.svelte.js';
   import { mailStatus, loadMailStatus } from './status.svelte.js';
@@ -36,7 +36,7 @@
   $effect(() => setMailFavicon(anyNew > 0 || unread > 0));
 </script>
 
-<svelte:head><title>{unread ? `(${unread}) Mail` : 'Mail'} · Kern</title></svelte:head>
+<svelte:head><title>{unread ? `(${unread}) Mail` : 'Mail'} · {session.site?.site_name || 'Kern'}</title></svelte:head>
 
 <div class="mail-app">
   {#if !mailStatus.data && !mailStatus.error}

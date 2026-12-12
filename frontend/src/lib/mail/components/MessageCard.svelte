@@ -214,7 +214,7 @@
                 <span class="ext">{(a.filename.split('.').pop() || 'file').slice(0, 4).toUpperCase()}</span>
               {/if}
               <span class="fname">{a.filename}</span>
-              <span class="fsize">{bytes(a.size)}{#if a.preview && !a.previewable} · {isMedia(a) ? 'play' : 'preview'}{/if}</span>
+              <span class="fsize">{bytes(a.size)}{#if a.preview && !a.previewable}{' '}· {isMedia(a) ? 'play' : 'preview'}{/if}</span>
             </a>
             <a class="dl" href={attUrl(m.id, a.id)} download={a.filename} title={`Download ${a.filename}`} aria-label={`Download ${a.filename}`}><Icon name="download" size={15} /></a>
           </div>

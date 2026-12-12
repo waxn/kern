@@ -19,7 +19,7 @@
 	let busy = $state(false);
 	let nameInput = $state<HTMLInputElement>();
 	let showAuth = $state(false);
-	let auth = $state<{ username: string; has_password: boolean; enabled: boolean }>({ username: '', has_password: false, enabled: true });
+	let auth = $state<{ username: string; has_password: boolean; enabled: boolean; two_factor?: boolean }>({ username: '', has_password: false, enabled: true });
 	let password = $state('');
 
 	const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -110,7 +110,11 @@
 			<div class="panel">
 				<div class="ptext">
 					<b>Signing in from a git client</b>
-					<span class="muted">Git asks for a username and password. Use your Kern username <code>{auth.username}</code> with your account password, or set a separate git password below so your account password never sits in a git credential helper.</span>
+					{#if auth.two_factor}
+						<span class="muted">Git asks for a username and password. Two-factor sign-in is on, so your account password is not accepted here: {auth.has_password ? 'use your git password' : 'set a git password below and use it'} with your Kern username <code>{auth.username}</code>.</span>
+					{:else}
+						<span class="muted">Git asks for a username and password. Use your Kern username <code>{auth.username}</code> with your account password, or set a separate git password below so your account password never sits in a git credential helper.</span>
+					{/if}
 				</div>
 				<div class="prow">
 					<input class="input" type="password" autocomplete="new-password" placeholder={auth.has_password ? 'Change git password…' : 'Set a git password…'} bind:value={password} />

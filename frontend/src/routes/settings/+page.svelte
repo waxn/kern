@@ -511,8 +511,10 @@
 
 <style>
 	.settings { max-width: 1040px; }
-	.tabs { display: flex; position: sticky; top: 0; z-index: 3; gap: 2px; margin: 8px 0 16px; padding-top: 4px; background: var(--bg); border-bottom: 1px solid var(--border); overflow-x: auto; }
-	.tabs button { padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+	/* The line is a shadow, not a border, so the active underline covers it without poking out of the strip
+	   (which scrolls sideways and would clip it). */
+	.tabs { display: flex; position: sticky; top: 0; z-index: 3; gap: 2px; margin: 8px 0 16px; padding-top: 4px; background: var(--bg); box-shadow: inset 0 -1px 0 var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+	.tabs button { padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; white-space: nowrap; }
 	.tabs button:hover { color: var(--text-2); }
 	.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
 	.group { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin-bottom: 8px; }
@@ -526,7 +528,7 @@
 	.grid > .item.full { grid-column: 1 / -1; }
 	.item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 	.item.tight { padding: 7px 14px; }
-	.item.col { flex-direction: column; align-items: stretch; }
+	.item.col { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
 	.item:first-child { border-top: 0; }
 	.item > div:first-child { flex: 1; min-width: 220px; }
 	.item b { display: block; font-weight: 550; }

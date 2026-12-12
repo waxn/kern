@@ -205,5 +205,6 @@ kbd {
 mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 2px; }
 
 @media (max-width: 760px) {
-	.page { padding: 20px 16px 80px; }
+	/* Room at the top for the floating menu and new-tab corner (AppShell .corner-float). */
+	.page { padding: 44px 16px 80px; }
 }

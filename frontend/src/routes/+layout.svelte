@@ -5,6 +5,7 @@
 	import { onMount } from 'svelte';
 	import AppShell from '#lib/components/AppShell.svelte';
 	import { safeNext } from '#lib/state/session.svelte.ts';
+	import { tabInfo } from '#lib/state/tabs.ts';
 	import AuthForm from '#lib/auth/AuthForm.svelte';
 	import Setup from '#lib/auth/Setup.svelte';
 	import Landing from '#lib/landing/Landing.svelte';
@@ -62,6 +63,14 @@
 		return 'login';
 	});
 
+	// The window title names the screen, as the tab strip does: "Tasks · Kern".
+	let ownTitle = $derived(view === 'app' && /^\/(mail(\/|$)|apps\/.)/.test(path));
+	let title = $derived.by(() => {
+		const name = site?.site_name || 'Kern';
+		const screen = view === 'app' ? tabInfo(path).title : name;
+		return screen === name ? name : `${screen} · ${name}`; // not "Kern · Kern" on an unknown route
+	});
+
 	// Signed in on a sign-in page: go home.
 	$effect(() => {
 		if (view !== 'app' || (path !== '/login' && path !== '/signup')) return;
@@ -74,7 +83,8 @@
 </script>
 
 <svelte:head>
-	<title>{site?.site_name ?? 'Kern'}</title>
+	<!-- Mail and an app's page name the window themselves (unread count, app name). -->
+	{#if !ownTitle}<title>{title}</title>{/if}
 </svelte:head>
 
 {#if view === 'app'}

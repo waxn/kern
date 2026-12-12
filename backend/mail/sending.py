@@ -37,8 +37,22 @@ def clean_compose_html(markup: str) -> str:
                      clean_content_tags={"script", "style"})
 
 
-def validate_recipients(items) -> list[dict]:
+ADDR_RE = re.compile(r"[^@\s<>()\[\],;:\"]+@[^@\s<>()\[\],;:\"]+\.[^@\s<>()\[\],;:\"]+")
+# A line break or NUL is header injection, never a half-typed address: refused even in a draft.
+INJECTION_RE = re.compile(r"[\r\n\x00]")
+MAX_ADDR = 320  # 64 before the @, 255 after
+
+
+def valid_addr(addr: str) -> bool:
+    return bool(ADDR_RE.fullmatch(addr or ""))
+
+
+def validate_recipients(items, *, strict: bool = True) -> list[dict]:
+    """Clean recipients. strict=False (saving a draft) keeps an address that is not right yet, so a
+    typo in To never costs the rest of the draft; sending checks again with strict=True."""
     if isinstance(items, str):
+        if INJECTION_RE.search(items):
+            raise ComposeError("Invalid email address: line breaks are not allowed.")
         # "Ada <ada@x.org>, b@y.org" from a plain field, not one character at a time.
         items = [{"name": n, "addr": a} for n, a in email.utils.getaddresses([items]) if n or a]
     elif not isinstance(items, (list, tuple)):
@@ -47,12 +61,22 @@ def validate_recipients(items) -> list[dict]:
     for item in items:
         if isinstance(item, dict):
             name, addr = str(item.get("name", "")), str(item.get("addr", ""))
+            raw = addr
         else:
-            name, addr = email.utils.parseaddr(str(item))
-        name = re.sub(r"[\r\n\x00]", " ", name).strip()[:200]
+            raw = str(item)
+            name, addr = email.utils.parseaddr(raw)
+        if INJECTION_RE.search(raw):
+            raise ComposeError(f"Invalid email address: {raw!r}")
+        name = INJECTION_RE.sub(" ", name).strip()[:200]
         addr = re.sub(r"\s", "", addr)
-        if not re.fullmatch(r"[^@\s<>()\[\],;:\"]+@[^@\s<>()\[\],;:\"]+\.[^@\s<>()\[\],;:\"]+", addr):
-            raise ComposeError(f"Invalid email address: {addr or item!r}")
+        if len(addr) > MAX_ADDR:
+            # Not cut short: what is left could be a different address that works.
+            raise ComposeError("That email address is too long.")
+        if not valid_addr(addr):
+            if strict:
+                raise ComposeError(f"Invalid email address: {addr or item!r}")
+            if not addr:
+                continue
         out.append({"name": name, "addr": addr})
     if len(out) > 500:
         raise ComposeError("Too many recipients.")
@@ -68,7 +92,8 @@ def new_message_id() -> str:
 
 
 def _fmt(addrs: list[dict]) -> str:
-    return ", ".join(email.utils.formataddr((a.get("name") or "", a["addr"])) for a in addrs)
+    # A draft may hold an address that is not finished yet; it stays out of the MIME copy.
+    return ", ".join(email.utils.formataddr((a.get("name") or "", a["addr"])) for a in addrs if valid_addr(a["addr"]))
 
 
 HTML_WRAPPER = (
@@ -100,11 +125,11 @@ def build_mime(draft: Draft, *, for_draft: bool = False) -> bytes:
 
     sender, name = _sender(draft)
     msg["From"] = email.utils.formataddr((name, sender))
-    if draft.to_addrs:
+    if _fmt(draft.to_addrs):
         msg["To"] = _fmt(draft.to_addrs)
-    if draft.cc_addrs:
+    if _fmt(draft.cc_addrs):
         msg["Cc"] = _fmt(draft.cc_addrs)
-    if for_draft and draft.bcc_addrs:
+    if for_draft and _fmt(draft.bcc_addrs):
         msg["Bcc"] = _fmt(draft.bcc_addrs)  # kept in the draft copy only
     msg["Subject"] = re.sub(r"[\r\n]+", " ", draft.subject or "")
     msg["Date"] = email.utils.formatdate(localtime=False)
@@ -142,6 +167,8 @@ def build_mime(draft: Draft, *, for_draft: bool = False) -> bytes:
 
 
 def build_for_send(draft: Draft) -> tuple[bytes, str, list[str]]:
+    # Drafts keep unfinished addresses; none of them may reach the SMTP envelope.
+    validate_recipients(draft.to_addrs + draft.cc_addrs + draft.bcc_addrs)
     # Someone in both To and Cc (or Bcc) gets one copy.
     first: dict[str, str] = {}
     for a in draft.to_addrs + draft.cc_addrs + draft.bcc_addrs:

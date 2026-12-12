@@ -304,9 +304,13 @@ def git_config(request):
                 return bad("Use at least 10 characters.")
             cur = {"hash": make_password(pw) if pw else None}
             Setting.objects.update_or_create(key=AUTH_KEY, defaults={"value": cur})
+    from accounts import totp
+
     return Response({
         "username": request.user.username,
         "has_password": bool(cur.get("hash")),
+        # With two-factor sign-in on, git clients need the git password (the account password is refused).
+        "two_factor": totp.enabled(request.user),
         "enabled": site.get_all()["allow_git"],
         "ssh": ssh_config(request),
     })

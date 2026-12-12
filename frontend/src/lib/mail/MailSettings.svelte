@@ -378,7 +378,7 @@
           <b class="ok"><CircleCheck size={15} /> {acct.address}</b>
           <span>
             {#if st.worker?.state === 'error'}Can't reach the server: {st.worker.lastError}
-            {:else if st.worker?.state}{st.worker.state === 'idle' ? 'Up to date' : st.worker.detail || st.worker.state}{#if st.worker.heartbeat} · checked {when(st.worker.heartbeat)}{/if}
+            {:else if st.worker?.state}{st.worker.state === 'idle' ? 'Up to date' : st.worker.detail || st.worker.state}{#if st.worker.heartbeat}{' '}· checked {when(st.worker.heartbeat)}{/if}
             {:else}Waiting for the mail service to pick it up…{/if}
           </span>
         </div>
@@ -598,7 +598,7 @@
               <span class="small budget-state {b.level}">
                 {#if b.level === 'stopped'}<CircleAlert size={13} /> Limit reached: {usd(b.month)} of {money(b.limit)}. Kern isn't using the private model until {resetDay(b.resets)}; raise the limit to turn it back on now.
                 {:else if b.level === 'saving'}<CircleAlert size={13} /> Saving: {usd(b.month)} of {money(b.limit)} used ({pct(b.ratio)}%). The built-in filter now sorts about {Math.round((b.pressure || 0) * 100)}% of new mail instead of the model.
-                {:else}{usd(b.month)} of {money(b.limit)} used this month ({pct(b.ratio)}%). Saving starts at {money(b.limit * b.saveAt)}.{#if b.projected > b.limit} At this pace it reaches the limit before the month ends.{/if}{/if}
+                {:else}{usd(b.month)} of {money(b.limit)} used this month ({pct(b.ratio)}%). Saving starts at {money(b.limit * b.saveAt)}.{#if b.projected > b.limit}{' '}At this pace it reaches the limit before the month ends.{/if}{/if}
               </span>
             {/if}
           </div>
@@ -725,7 +725,7 @@
 <style>
   .group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
   .item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
-  .item.col { flex-direction: column; align-items: stretch; }
+  .item.col { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
   .spends { display: flex; flex-wrap: wrap; gap: 8px; }
   .uses { width: 100%; max-width: 520px; border-collapse: collapse; font-size: 12.5px; }
   .uses th { text-align: left; font-weight: 550; color: var(--text-3); padding: 4px 8px 4px 0; border-bottom: 1px solid var(--border); }

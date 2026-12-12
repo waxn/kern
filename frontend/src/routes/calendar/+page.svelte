@@ -145,8 +145,6 @@
 	const nice = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 </script>
 
-<svelte:head><title>Calendar · Kern</title></svelte:head>
-
 <div class="wrap">
 	<section class="cal" aria-label="Calendar">
 		<header class="bar">
@@ -157,9 +155,12 @@
 				<button class:on={mode === 'month'} aria-pressed={mode === 'month'} onclick={() => (mode = 'month')}>Month</button>
 				<button class:on={mode === 'week'} aria-pressed={mode === 'week'} onclick={() => (mode = 'week')}>Week</button>
 			</div>
-			<button class="icon-btn" aria-label="Previous" onclick={() => go(-1)}><ChevronLeft size={16} /></button>
-			<button class="btn" onclick={goToday}>Today</button>
-			<button class="icon-btn" aria-label="Next" onclick={() => go(1)}><ChevronRight size={16} /></button>
+			<!-- One group, so ‹ Today › wrap to the next line together on a narrow window. -->
+			<div class="step">
+				<button class="icon-btn" aria-label="Previous" onclick={() => go(-1)}><ChevronLeft size={16} /></button>
+				<button class="btn" onclick={goToday}>Today</button>
+				<button class="icon-btn" aria-label="Next" onclick={() => go(1)}><ChevronRight size={16} /></button>
+			</div>
 			<button class="btn primary" onclick={() => newEvent()}><Plus size={14} /> Event</button>
 		</header>
 
@@ -258,6 +259,7 @@
 	.bar { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
 	h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; margin: 0 8px 0 0; }
 	.grow { flex: 1; }
+	.step { display: flex; align-items: center; gap: 6px; }
 	.spin { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--accent); animation: turn 0.8s linear infinite; }
 	@keyframes turn { to { transform: rotate(360deg); } }
 	.seg { display: flex; padding: 2px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); margin-right: 4px; }

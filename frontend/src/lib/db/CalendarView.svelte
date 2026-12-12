@@ -80,7 +80,7 @@
 	<div class="cal">
 		<div class="bar">
 			<b class="label">{label}</b>
-			<span class="faint small">by {dateProp.name}{#if undated} · {undated} without a date{/if}</span>
+			<span class="faint small">by {dateProp.name}{#if undated}{' '}· {undated} without a date{/if}</span>
 			<span class="grow"></span>
 			<div class="seg">
 				<button class:on={mode === 'month'} onclick={() => db.updateView(view, { calendar_mode: 'month' })}>Month</button>

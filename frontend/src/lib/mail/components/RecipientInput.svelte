@@ -1,6 +1,7 @@
 <script>
   // @ts-nocheck: plain JavaScript (ported from Manifest).
   import { api } from '../api.svelte.js';
+  import { onMount } from 'svelte';
   import Avatar from './Avatar.svelte';
 
   let { label, value = $bindable([]), autofocus = false, onchange } = $props();
@@ -9,6 +10,13 @@
   let active = $state(0);
   let input;
   let timer;
+
+  // Svelte's autofocus only acts when nothing has focus; the Compose button that opened this still does.
+  // Still never taken from someone typing in another field.
+  onMount(() => {
+    const typing = document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"]');
+    if (autofocus && !typing) input?.focus();
+  });
 
   const EMAIL = /^[^@\s<>()[\],;:"]+@[^@\s<>()[\],;:"]+\.[^@\s<>()[\],;:"]+$/;
 
@@ -98,7 +106,6 @@
       aria-label={label}
       autocomplete="off"
       spellcheck="false"
-      {autofocus}
     />
   </div>
   {#if suggestions.length}

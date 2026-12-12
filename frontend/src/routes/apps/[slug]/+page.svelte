@@ -14,6 +14,7 @@
 	import SettingsView from '#lib/apps/SettingsView.svelte';
 	import TasksView from '#lib/apps/TasksView.svelte';
 	import { ACCESS_LABEL, appsApi, RUNTIME_LABEL, uptime, view, type App } from '#lib/apps/types.ts';
+	import { session } from '#lib/state/session.svelte.ts';
 	import { open } from '#lib/state/tabs.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { fileSize, relTime } from '#lib/util.ts';
@@ -91,7 +92,7 @@
 	const ACCESS_ICON = { private: Lock, users: Users, public: Globe };
 </script>
 
-<svelte:head><title>{app ? `${app.name} · Apps` : 'Apps'}</title></svelte:head>
+<svelte:head><title>{app ? app.name : 'Apps'} · {session.site?.site_name || 'Kern'}</title></svelte:head>
 
 <div class="page-scroll">
 	<div class="page wide">
@@ -134,7 +135,7 @@
 			{#if app.worker === false}
 				<div class="banner bad"><TriangleAlert size={15} /><span><b>The apps service is not running</b>, so this app can't start. Start it with <code>docker compose up -d apps</code>.</span></div>
 			{:else if (v.tone === 'bad' || app.state === 'failed') && v.detail}
-				<div class="banner bad"><TriangleAlert size={15} /><span>{v.detail} <button class="link" onclick={() => setTab(app?.state === 'failed' ? 'deploys' : 'logs')}>{app.state === 'failed' ? 'See the build log' : 'See the log'}</button>{#if app.repo} · <button class="link" onclick={() => { setTab('build'); }}>ask the AI to fix it</button>{/if}</span></div>
+				<div class="banner bad"><TriangleAlert size={15} /><span>{v.detail} <button class="link" onclick={() => setTab(app?.state === 'failed' ? 'deploys' : 'logs')}>{app.state === 'failed' ? 'See the build log' : 'See the log'}</button>{#if app.repo}{' '}· <button class="link" onclick={() => { setTab('build'); }}>ask the AI to fix it</button>{/if}</span></div>
 			{/if}
 
 			<div class="tabs" role="tablist">

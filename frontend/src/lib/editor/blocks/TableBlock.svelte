@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Plus } from '@lucide/svelte';
+	import { tick } from 'svelte';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import type { Block } from '#lib/types.ts';
 	import { readHtml } from '../dom';
@@ -9,6 +10,7 @@
 	const ed = getEditor();
 	let rows = $derived((block.props.rows as string[][] | undefined) ?? [['', ''], ['', '']]);
 	let timer: ReturnType<typeof setTimeout>;
+	let pending = false; // typed in a cell, not yet handed to the document
 	let table = $state<HTMLTableElement>();
 
 	function cell(node: HTMLElement, value: string) {
@@ -22,14 +24,16 @@
 
 	function commit(next: string[][], extra: Record<string, any> = {}) {
 		clearTimeout(timer);
+		pending = false;
 		ed.doc.setProps(block.id, { rows: next, ...extra });
 	}
 
-	function readDom(): string[][] {
-		return [...table!.rows].map((tr) => [...tr.cells].map((td) => readHtml(td.firstElementChild as HTMLElement)));
+	function readDom(el = table!): string[][] {
+		return [...el.rows].map((tr) => [...tr.cells].map((td) => readHtml(td.firstElementChild as HTMLElement)));
 	}
 
 	function oninput() {
+		pending = true;
 		clearTimeout(timer);
 		timer = setTimeout(() => commit(readDom()), 500);
 	}
@@ -38,6 +42,23 @@
 		const now = readDom();
 		if (JSON.stringify(now) !== JSON.stringify(rows)) commit(now);
 	}
+
+	// Typing still waiting on the timer would be lost by leaving the page (a cell going away need not blur)
+	// or closing the tab (the page-wide save only sees the document), so hand it over then.
+	$effect(() => {
+		const el = table;
+		if (!el) return;
+		const save = () => pending && commit(readDom(el));
+		const onHidden = () => document.visibilityState === 'hidden' && save();
+		// Capture, so both run before AppShell's save-everything on the same events.
+		addEventListener('pagehide', save, true);
+		document.addEventListener('visibilitychange', onHidden, true);
+		return () => {
+			removeEventListener('pagehide', save, true);
+			document.removeEventListener('visibilitychange', onHidden, true);
+			queueMicrotask(save); // after the teardown, like DocView's save, so both see current state
+		};
+	});
 
 	function focusCell(r: number, c: number) {
 		const el = table?.rows[r]?.cells[c]?.firstElementChild as HTMLElement | undefined;
@@ -51,8 +72,18 @@
 		return true;
 	}
 
+	// Just inserted from the / menu: start typing in the first cell.
+	$effect(() => {
+		if (ed.fresh.id === block.id) {
+			ed.fresh.id = null;
+			tick().then(() => focusCell(0, 0));
+		}
+	});
+
 	function keydown(e: KeyboardEvent, r: number, c: number) {
-		e.stopPropagation();
+		// Plain keys belong to the cell. Combos (Alt+N new page, Ctrl+K search…) go on to the app;
+		// the editor's own handlers leave table cells alone.
+		if (!(e.ctrlKey || e.metaKey || e.altKey)) e.stopPropagation();
 		if (e.key === 'Tab') {
 			e.preventDefault();
 			const n = r * rows[0].length + c + (e.shiftKey ? -1 : 1);

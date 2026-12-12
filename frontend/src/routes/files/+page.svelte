@@ -245,7 +245,7 @@
 						</button>
 						<div class="meta">
 							<span class="name truncate" title={f.name}>{f.name}</span>
-							<span class="sub faint">{fileSize(f.size)} · {relTime(f.created_at)}{#if searching && f.folder} · in {folders.find((x) => x.id === f.folder)?.name}{/if}</span>
+							<span class="sub faint">{fileSize(f.size)} · {relTime(f.created_at)}{#if searching && f.folder}{' '}· in {folders.find((x) => x.id === f.folder)?.name}{/if}</span>
 							<span class="uses">
 								{#each f.used_in.slice(0, 3) as u (u.id ?? u.title)}
 									{#if u.id}<a href="/doc/{u.id}" class:trashed={u.trashed} onclick={(e) => { e.preventDefault(); open(`/doc/${u.id}`, e); }}>{u.title || 'Untitled'}</a>{:else}<span>{u.title}</span>{/if}

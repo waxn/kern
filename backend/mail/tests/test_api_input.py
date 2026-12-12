@@ -5,7 +5,7 @@ import pytest
 
 from mail.models import Draft, Message
 from mail.outbox import Executor
-from mail.sending import build_for_send, validate_recipients
+from mail.sending import ComposeError, build_for_send, build_mime, validate_recipients
 
 pytestmark = pytest.mark.django_db
 
@@ -70,3 +70,33 @@ def test_someone_in_to_and_cc_gets_one_copy(loaded, api, server, settings):
     assert sorted(r.lower() for r in rcpts) == ["ann@z.test", "bob@y.test"]
     # The headers still show who was asked to read it, as written.
     assert email.message_from_bytes(raw)["Cc"] == "Bob@Y.test, ann@z.test"
+
+
+def test_a_draft_with_an_unfinished_address_is_still_saved(loaded, api):
+    """A typo in To must not stop the subject and body from being saved; sending still refuses."""
+    d = api.post("/api/drafts", {"mode": "new", "to": [{"name": "", "addr": "not-an-email"}, {"name": "", "addr": "bob@y.test"}],
+                                 "subject": "Plan", "bodyHtml": "<p>Hi</p>"})
+    assert d.status_code == 200
+    assert [a["addr"] for a in d.json()["to"]] == ["not-an-email", "bob@y.test"]
+    draft = Draft.objects.get(pk=d.json()["id"])
+    assert email.message_from_bytes(build_mime(draft, for_draft=True))["To"] == "bob@y.test"
+    r = api.post(f"/api/drafts/{draft.pk}/send")
+    assert r.status_code == 400 and "not-an-email" in r.json()["detail"]
+
+
+def test_sending_still_checks_every_address():
+    with pytest.raises(ComposeError):
+        validate_recipients([{"addr": "not-an-email"}])
+    assert validate_recipients([{"addr": "not-an-email"}, {"addr": " "}], strict=False) == [{"name": "", "addr": "not-an-email"}]
+
+
+def test_an_overlong_address_is_refused_not_cut_short():
+    # Cut at the limit, this would leave "…@ab.cd." — a different address that still looks valid.
+    with pytest.raises(ComposeError, match="too long"):
+        validate_recipients([{"addr": "a" * 313 + "@ab.cd.evil.example"}], strict=False)
+
+
+def test_a_line_break_is_refused_in_any_shape():
+    for items in ("victim@x.test\r\nBcc: evil@x.test", ["victim@x.test\nBcc: evil@x.test"], [{"addr": "a@x.test\r\n"}]):
+        with pytest.raises(ComposeError):
+            validate_recipients(items, strict=False)

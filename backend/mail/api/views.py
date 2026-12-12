@@ -1519,11 +1519,11 @@ def draft_json(d: Draft) -> dict:
 def _apply_draft_fields(d: Draft, data: dict) -> None:
     try:
         if "to" in data:
-            d.to_addrs = sending.validate_recipients(data["to"])
+            d.to_addrs = sending.validate_recipients(data["to"], strict=False)
         if "cc" in data:
-            d.cc_addrs = sending.validate_recipients(data["cc"])
+            d.cc_addrs = sending.validate_recipients(data["cc"], strict=False)
         if "bcc" in data:
-            d.bcc_addrs = sending.validate_recipients(data["bcc"])
+            d.bcc_addrs = sending.validate_recipients(data["bcc"], strict=False)
     except sending.ComposeError as exc:
         raise ApiError(str(exc)) from exc
     if "from" in data:

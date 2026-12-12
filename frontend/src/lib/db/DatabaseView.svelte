@@ -202,8 +202,8 @@
 				<button class="icon-btn" title="Add view" onclick={(e) => (pop = { kind: 'addview', at: anchor(e) })}><Plus size={14} /></button>
 			</div>
 			<div class="tools">
-				<button class="tool" class:on={filterCount > 0} onclick={openFilter}><Filter size={13} />Filter{#if filterCount} · {filterCount}{/if}</button>
-				<button class="tool" class:on={sortCount > 0} onclick={openSort}><ArrowUpDown size={13} />Sort{#if sortCount} · {sortCount}{/if}</button>
+				<button class="tool" class:on={filterCount > 0} onclick={openFilter}><Filter size={13} />Filter{#if filterCount}{' '}· {filterCount}{/if}</button>
+				<button class="tool" class:on={sortCount > 0} onclick={openSort}><ArrowUpDown size={13} />Sort{#if sortCount}{' '}· {sortCount}{/if}</button>
 				{#if searching || quick}
 					<!-- svelte-ignore a11y_autofocus -->
 					<input class="input search" autofocus bind:value={quick} placeholder="Search entries…" onblur={() => (searching = false)} onkeydown={(e) => { if (e.key === 'Escape') { quick = ''; searching = false; } }} />

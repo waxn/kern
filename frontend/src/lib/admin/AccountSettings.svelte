@@ -42,7 +42,7 @@
 <p class="lede">Signed in to <b>{session.site?.site_name}</b>. Your pages and files are private to your account.</p>
 <div class="group">
 	<div class="item">
-		<div><b>{user.username}</b><span>{user.is_admin ? 'Administrator' : 'Member'}{#if user.date_joined} · joined {fullDate(user.date_joined)}{/if}</span></div>
+		<div><b>{user.username}</b><span>{user.is_admin ? 'Administrator' : 'Member'}{user.date_joined ? ` · joined ${fullDate(user.date_joined)}` : ''}</span></div>
 		<button class="btn" onclick={logout}><LogOut size={14} />Sign out</button>
 	</div>
 	<div class="item">
