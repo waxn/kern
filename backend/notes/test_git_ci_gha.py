@@ -81,7 +81,9 @@ class TranslateTests(SimpleTestCase):
             base + "    strategy: {matrix: {x: [1]}}\n    steps: [{run: x}]": "strategy",
             base + "    steps: [{uses: docker/login-action@v3}]": "docker/login-action",
             base + "    steps: [{run: 'echo ${{ matrix.x }}'}]": "matrix.x",
-            base + "    steps: [{run: 'echo ${{ format(1) }}'}]": "plain references",
+            base + "    steps: [{run: 'echo ${{ toJSON(github) }}'}]": "toJSON",
+            base + "    steps: [{run: 'echo ${{ env.A == 1 }}'}]": "env.A",
+            base + "    steps: [{run: 'echo ${{ always() }}'}]": "only belong in if",
             base + "    steps: [{run: x, if: failure()}]": "failure",
             base + "    steps: [{run: x, shell: pwsh}]": "pwsh",
             base + "    if: needs.b.result == 'success'\n    steps: [{run: x}]": "needs.b.result",
@@ -141,6 +143,49 @@ class TranslateTests(SimpleTestCase):
         ]:
             with self.subTest(expr):
                 self.assertEqual(gha.evaluate(gha._strip_wrapper(expr), ctx), want)
+
+    def test_format_and_values(self):
+        ctx = {"github": {"ref_type": "branch", "ref_name": "main", "run_number": "7"}, "secrets": {}}
+        ver = "github.ref_type == 'tag' && github.ref_name || format('0.1.{0}', github.run_number)"
+        self.assertEqual(gha.value(ver, ctx), "0.1.7")
+        self.assertEqual(gha.value(ver, {"github": {"ref_type": "tag", "ref_name": "v1.2", "run_number": "7"}}), "v1.2")
+        self.assertEqual(gha.value("format('{{x}} {1}-{0}', 'a', 2)", ctx), "{x} 2-a")
+        self.assertEqual(gha.value("github.ref_type == 'branch'", ctx), "true")
+        for bad in ("format('{1}', 'a')", "format('{x}')", "format('a}')"):
+            with self.subTest(bad), self.assertRaisesRegex(pl.PipelineError, "format"):
+                gha.value(bad, ctx)
+        with self.assertRaisesRegex(pl.PipelineError, "at least one"):
+            gha._Parser("format()").parse()
+
+    def test_expressions_in_values_are_handed_over_not_written_into_the_script(self):
+        p = gha.select([wf("on: push\nenv: {TOP: \"${{ github.ref_name || 'x' }}\"}\njobs:\n  a:\n"
+                           "    runs-on: ubuntu-latest\n    steps:\n"
+                           "      - {run: 'echo ${{ github.ref_name }}'}\n"
+                           "      - env: {V: \"${{ format('{0}-{1}', github.ref_name, secrets.K) }}\"}\n"
+                           "        run: \"echo ${{ github.ref_name || 'x' }}\"\n")], event="push", branch="main")
+        (j,) = p["jobs"]
+        first, second = j["steps"]
+        self.assertEqual(first["exprs"], {"KERN_EXPR_1": "github.ref_name || 'x'"})  # top-level env: every step
+        self.assertEqual(second["exprs"], {"KERN_EXPR_1": "github.ref_name || 'x'",
+                                           "KERN_EXPR_2": "format('{0}-{1}', github.ref_name, secrets.K)"})
+        self.assertIn('export V="${KERN_EXPR_2}"', second["run"])
+        self.assertIn("echo ${KERN_EXPR_1}", second["run"])  # the same expression shares one variable
+        self.assertNotIn("format(", second["run"])
+        self.assertEqual(j["secrets"], ["K"])
+
+    def test_queuriosity_style_android_build(self):
+        text = ("on: {push: {paths: ['android/**'], tags: ['v*']}, workflow_dispatch: {}}\njobs:\n  build:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n      - name: Build\n        working-directory: android\n"
+                "        env:\n          QZ_VERSION_CODE: ${{ github.run_number }}\n"
+                "          QZ_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || "
+                "format('0.1.{0}', github.run_number) }}\n"
+                "          QZ_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}\n"
+                "        run: ./gradlew --no-daemon assembleRelease\n")
+        for kw in ({"event": "manual"}, {"event": "push", "tag": "v1.0"}):
+            with self.subTest(**kw):
+                (j,) = gha.select([wf(text, ".github/workflows/android.yml")], **kw)["jobs"]
+                self.assertNotIn("unsupported", j)
+                self.assertIn('export QZ_VERSION_NAME="${KERN_EXPR_1}"', j["steps"][0]["run"])
 
     def test_container_image_and_job_names(self):
         p = gha.select([wf("on: push\njobs:\n  b:\n    runs-on: self-hosted\n    container: {image: 'node:22', env: {A: '1'}}\n"
@@ -280,6 +325,24 @@ class GhaRunTests(CIBase):
         self.assertEqual(sorted(f.name for f in ci.run_artifacts(branch_run)), ["sub/dist/app.apk", "sub/dist/debug/app-debug.apk"])
         rel = git_releases.Release.objects.get(repo="gh", tag="v1.0")
         self.assertEqual([a.filename for a in rel.assets.all()], ["app.apk"])  # release files only, not debug
+
+    def test_expressions_in_values_run_end_to_end(self):
+        text = ("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - env:\n          VER: ${{ github.ref_type == 'tag' && github.ref_name || "
+                "format('0.1.{0}', github.run_number) }}\n"
+                "        run: |\n          echo \"ver=$VER\"\n"
+                "          echo \"raw=${{ format('{0}', github.ref_name) }}\"\n")
+        work = self.setup_gha("ex", text)
+        # A ref name with shell in it stays text: the value reaches the step as a variable.
+        self.run_git("tag", "v1.2$(echo-pwned)", cwd=work)
+        self.run_git("push", "-q", self.url("ex"), "v1.2$(echo-pwned)", cwd=work)
+        self.run_all()
+        branch_run, tag_run = self.runs("ex")
+        self.assertEqual((branch_run.status, tag_run.status), ("success", "success"), self.log(tag_run, "ci.a"))
+        self.assertIn(f"ver=0.1.{branch_run.id}", self.log(branch_run, "ci.a"))
+        out = self.log(tag_run, "ci.a")
+        self.assertIn("ver=v1.2$(echo-pwned)", out)
+        self.assertIn("raw=v1.2$(echo-pwned)", out)
 
     def test_paths_ignore_and_kern_file_wins(self):
         work = self.setup_gha("pf")

@@ -610,6 +610,16 @@ def _run_job(run: Run, j: dict, row: Job, tar: Path, lg: rn.LogWriter, runner_fa
             lg.line("[kern-ci] every step was skipped")
             return mark(Job.SUCCESS, "every step skipped", 0)
         j = j | {"steps": kept}
+    if any(s.get("exprs") for s in j["steps"]):
+        # Expressions inside env/run values (GitHub workflows): worked out here and handed to the
+        # step as variables, so their text is never part of the script.
+        ctx = gha.context(run, run.pipeline or {}, wanted)
+        try:
+            j = j | {"steps": [s | {"env": s["env"] | {k: gha.value(e, ctx) for k, e in s["exprs"].items()}}
+                               if s.get("exprs") else s for s in j["steps"]]}
+        except pl.PipelineError as e:
+            lg.line(f"[kern-ci] an expression cannot be worked out: {e}")
+            return mark(Job.ERROR, str(e))
     if any(s.get("build") for s in j["steps"]):
         ctx = gha.context(run, run.pipeline or {}, wanted)
         try:

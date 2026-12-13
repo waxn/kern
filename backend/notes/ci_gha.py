@@ -80,7 +80,8 @@ _TOKEN_RE = re.compile(r"""\s*(?:
   | (?P<ident>[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_*][A-Za-z0-9_-]*)*)
 )""", re.X)
 
-FUNCS = {"startswith": 2, "endswith": 2, "contains": 2, "success": 0, "always": 0, "failure": 0, "cancelled": 0}
+FUNCS = {"startswith": 2, "endswith": 2, "contains": 2, "format": -1, "success": 0, "always": 0, "failure": 0,
+         "cancelled": 0}  # -1: one or more arguments
 STATUS_FUNCS = {"success", "always", "failure", "cancelled"}
 JOB_ONLY_FUNCS = {"failure", "cancelled"}  # a step only runs while every step before it succeeded
 
@@ -170,7 +171,8 @@ class _Parser:
             if self.peek()[1] == "(":
                 if low not in FUNCS:
                     raise PipelineError(f"the function {val}() is not supported (supported: startsWith, endsWith, "
-                                        f"contains, success, always, and in a job's if also failure, cancelled).")
+                                        f"contains, format, success, always, and in a job's if also failure, "
+                                        f"cancelled).")
                 self.take("(")
                 args = []
                 if self.peek()[1] != ")":
@@ -179,7 +181,9 @@ class _Parser:
                         self.take()
                         args.append(self.or_())
                 self.take(")")
-                if len(args) != FUNCS[low]:
+                if FUNCS[low] < 0 and not args:
+                    raise PipelineError(f"{val}() takes at least one argument.")
+                if FUNCS[low] >= 0 and len(args) != FUNCS[low]:
                     raise PipelineError(f"{val}() takes {FUNCS[low]} argument(s).")
                 return ("call", low, args)
             return ("ctx", val)
@@ -214,7 +218,7 @@ def _check_ctx(node, allowed: set[str], where: str):
             return
         if head == "secrets" and "secrets" in allowed and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", rest):
             return
-        raise PipelineError(f"{where}: {node[1]!r} is not supported in conditions (use github.ref, github.ref_name, "
+        raise PipelineError(f"{where}: {node[1]!r} is not supported in expressions (use github.ref, github.ref_name, "
                             f"github.ref_type, github.event_name, github.sha" +
                             (", secrets.NAME" if "secrets" in allowed else "") + ").")
     for child in node[1:]:
@@ -309,9 +313,42 @@ def _eval(node, ctx: dict):
             # every step before them succeeded, so success() and always() are true there.
             status = ctx.get("status") or {}
             return bool(status.get(f, f in ("success", "always")))
+        if f == "format":
+            return _format(_str(args[0]), [_str(a) for a in args[1:]])
         a, b = _str(args[0]).lower(), _str(args[1]).lower()
         return {"startswith": a.startswith(b), "endswith": a.endswith(b), "contains": b in a}[f]
     raise PipelineError("invalid expression")
+
+
+def _format(template: str, args: list[str]) -> str:
+    """GitHub's format(): ``{N}`` is the N-th argument after the template, ``{{`` and ``}}`` are braces."""
+    out, i, n = [], 0, len(template)
+    while i < n:
+        c = template[i]
+        if c in "{}" and template[i + 1:i + 2] == c:
+            out.append(c)
+            i += 2
+            continue
+        if c == "{":
+            m = re.match(r"\{(\d+)\}", template[i:])
+            if not m:
+                raise PipelineError(f"format(): cannot read {template!r}.")
+            k = int(m.group(1))
+            if k >= len(args):
+                raise PipelineError(f"format(): {{{k}}} has no argument.")
+            out.append(args[k])
+            i += m.end()
+            continue
+        if c == "}":
+            raise PipelineError(f"format(): cannot read {template!r}.")
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def value(expr: str, ctx: dict) -> str:
+    """Text of a (validated) expression used inside a value: env, run or working-directory."""
+    return _str(_eval(_Parser(expr).parse(), ctx))
 
 
 def evaluate(expr: str | None, ctx: dict) -> bool:
@@ -361,18 +398,43 @@ def _shell_var(ref: str, secrets: set[str], where: str) -> str:
                         f"or env.NAME).")
 
 
-def _substitute(text: str, secrets: set[str], where: str, *, quoted: bool) -> str:
+def _expr_var(expr: str, secrets: set[str], exprs: dict, where: str) -> str:
+    """A whole expression (``github.ref_type == 'tag' && github.ref_name || format(...)``): checked now,
+    worked out by Kern when the job starts (:func:`value`) and handed to the step as an environment
+    variable, so its text never becomes part of the script. Returns that variable's name."""
+    if len(expr) > 4096:
+        raise PipelineError(f"{where}: the expression is too long.")
+    try:
+        node = _Parser(expr).parse()
+    except PipelineError as e:
+        raise PipelineError(f"{where}: {e}")
+    except RecursionError:
+        raise PipelineError(f"{where}: the expression is nested too deeply.")
+    _check_ctx(node, {"secrets"}, where)
+    if _status_calls(node):
+        raise PipelineError(f"{where}: success(), always(), failure() and cancelled() only belong in if.")
+    secrets.update(n for n in re.findall(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)", expr) if n != "GITHUB_TOKEN")
+    for name, e in exprs.items():
+        if e == expr:
+            return name
+    name = f"KERN_EXPR_{len(exprs) + 1}"
+    exprs[name] = expr
+    return name
+
+
+def _substitute(text: str, secrets: set[str], where: str, *, quoted: bool, exprs: dict) -> str:
     """``${{ ref }}`` → ``${VAR}``. With ``quoted`` the literal parts are escaped for a double-quoted
-    shell string (environment values); in ``run`` scripts they are left as written."""
+    shell string (environment values); in ``run`` scripts they are left as written. Any other
+    expression becomes ``${KERN_EXPR_n}``, recorded in ``exprs`` (see :func:`_expr_var`)."""
     out, pos = [], 0
     for m in EXPR_RE.finditer(text):
         lit = text[pos:m.start()]
         out.append(_dq(lit) if quoted else lit)
         ref = m.group(1).strip()
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*", ref):
-            raise PipelineError(f"{where}: only plain references like ${{{{ github.ref }}}} or ${{{{ secrets.NAME }}}} "
-                                f"are supported, not ${{{{ {ref} }}}}.")
-        out.append("${" + _shell_var(ref, secrets, where) + "}")
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_-]*", ref):
+            out.append("${" + _shell_var(ref, secrets, where) + "}")
+        else:
+            out.append("${" + _expr_var(ref, secrets, exprs, where) + "}")
         pos = m.end()
     tail = text[pos:]
     out.append(_dq(tail) if quoted else tail)
@@ -387,7 +449,7 @@ def _sq(s: str) -> str:
     return "'" + s.replace("'", "'\"'\"'") + "'"
 
 
-def _env_exports(env: dict, secrets: set[str], where: str) -> list[str]:
+def _env_exports(env: dict, secrets: set[str], where: str, exprs: dict) -> list[str]:
     """``export NAME="value"`` lines. Sizes are checked before anything is built (see _env_map)."""
     lines = []
     for k, v in env.items():
@@ -398,7 +460,7 @@ def _env_exports(env: dict, secrets: set[str], where: str) -> list[str]:
         elif isinstance(v, (dict, list)):
             raise PipelineError(f"{where}.{k} must be a single value.")
         v = str(v)
-        lines.append(f'export {k}="{_substitute(v, secrets, f"{where}.{k}", quoted=True)}"')
+        lines.append(f'export {k}="{_substitute(v, secrets, f"{where}.{k}", quoted=True, exprs=exprs)}"')
     return lines
 
 
@@ -637,10 +699,11 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
 
     services = _services(j.get("services"), f"{where}.services")
     secrets: set[str] = set()
+    job_exprs: dict = {}  # expressions in the env every step repeats
     dflt = _defaults_run(raw.get("defaults"), "defaults") | _defaults_run(j.get("defaults"), f"{where}.defaults")
-    env_lines = (_env_exports(_env_map(raw.get("env"), "env"), secrets, "env")
-                 + _env_exports(cont_env, secrets, f"{where}.container.env")
-                 + _env_exports(_env_map(j.get("env"), f"{where}.env"), secrets, f"{where}.env"))
+    env_lines = (_env_exports(_env_map(raw.get("env"), "env"), secrets, "env", job_exprs)
+                 + _env_exports(cont_env, secrets, f"{where}.container.env", job_exprs)
+                 + _env_exports(_env_map(j.get("env"), f"{where}.env"), secrets, f"{where}.env", job_exprs))
     env_size = sum(len(x) + 1 for x in env_lines)
 
     steps_raw = j.get("steps")
@@ -722,20 +785,25 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
         wd = s.get("working-directory", dflt.get("working-directory"))
         # Charged before the script is put together: every step repeats the job's env section.
         budget.add(len(PRELUDE) + env_size + len(run))
+        exprs = dict(job_exprs)
         lines = [PRELUDE.rstrip("\n")]
         if shell == "bash":
             lines.append("set -o pipefail 2>/dev/null || true")
-        lines += env_lines + _env_exports(_env_map(s.get("env"), f"{sw}.env"), secrets, f"{sw}.env")
+        lines += env_lines + _env_exports(_env_map(s.get("env"), f"{sw}.env"), secrets, f"{sw}.env", exprs)
         if wd:
             if not isinstance(wd, str):
                 raise PipelineError(f"{sw}.working-directory must be a path.")
-            lines.append(f'cd -- "{_substitute(wd, secrets, f"{sw}.working-directory", quoted=True)}"')
-        lines.append(_substitute(run, secrets, f"{sw}.run", quoted=False))
+            lines.append(f'cd -- "{_substitute(wd, secrets, f"{sw}.working-directory", quoted=True, exprs=exprs)}"')
+        lines.append(_substitute(run, secrets, f"{sw}.run", quoted=False, exprs=exprs))
+        budget.add(sum(len(k) + len(v) + 8 for k, v in exprs.items()))
         script = "\n".join(lines) + "\n"
         if len(script) > 64 * 1024:
             raise PipelineError(f"{sw}.run is too long.")
-        steps.append({"name": str(name or run.strip().splitlines()[0])[:120], "run": script, "env": {},
-                      "timeout": _timeout(s.get("timeout-minutes"), f"{sw}.timeout-minutes"), "if": cond})
+        step = {"name": str(name or run.strip().splitlines()[0])[:120], "run": script, "env": {},
+                "timeout": _timeout(s.get("timeout-minutes"), f"{sw}.timeout-minutes"), "if": cond}
+        if exprs:
+            step["exprs"] = exprs
+        steps.append(step)
 
     title = str(j.get("name") or jid)
     wf_name = _wf_name(wf)
