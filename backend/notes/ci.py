@@ -610,7 +610,12 @@ def _run_job(run: Run, j: dict, row: Job, tar: Path, lg: rn.LogWriter, runner_fa
         ctx = gha.context(run, run.pipeline or {}, wanted)
         kept = []
         for s in j["steps"]:
-            if gha.evaluate(s.get("if"), ctx):
+            try:
+                go = gha.evaluate(s.get("if"), gha.step_context(ctx, s))
+            except pl.PipelineError as e:
+                lg.line(f"[kern-ci] the condition of {s['name']} cannot be worked out: {e}")
+                return mark(Job.ERROR, str(e))
+            if go:
                 kept.append(s)
             else:
                 lg.line(f"[kern-ci] step skipped, its condition is false: {s['name']}")

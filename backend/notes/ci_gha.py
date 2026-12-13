@@ -55,12 +55,12 @@ NOOP_ACTIONS = {
     "actions/cache": "Kern CI has no cache",
     "actions/setup-node": "the job's image must provide the tool",
     "actions/setup-python": "the job's image must provide the tool",
-    "actions/setup-go": "the job's image must provide the tool",
     "actions/setup-dotnet": "the job's image must provide the tool",
     "gradle/actions/setup-gradle": "the job's image must provide the tool",
     "gradle/gradle-build-action": "the job's image must provide the tool",
 }
 JAVA_ACTION = "actions/setup-java"  # installed for real: see _setup_java
+GO_ACTION = "actions/setup-go"  # installed for real: see _setup_go
 JAVA_DISTRIBUTIONS = {"temurin", "adopt", "adopt-hotspot", "zulu", "liberica", "microsoft", "corretto", "semeru",
                       "oracle", "dragonwell", "sapmachine", "graalvm", "jetbrains"}
 UPLOAD_ACTIONS = {"actions/upload-artifact"}
@@ -218,11 +218,12 @@ def _check_ctx(node, allowed: set[str], where: str):
         head, _, rest = node[1].partition(".")
         if head == "github" and rest in GITHUB_VARS:
             return
-        if head == "secrets" and "secrets" in allowed and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", rest):
+        if head in ("secrets", "env") and head in allowed and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", rest):
             return
         raise PipelineError(f"{where}: {node[1]!r} is not supported in expressions (use github.ref, github.ref_name, "
                             f"github.ref_type, github.event_name, github.sha" +
-                            (", secrets.NAME" if "secrets" in allowed else "") + ").")
+                            (", secrets.NAME" if "secrets" in allowed else "") +
+                            (", env.NAME" if "env" in allowed else "") + ").")
     for child in node[1:]:
         if isinstance(child, tuple):
             _check_ctx(child, allowed, where)
@@ -247,7 +248,7 @@ def _check_if(v, where: str, *, step: bool) -> str | None:
         raise PipelineError(f"{where}: {e}")
     except RecursionError:
         raise PipelineError(f"{where} is nested too deeply.")
-    _check_ctx(node, {"secrets"} if step else set(), where)
+    _check_ctx(node, {"secrets", "env"} if step else set(), where)
     if step and (_status_calls(node) & JOB_ONLY_FUNCS):
         raise PipelineError(f"{where}: failure() and cancelled() are only supported in a job's if (Kern stops a job "
                             f"at its first failing step).")
@@ -353,6 +354,20 @@ def value(expr: str, ctx: dict) -> str:
     return _str(_eval(_Parser(expr).parse(), ctx))
 
 
+def render(text: str, ctx: dict) -> str:
+    """A value with ``${{ ... }}`` in it (as written in a workflow's env), worked out with ``ctx``."""
+    return EXPR_RE.sub(lambda m: value(m.group(1).strip(), ctx), text)
+
+
+def step_context(ctx: dict, step: dict) -> dict:
+    """``ctx`` plus the ``env`` a step's condition sees: the workflow's, the job's and the step's own env
+    (values written to $GITHUB_ENV by earlier steps are not known before the job runs)."""
+    raw = step.get("env_ctx")
+    if not raw:
+        return ctx
+    return ctx | {"env": {k: render(v, ctx) for k, v in raw.items()}}
+
+
 def evaluate(expr: str | None, ctx: dict) -> bool:
     """Truth of a (validated) ``if:`` expression. ``ctx`` is {"github": {...}, "secrets": {...}} and,
     for a job's condition, "status": {success, failure, cancelled, always}."""
@@ -451,6 +466,27 @@ def _sq(s: str) -> str:
     return "'" + s.replace("'", "'\"'\"'") + "'"
 
 
+def _cond_str(v) -> str:
+    """An env value as the ``env`` context of a condition sees it (before ``${{ }}`` is worked out)."""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (dict, list)):
+        raise PipelineError("an env value must be a single value.")
+    return str(v)
+
+
+def _env_ctx(cond: str | None, base: dict, own, secrets: set[str], where: str) -> dict | None:
+    """The env a step's condition reads (only when it reads env), each value checked now."""
+    if not cond or not re.search(r"\benv\.", cond):
+        return None
+    out = base | {k: _cond_str(v) for k, v in _env_map(own, f"{where}.env").items()}
+    for k, v in out.items():
+        _substitute(v, secrets, f"{where}.env.{k}", quoted=True, exprs={})  # same checks as the env itself
+    return out
+
+
 def _env_exports(env: dict, secrets: set[str], where: str, exprs: dict) -> list[str]:
     """``export NAME="value"`` lines. Sizes are checked before anything is built (see _env_map)."""
     lines = []
@@ -519,6 +555,63 @@ echo "JAVA_HOME_${KERN_JAVA_VERSION}_$(echo "$__ka" | tr a-z A-Z)=$__kj" >> "$GI
 echo "$__kj/bin" >> "$GITHUB_PATH"
 "$__kj/bin/java" -version
 """
+
+
+# Installs the Go a setup-go step asks for (from go.dev) into the job's temp folder; its bin folder and
+# GOPATH/bin reach the later steps through $GITHUB_PATH. KERN_GO_SPEC: stable, oldstable, 1.22, 1.22.x
+# or 1.22.3; KERN_GO_FILE instead: a go.mod (or go.work) whose go line gives it.
+SETUP_GO = r"""case "$(uname -m)" in
+  x86_64|amd64) __ka=amd64 ;;
+  aarch64|arm64) __ka=arm64 ;;
+  *) echo "[kern-ci] setup-go: no Go download for $(uname -m)"; exit 1 ;;
+esac
+__kf() { if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 "$@"; elif command -v wget >/dev/null 2>&1; then
+  if [ "$1" = -o ]; then wget -q -O "$2" "$3"; else wget -q -O - "$1"; fi
+  else echo "[kern-ci] setup-go: the image has neither curl nor wget" >&2; return 1; fi; }
+if [ -n "${KERN_GO_FILE:-}" ]; then
+  KERN_GO_SPEC="$(sed -n 's/^go[[:space:]]\{1,\}\([0-9][0-9.]*\).*/\1/p' "$KERN_GO_FILE" | head -n 1)"
+  [ -n "$KERN_GO_SPEC" ] || { echo "[kern-ci] setup-go: no go line in $KERN_GO_FILE"; exit 1; }
+fi
+__kv=
+case "$KERN_GO_SPEC" in
+  stable|oldstable)
+    __kl="$(__kf 'https://go.dev/dl/?mode=json' | grep -o '"version": *"go[0-9.]*"' | grep -o 'go[0-9.]*' | uniq)"
+    if [ "$KERN_GO_SPEC" = stable ]; then __kv="$(echo "$__kl" | head -n 1)"; else __kv="$(echo "$__kl" | sed -n 2p)"; fi ;;
+  *.*.*[0-9]) case "$KERN_GO_SPEC" in *x*) ;; *) __kv="go$KERN_GO_SPEC" ;; esac ;;
+esac
+if [ -z "$__kv" ]; then
+  __kp="$(echo "${KERN_GO_SPEC%.x}" | sed 's/\./\\./g')"
+  __kv="$(__kf 'https://go.dev/dl/?mode=json&include=all' | grep -o '"version": *"go[0-9.]*"' | grep -o 'go[0-9.]*' \
+    | grep -E "^go${__kp}(\.[0-9]+)?$" | head -n 1)"
+fi
+[ -n "$__kv" ] || { echo "[kern-ci] setup-go: no Go release matches $KERN_GO_SPEC"; exit 1; }
+__kg="$RUNNER_TEMP/$__kv"
+echo "[kern-ci] setup-go: downloading $__kv ($__ka)"
+mkdir -p "$__kg"
+__kf -o "$RUNNER_TEMP/go.tar.gz" "https://go.dev/dl/$__kv.linux-$__ka.tar.gz"
+tar -xzf "$RUNNER_TEMP/go.tar.gz" -C "$__kg" --strip-components=1
+rm -f "$RUNNER_TEMP/go.tar.gz"
+echo "$__kg/bin" >> "$GITHUB_PATH"
+echo "$("$__kg/bin/go" env GOPATH)/bin" >> "$GITHUB_PATH"
+"$__kg/bin/go" version
+"""
+
+
+def _setup_go(w: dict, where: str) -> list[str]:
+    """Shell assignments for SETUP_GO from an actions/setup-go step's with."""
+    ver, vfile = w.get("go-version"), w.get("go-version-file")
+    if ver is not None and not isinstance(ver, bool) and str(ver).strip():
+        ver = str(ver).strip()
+        if not re.fullmatch(r"stable|oldstable|\d+(?:\.(?:\d+|x))*", ver):
+            raise PipelineError(f"{where}.with.go-version {ver!r} is not supported by Kern CI (use stable, oldstable, "
+                                f"1.22, 1.22.x or 1.22.3).")
+        return [f"KERN_GO_SPEC={ver}"]
+    if isinstance(vfile, str) and vfile.strip():
+        f = vfile.strip()
+        if "${{" in f or f.startswith("/") or ".." in f.split("/"):
+            raise PipelineError(f"{where}.with.go-version-file must be a path in the repository.")
+        return ["KERN_GO_FILE=" + _sq(f)]
+    raise PipelineError(f"{where}.with: give go-version or go-version-file.")
 
 
 def _setup_java(w: dict, where: str) -> tuple[str, str | None]:
@@ -757,6 +850,7 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
     services = _services(j.get("services"), f"{where}.services")
     secrets: set[str] = set()
     job_exprs: dict = {}  # expressions in the env every step repeats
+    cond_env = {k: _cond_str(v) for k, v in (_env_map(raw.get("env"), "env") | _env_map(j.get("env"), f"{where}.env")).items()}
     dflt = _defaults_run(raw.get("defaults"), "defaults") | _defaults_run(j.get("defaults"), f"{where}.defaults")
     env_lines = (_env_exports(_env_map(raw.get("env"), "env"), secrets, "env", job_exprs)
                  + _env_exports(cont_env, secrets, f"{where}.container.env", job_exprs)
@@ -775,7 +869,14 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
         if not isinstance(s, dict):
             raise PipelineError(f"{sw} must be a mapping.")
         pl._unknown(s, STEP_KEYS, sw)
-        cond = _check_if(s.get("if"), f"{sw}.if", step=True)
+        uses_name = s["uses"].strip().split("@", 1)[0].lower() if isinstance(s.get("uses"), str) else None
+        dropped_if = None
+        if uses_name in UPLOAD_ACTIONS and isinstance(s.get("if"), str) and "hashfiles(" in s["if"].lower():
+            # Kern keeps the job's matching files when it ends, and nothing when none exist: the
+            # usual hashFiles(...) != '' guard is what it does anyway.
+            dropped_if, cond = s["if"], None
+        else:
+            cond = _check_if(s.get("if"), f"{sw}.if", step=True)
         if cond:
             secrets.update(n for n in re.findall(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)", cond) if n != "GITHUB_TOKEN")
         name = s.get("name")
@@ -794,6 +895,8 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
             build = None
             if action in NOOP_ACTIONS:
                 script = "echo " + _sq(f"[kern-ci] {uses.strip()}: skipped, {NOOP_ACTIONS[action]}")
+            elif action == GO_ACTION:
+                script = "\n".join([PRELUDE.rstrip("\n")] + _setup_go(w, sw)) + "\n" + SETUP_GO
             elif action == JAVA_ACTION:
                 major, note = _setup_java(w, sw)
                 lines = [PRELUDE.rstrip("\n"), f"KERN_JAVA_VERSION={major}"]
@@ -817,6 +920,9 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
             elif action in UPLOAD_ACTIONS:
                 artifacts += _with_paths(w.get("path"), f"{sw}.with.path")
                 script = "echo '[kern-ci] the files are kept as artifacts of this job when it ends'"
+                if dropped_if:
+                    script += "\necho " + _sq(f"[kern-ci] (if: {dropped_if.strip()[:200]} is left to Kern: files "
+                                               f"that do not exist are not kept)")
             elif action in RELEASE_ACTIONS:
                 if release_files:
                     raise PipelineError(f"{sw}: a job can attach files to a release only once.")
@@ -834,6 +940,8 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
             if build is not None:
                 pl.check_size(build, budget)
             step = {"name": str(name or uses.strip())[:120], "run": script, "env": {}, "timeout": None, "if": cond}
+            if env_ctx := _env_ctx(cond, cond_env, s.get("env"), secrets, sw):
+                step["env_ctx"] = env_ctx
             if build is not None:
                 step["build"] = build
                 step["timeout"] = _timeout(s.get("timeout-minutes"), f"{sw}.timeout-minutes")
@@ -864,6 +972,8 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
             raise PipelineError(f"{sw}.run is too long.")
         step = {"name": str(name or run.strip().splitlines()[0])[:120], "run": script, "env": {},
                 "timeout": _timeout(s.get("timeout-minutes"), f"{sw}.timeout-minutes"), "if": cond}
+        if env_ctx := _env_ctx(cond, cond_env, s.get("env"), secrets, sw):
+            step["env_ctx"] = env_ctx
         if exprs:
             step["exprs"] = exprs
         steps.append(step)

@@ -89,6 +89,11 @@ class TranslateTests(SimpleTestCase):
             base + "    steps: [{uses: actions/setup-java@v4, with: {java-version-file: .tool-versions}}]": "java-version-file",
             base + "    steps: [{uses: actions/setup-java@v4, with: {distribution: temurin}}]": "java-version is missing",
             base + "    steps: [{uses: actions/setup-java@v4, with: {java-version: 'latest'}}]": "'latest'",
+            base + "    steps: [{uses: actions/setup-go@v5, with: {go-version: '>=1.21'}}]": "'>=1.21'",
+            base + "    steps: [{uses: actions/setup-go@v5}]": "go-version",
+            base + "    steps: [{run: x, if: env.A == runner.os}]": "runner.os",
+            base + "    if: env.A == 'x'\n    steps: [{run: x}]": "env.A",
+            base + "    steps: [{run: x, if: hashFiles('a') != ''}]": "hashFiles",
             base + "    if: needs.b.result == 'success'\n    steps: [{run: x}]": "needs.b.result",
             "on: push\njobs: {a: {runs-on: windows-latest, steps: [{run: x}]}}": "windows-latest",
             "on: push\njobs: {a: {uses: o/r/.github/workflows/x.yml@main}}": "only workflows of this repository",
@@ -392,6 +397,64 @@ class GhaRunTests(CIBase):
         self.assertRegex(out, r"sdk=(\S+/android-sdk) same=\1")
         self.assertRegex((tmp / "url").read_text(), r"^https://api\.adoptium\.net/v3/binary/latest/17/ga/linux/"
                                                     r"(x64|aarch64)/jdk/hotspot/normal/eclipse$")
+
+    def test_env_in_step_conditions_and_hashfiles_on_uploads(self):
+        text = ("on: push\nenv: {TOP: top}\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
+                "    env:\n      AMO_SET: ${{ secrets.AMO != '' }}\n      REF: ${{ github.ref_name }}\n"
+                "    steps:\n"
+                "      - {name: signed, if: env.AMO_SET == 'true', run: echo signing}\n"
+                "      - {name: plain, if: \"!env.AMO_SET || env.AMO_SET == 'false'\", run: echo no-keys}\n"
+                "      - {name: own, if: env.MINE == 'm' && env.TOP == 'top' && env.REF == 'main', env: {MINE: m}, run: echo own-env}\n"
+                "      - uses: actions/upload-artifact@v4\n        if: hashFiles('signed/*.xpi') != ''\n"
+                "        with: {path: 'signed/*.xpi'}\n")
+        self.setup_gha("envif", text)
+        self.run_all()
+        (run,) = self.runs("envif")
+        out = self.log(run, "ci.a")
+        self.assertEqual(run.status, "success", out)
+        self.assertIn("step skipped, its condition is false: signed", out)
+        self.assertIn("no-keys", out)
+        self.assertIn("own-env", out)
+        self.assertIn("is left to Kern: files that do not exist are not kept", out)
+        self.assertEqual(run.pipeline["jobs"][0]["secrets"], ["AMO"])
+
+    def test_setup_go_installs_go(self):
+        import os
+        import tarfile
+        import tempfile
+        tmp = Path(tempfile.mkdtemp())
+        gobin = tmp / "src" / "go" / "bin"
+        gobin.mkdir(parents=True)
+        (gobin / "go").write_text('#!/bin/sh\nif [ "$1" = env ]; then echo "$HOME/go"; else echo "go version fake"; fi\n')
+        (gobin / "go").chmod(0o755)
+        with tarfile.open(tmp / "go.tar.gz", "w:gz") as tf:
+            tf.add(tmp / "src" / "go", arcname="go")
+        listing = ('[{"version": "go1.27.5", "stable": true, "files": [{"version": "go1.27.5"}]},'
+                   ' {"version": "go1.26.9", "stable": true}, {"version": "go1.22.12"}, {"version": "go1.22.11"},'
+                   ' {"version": "go1.28rc1"}]')
+        (tmp / "list.json").write_text(listing)
+        fake = tmp / "fakebin"
+        fake.mkdir()
+        (fake / "curl").write_text(f'#!/bin/sh\nfor a; do u="$a"; done\necho "$u" >> {tmp}/urls\n'
+                                   f'case "$u" in *mode=json*) cat {tmp}/list.json; exit 0 ;; esac\n'
+                                   f'while [ "$1" != "-o" ]; do shift; done\ncp {tmp}/go.tar.gz "$2"\n')
+        (fake / "curl").chmod(0o755)
+        text = ("on: push\njobs:\n" + "".join(
+            f"  {jid}:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/setup-go@v5\n"
+            f"        with: {{{w}}}\n      - run: go version\n" for jid, w in
+            (("st", "go-version: stable"), ("old", "go-version: oldstable"), ("mod", "go-version-file: go.mod"),
+             ("exact", "go-version: '1.22.3'"))))
+        with mock.patch.dict(os.environ, {"PATH": f"{fake}:{os.environ['PATH']}"}):
+            self.setup_gha("goset", text, {"go.mod": "module x\n\ngo 1.22\n"})
+            self.run_all()
+        (run,) = self.runs("goset")
+        for jid, want in (("st", "go1.27.5"), ("old", "go1.26.9"), ("mod", "go1.22.12"), ("exact", "go1.22.3")):
+            with self.subTest(jid):
+                out = self.log(run, f"ci.{jid}")
+                self.assertEqual(self.job(run, f"ci.{jid}").status, "success", out)
+                self.assertIn(f"setup-go: downloading {want} (", out)
+                self.assertIn("go version fake", out)
+        self.assertRegex((tmp / "urls").read_text(), r"https://go\.dev/dl/go1\.22\.3\.linux-(amd64|arm64)\.tar\.gz")
 
     def test_rerun_translates_the_workflow_again(self):
         # A run whose steps Kern translated badly (an older Kern) gets today's translation on a re-run.
