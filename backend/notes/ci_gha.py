@@ -736,9 +736,9 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
                 raise PipelineError(f"{sw}.with must be a mapping.")
             build = None
             if action in NOOP_ACTIONS:
-                script = f"echo '[kern-ci] {uses.strip()}: skipped, {NOOP_ACTIONS[action]}'"
+                script = "echo " + _sq(f"[kern-ci] {uses.strip()}: skipped, {NOOP_ACTIONS[action]}")
             elif action in img.SETUP_ACTIONS:
-                script = f"echo '[kern-ci] {uses.strip()}: skipped, Kern builds images with kaniko (no Docker needed)'"
+                script = "echo " + _sq(f"[kern-ci] {uses.strip()}: skipped, Kern builds images with kaniko (no Docker needed)")
             elif action == img.LOGIN_ACTION:
                 logins.append(img.login(w, sw, secrets))
                 script = "echo '[kern-ci] the login is used by the image builds of this job'"

@@ -344,6 +344,18 @@ class GhaRunTests(CIBase):
         self.assertIn("ver=v1.2$(echo-pwned)", out)
         self.assertIn("raw=v1.2$(echo-pwned)", out)
 
+    def test_skipped_actions_echo_their_note_whatever_it_contains(self):
+        # NOOP notes say "the job's image ..."; the apostrophe must not end the shell quoting.
+        self.setup_gha("noop", "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"
+                               "      - uses: actions/setup-java@v4\n      - uses: gradle/actions/setup-gradle@v4\n"
+                               "      - run: echo after\n")
+        self.run_all()
+        (run,) = self.runs("noop")
+        out = self.log(run, "ci.a")
+        self.assertEqual(run.status, "success", out)
+        self.assertIn("actions/setup-java@v4: skipped, the job's image must provide the tool", out)
+        self.assertIn("after", out)
+
     def test_paths_ignore_and_kern_file_wins(self):
         work = self.setup_gha("pf")
         self.commit(work, {"docs/readme.md": "x"})
