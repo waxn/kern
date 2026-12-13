@@ -53,7 +53,6 @@ RUNNER_VARS = {"temp": "RUNNER_TEMP", "os": "RUNNER_OS", "arch": "RUNNER_ARCH"}
 NOOP_ACTIONS = {
     "actions/checkout": "the commit is already checked out (without a .git folder)",
     "actions/cache": "Kern CI has no cache",
-    "actions/setup-java": "the job's image must provide the tool",
     "actions/setup-node": "the job's image must provide the tool",
     "actions/setup-python": "the job's image must provide the tool",
     "actions/setup-go": "the job's image must provide the tool",
@@ -61,6 +60,9 @@ NOOP_ACTIONS = {
     "gradle/actions/setup-gradle": "the job's image must provide the tool",
     "gradle/gradle-build-action": "the job's image must provide the tool",
 }
+JAVA_ACTION = "actions/setup-java"  # installed for real: see _setup_java
+JAVA_DISTRIBUTIONS = {"temurin", "adopt", "adopt-hotspot", "zulu", "liberica", "microsoft", "corretto", "semeru",
+                      "oracle", "dragonwell", "sapmachine", "graalvm", "jetbrains"}
 UPLOAD_ACTIONS = {"actions/upload-artifact"}
 RELEASE_ACTIONS = {"softprops/action-gh-release"}
 
@@ -469,6 +471,11 @@ def _env_exports(env: dict, secrets: set[str], where: str, exprs: dict) -> list[
 PRELUDE = r"""export GITHUB_WORKSPACE="$(pwd)"
 export RUNNER_TEMP="${GITHUB_WORKSPACE%/*}/.kern-gha"
 mkdir -p "$RUNNER_TEMP" 2>/dev/null || { RUNNER_TEMP="${TMPDIR:-/tmp}/kern-gha-$KERN_RUN_ID"; mkdir -p "$RUNNER_TEMP"; }
+# As on GitHub's runners: an Android SDK folder (the Android Gradle plugin downloads what a build needs
+# into it once the licenses are accepted), unless the image has one.
+export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+mkdir -p "$ANDROID_HOME" 2>/dev/null || true
 export GITHUB_ENV="$RUNNER_TEMP/env" GITHUB_PATH="$RUNNER_TEMP/path" GITHUB_OUTPUT="$RUNNER_TEMP/output" GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary" GITHUB_STATE="$RUNNER_TEMP/state"
 touch "$GITHUB_ENV" "$GITHUB_PATH" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY" "$GITHUB_STATE"
 __kd=; __kn=; __kv=; __kf=
@@ -489,6 +496,56 @@ while IFS= read -r __kl || [ -n "$__kl" ]; do if [ -n "$__kl" ]; then PATH="$__k
 export PATH
 unset __kd __kn __kv __kf __kl
 """
+
+
+# Installs the JDK a setup-java step asks for (Eclipse Temurin, from adoptium.net) into the job's temp
+# folder and hands JAVA_HOME and its bin folder to the later steps through $GITHUB_ENV / $GITHUB_PATH.
+SETUP_JAVA = r"""case "$(uname -m)" in
+  x86_64|amd64) __ka=x64 ;;
+  aarch64|arm64) __ka=aarch64 ;;
+  *) echo "[kern-ci] setup-java: no JDK download for $(uname -m)"; exit 1 ;;
+esac
+__kj="$RUNNER_TEMP/jdk-$KERN_JAVA_VERSION"
+__ku="https://api.adoptium.net/v3/binary/latest/$KERN_JAVA_VERSION/ga/linux/$__ka/jdk/hotspot/normal/eclipse"
+echo "[kern-ci] setup-java: downloading Temurin JDK $KERN_JAVA_VERSION ($__ka)"
+mkdir -p "$__kj"
+if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$RUNNER_TEMP/jdk.tar.gz" "$__ku"
+elif command -v wget >/dev/null 2>&1; then wget -q -O "$RUNNER_TEMP/jdk.tar.gz" "$__ku"
+else echo "[kern-ci] setup-java: the image has neither curl nor wget"; exit 1; fi
+tar -xzf "$RUNNER_TEMP/jdk.tar.gz" -C "$__kj" --strip-components=1
+rm -f "$RUNNER_TEMP/jdk.tar.gz"
+echo "JAVA_HOME=$__kj" >> "$GITHUB_ENV"
+echo "JAVA_HOME_${KERN_JAVA_VERSION}_$(echo "$__ka" | tr a-z A-Z)=$__kj" >> "$GITHUB_ENV"
+echo "$__kj/bin" >> "$GITHUB_PATH"
+"$__kj/bin/java" -version
+"""
+
+
+def _setup_java(w: dict, where: str) -> tuple[str, str | None]:
+    """(major version, note) of an actions/setup-java step. The note says what Kern does differently."""
+    for k in ("java-version-file", "jdk-file", "mvn-toolchain-id"):
+        if w.get(k):
+            raise PipelineError(f"{where}.with.{k} is not supported by Kern CI; give java-version.")
+    raw = w.get("java-version")
+    if isinstance(raw, bool) or raw is None or str(raw).strip() == "":
+        raise PipelineError(f"{where}.with.java-version is missing.")
+    ver = str(raw).strip()
+    m = re.fullmatch(r"(\d{1,3})(?:\.[0-9x*]+)*(?:\+\d+)?", ver)
+    if not m:
+        raise PipelineError(f"{where}.with.java-version {ver!r} is not supported by Kern CI (use a version like 17).")
+    major = m.group(1)
+    notes = []
+    if ver != major:
+        notes.append(f"the latest {major} instead of exactly {ver}")
+    dist = str(w.get("distribution") or "temurin").strip().lower()
+    if dist not in JAVA_DISTRIBUTIONS:
+        raise PipelineError(f"{where}.with.distribution {dist!r} is not known.")
+    if dist != "temurin":
+        notes.append(f"Temurin instead of {dist}")
+    pkg = str(w.get("java-package") or "jdk").strip().lower()
+    if pkg != "jdk":
+        notes.append(f"a JDK instead of {pkg}")
+    return major, ", ".join(notes) or None
 
 
 # --------------------------------------------------------------- triggers
@@ -737,6 +794,12 @@ def _job(wf: dict, jid: str, j, names: dict, budget: pl.Budget) -> dict:
             build = None
             if action in NOOP_ACTIONS:
                 script = "echo " + _sq(f"[kern-ci] {uses.strip()}: skipped, {NOOP_ACTIONS[action]}")
+            elif action == JAVA_ACTION:
+                major, note = _setup_java(w, sw)
+                lines = [PRELUDE.rstrip("\n"), f"KERN_JAVA_VERSION={major}"]
+                if note:
+                    lines.append("echo " + _sq(f"[kern-ci] setup-java: {note}"))
+                script = "\n".join(lines) + "\n" + SETUP_JAVA
             elif action in img.SETUP_ACTIONS:
                 script = "echo " + _sq(f"[kern-ci] {uses.strip()}: skipped, Kern builds images with kaniko (no Docker needed)")
             elif action == img.LOGIN_ACTION:

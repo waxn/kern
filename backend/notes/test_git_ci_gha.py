@@ -86,6 +86,9 @@ class TranslateTests(SimpleTestCase):
             base + "    steps: [{run: 'echo ${{ always() }}'}]": "only belong in if",
             base + "    steps: [{run: x, if: failure()}]": "failure",
             base + "    steps: [{run: x, shell: pwsh}]": "pwsh",
+            base + "    steps: [{uses: actions/setup-java@v4, with: {java-version-file: .tool-versions}}]": "java-version-file",
+            base + "    steps: [{uses: actions/setup-java@v4, with: {distribution: temurin}}]": "java-version is missing",
+            base + "    steps: [{uses: actions/setup-java@v4, with: {java-version: 'latest'}}]": "'latest'",
             base + "    if: needs.b.result == 'success'\n    steps: [{run: x}]": "needs.b.result",
             "on: push\njobs: {a: {runs-on: windows-latest, steps: [{run: x}]}}": "windows-latest",
             "on: push\njobs: {a: {uses: o/r/.github/workflows/x.yml@main}}": "only workflows of this repository",
@@ -347,19 +350,53 @@ class GhaRunTests(CIBase):
     def test_skipped_actions_echo_their_note_whatever_it_contains(self):
         # NOOP notes say "the job's image ..."; the apostrophe must not end the shell quoting.
         self.setup_gha("noop", "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"
-                               "      - uses: actions/setup-java@v4\n      - uses: gradle/actions/setup-gradle@v4\n"
+                               "      - uses: actions/setup-node@v4\n      - uses: gradle/actions/setup-gradle@v4\n"
                                "      - run: echo after\n")
         self.run_all()
         (run,) = self.runs("noop")
         out = self.log(run, "ci.a")
         self.assertEqual(run.status, "success", out)
-        self.assertIn("actions/setup-java@v4: skipped, the job's image must provide the tool", out)
+        self.assertIn("actions/setup-node@v4: skipped, the job's image must provide the tool", out)
         self.assertIn("after", out)
+
+    def test_setup_java_installs_the_jdk_and_android_home_is_set(self):
+        import os
+        import tarfile
+        import tempfile
+        tmp = Path(tempfile.mkdtemp())
+        # A stand-in JDK archive and a curl that serves it (and notes the URL), first on PATH.
+        jdk = tmp / "jdk-src" / "jdk-17.0.9+9" / "bin"
+        jdk.mkdir(parents=True)
+        (jdk / "java").write_text('#!/bin/sh\necho "openjdk version \\"17.0.9\\" fake" >&2\n')
+        (jdk / "java").chmod(0o755)
+        with tarfile.open(tmp / "jdk.tar.gz", "w:gz") as tf:
+            tf.add(tmp / "jdk-src" / "jdk-17.0.9+9", arcname="jdk-17.0.9+9")
+        fake = tmp / "fakebin"
+        fake.mkdir()
+        (fake / "curl").write_text(f'#!/bin/sh\nfor a; do u="$a"; done\necho "$u" > {tmp}/url\n'
+                                   f'while [ "$1" != "-o" ]; do shift; done\ncp {tmp}/jdk.tar.gz "$2"\n')
+        (fake / "curl").chmod(0o755)
+        text = ("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - uses: actions/setup-java@v4\n        with: {distribution: zulu, java-version: '17.0.x'}\n"
+                "      - run: |\n          java -version\n          echo \"home=$JAVA_HOME\"\n"
+                "          echo \"sdk=$ANDROID_HOME same=$ANDROID_SDK_ROOT\"; test -d \"$ANDROID_HOME\"\n")
+        with mock.patch.dict(os.environ, {"PATH": f"{fake}:{os.environ['PATH']}"}):
+            self.setup_gha("java", text)
+            self.run_all()
+        (run,) = self.runs("java")
+        out = self.log(run, "ci.a")
+        self.assertEqual(run.status, "success", out)
+        self.assertIn("setup-java: the latest 17 instead of exactly 17.0.x, Temurin instead of zulu", out)
+        self.assertIn('openjdk version "17.0.9" fake', out)
+        self.assertRegex(out, r"home=\S+/jdk-17\n")
+        self.assertRegex(out, r"sdk=(\S+/android-sdk) same=\1")
+        self.assertRegex((tmp / "url").read_text(), r"^https://api\.adoptium\.net/v3/binary/latest/17/ga/linux/"
+                                                    r"(x64|aarch64)/jdk/hotspot/normal/eclipse$")
 
     def test_rerun_translates_the_workflow_again(self):
         # A run whose steps Kern translated badly (an older Kern) gets today's translation on a re-run.
         self.setup_gha("rr", "on: [push, workflow_dispatch]\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
-                             "    steps:\n      - uses: actions/setup-java@v4\n      - run: echo after\n")
+                             "    steps:\n      - uses: actions/setup-node@v4\n      - run: echo after\n")
         self.run_all()
         (run,) = self.runs("rr")
         old = run.pipeline
