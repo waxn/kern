@@ -324,7 +324,15 @@ def start_rerun(run: Run, path: Path, who: str) -> Run:
         raise g.GitError("Only a finished run can be run again.", 409)
     pipeline = run.pipeline
     error = ""
-    if pipeline is None:
+    if pipeline is not None and pipeline.get("format") == "github":
+        # GitHub workflows are translated by Kern: read them again, so a re-run gets Kern's current
+        # handling (the workflow files of the commit cannot have changed). Kept as stored if the
+        # commit no longer starts any.
+        event = "manual" if pipeline.get("event") == "workflow_dispatch" else "push"
+        fresh, error = load_pipeline(path, run.sha, event=event, branch=run.branch, tag=run.tag)
+        if fresh is not None or error:
+            pipeline = fresh
+    elif pipeline is None:
         event = "manual" if run.trigger == "manual" else "push"
         pipeline, error = load_pipeline(path, run.sha, event=event, branch=run.branch, tag=run.tag)
         if pipeline is None and not error:

@@ -356,6 +356,23 @@ class GhaRunTests(CIBase):
         self.assertIn("actions/setup-java@v4: skipped, the job's image must provide the tool", out)
         self.assertIn("after", out)
 
+    def test_rerun_translates_the_workflow_again(self):
+        # A run whose steps Kern translated badly (an older Kern) gets today's translation on a re-run.
+        self.setup_gha("rr", "on: [push, workflow_dispatch]\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
+                             "    steps:\n      - uses: actions/setup-java@v4\n      - run: echo after\n")
+        self.run_all()
+        (run,) = self.runs("rr")
+        old = run.pipeline
+        old["jobs"][0]["steps"][0]["run"] = "echo 'broken"
+        type(run).objects.filter(pk=run.pk).update(pipeline=old)
+        run.refresh_from_db()
+        r = self.c.post(f"/api/git/repos/rr/ci/runs/{run.id}/rerun")
+        self.assertEqual(r.status_code, 201)
+        self.run_all()
+        again = self.runs("rr")[-1]
+        self.assertEqual((again.trigger, again.status), ("rerun", "success"), self.log(again, "ci.a"))
+        self.assertIn("after", self.log(again, "ci.a"))
+
     def test_paths_ignore_and_kern_file_wins(self):
         work = self.setup_gha("pf")
         self.commit(work, {"docs/readme.md": "x"})
