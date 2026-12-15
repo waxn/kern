@@ -2069,6 +2069,157 @@ class ChatModelTests(TestCase):
         self.assertNotIn("sk-ant", json.dumps(r.json()))
 
 
+class PrivateModelChatTests(TestCase):
+    """Private models (Settings → Mail) can answer Intelligence chats: picked per chat, or chosen there for
+    every new chat or for questions about an email. Their key stays with them and their spend is counted."""
+
+    def setUp(self):
+        from kern import secretbox
+        from mail.models import Preferences
+
+        self.c = authed()
+        self.c.put("/api/ai/config", {"provider": "ollama", "model": "llama"}, format="json")
+        row, _ = Preferences.objects.get_or_create(pk=1, defaults={"data": {}})
+        row.data = {**(row.data or {}), "private_ai": {
+            "models": [{"id": "pc", "name": "Desk PC", "base_url": "http://192.168.1.20:1234/v1", "model": "qwen3.8-27b"},
+                       {"id": "cloud", "name": "Cloud", "base_url": "https://api.example.com/v1", "model": "big",
+                        "key_enc": secretbox.encrypt("sk-private-123"), "price": {"mode": "manual", "in": 2, "out": 10}}],
+            "roles": {"sorting": "pc", "chat": "pc", "recap": "pc", "intelligence": "", "questions": ""}}}
+        row.save()
+
+    def _roles(self, **roles):
+        from mail.models import Preferences
+
+        row = Preferences.objects.get(pk=1)
+        row.data["private_ai"]["roles"].update(roles)
+        row.save()
+
+    def _turn(self, chat):
+        from unittest import mock
+
+        sent = []
+
+        class Res:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps({"choices": [{"message": {"content": "ok"}}],
+                                               "usage": {"prompt_tokens": 1000, "completion_tokens": 500}}).encode()
+
+        def fake(req, timeout=None):
+            sent.append((req.full_url, dict(req.header_items()), json.loads(req.data)))
+            return Res()
+
+        with mock.patch("urllib.request.urlopen", fake):
+            r = self.c.post(f"/api/chats/{chat}/message", {"text": "hi"}, format="json")
+        return r, sent
+
+    def test_private_models_are_listed_without_their_keys(self):
+        cfg = self.c.get("/api/ai/config").json()
+        priv = [m for m in cfg["models"] if m.get("private")]
+        self.assertEqual([(m["id"], m["name"], m["label"]) for m in priv],
+                         [("private|pc", "Desk PC", "Private model"), ("private|cloud", "Cloud", "Private model")])
+        self.assertNotIn("sk-private", json.dumps(cfg))
+        self.assertNotIn("private", cfg["providers"])  # never offered in the add-a-model form
+        self.assertTrue(cfg["chat_ready"])
+
+    def test_a_chat_can_pick_a_private_model_and_its_key_and_spend_go_with_it(self):
+        from mail import private_ai
+
+        def calls():  # the spend ledger is a file that outlives each test: count this test's calls only
+            return {p["kind"]: p for p in private_ai.usage_parts()}.get("intelligence", {}).get("calls") or 0
+
+        before = calls()
+        chat = self.c.post("/api/chats", {"ai": {"provider": "private", "private_id": "cloud"}}, format="json").json()
+        self.assertEqual(chat["resolved"]["name"], "Cloud")
+        r, sent = self._turn(chat["id"])
+        self.assertEqual(r.status_code, 200, r.content)
+        url, headers, payload = sent[0]
+        self.assertEqual((url, payload["model"]), ("https://api.example.com/v1/chat/completions", "big"))
+        self.assertEqual(headers.get("Authorization"), "Bearer sk-private-123")
+        answer = self.c.get(f"/api/chats/{chat['id']}").json()["messages"][-1]
+        self.assertAlmostEqual(answer["cost"], (1000 * 2 + 500 * 10) / 1e6)
+        self.assertTrue(answer["costEstimated"])
+        self.assertEqual(answer["model"], "Cloud")
+        self.assertEqual(calls(), before + 1)
+
+    def test_new_chats_start_on_the_private_model_chosen_for_them(self):
+        self.assertEqual(self.c.post("/api/chats", {}, format="json").json()["ai"], {})
+        self._roles(intelligence="pc", questions="cloud")
+        plain = self.c.post("/api/chats", {}, format="json").json()
+        mail = self.c.post("/api/chats", {"purpose": "mail"}, format="json").json()
+        self.assertEqual((plain["ai"]["private_id"], mail["ai"]["private_id"]), ("pc", "cloud"))
+        models = {m["id"]: m for m in self.c.get("/api/ai/config").json()["models"]}
+        self.assertTrue(models["private|pc"]["newChats"] and models["private|cloud"]["mailChats"])
+        self.assertFalse(any(m["newChats"] for k, m in models.items() if k != "private|pc"))
+        # A model picked by hand still wins, and the workspace default can be picked explicitly.
+        picked = self.c.post("/api/chats", {"ai": {"provider": "ollama", "model": "llama"}}, format="json").json()
+        self.assertEqual(picked["ai"], {"provider": "ollama", "model": "llama"})
+
+    def test_a_local_private_model_is_free_and_a_removed_one_is_refused(self):
+        from mail.models import Preferences
+
+        chat = self.c.post("/api/chats", {"ai": {"provider": "private", "private_id": "pc"}}, format="json").json()
+        r, sent = self._turn(chat["id"])
+        self.assertEqual(r.status_code, 200, r.content)
+        answer = self.c.get(f"/api/chats/{chat['id']}").json()["messages"][-1]
+        self.assertTrue(answer["local"])
+        self.assertNotIn("cost", answer)
+        row = Preferences.objects.get(pk=1)
+        row.data["private_ai"]["models"] = row.data["private_ai"]["models"][1:]
+        row.save()
+        r, _ = self._turn(chat["id"])
+        self.assertEqual(r.status_code, 409)
+        bad = self.c.post("/api/chats", {"ai": {"provider": "private", "private_id": "pc"}}, format="json")
+        self.assertEqual(bad.status_code, 409)
+
+
+    def test_with_only_private_models_a_new_chat_runs_on_the_first(self):
+        from notes.models import Setting
+
+        Setting.objects.filter(key="ai").delete()
+        self.assertFalse(self.c.get("/api/ai/config").json()["configured"])
+        chat = self.c.post("/api/chats", {}, format="json").json()
+        self.assertEqual(chat["ai"]["private_id"], "pc")
+        models = {m["id"]: m for m in self.c.get("/api/ai/config").json()["models"]}
+        self.assertTrue(models["private|pc"]["newChats"] and models["private|pc"]["mailChats"])
+        r, sent = self._turn(chat["id"])
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(sent[0][0], "http://192.168.1.20:1234/v1/chat/completions")
+
+    def test_the_streamed_answer_uses_the_private_model_too(self):
+        from unittest import mock
+
+        from mail import private_ai
+
+        from . import agent
+
+        def calls():
+            return {p["kind"]: p for p in private_ai.usage_parts()}.get("questions", {}).get("calls") or 0
+
+        before = calls()
+        chat = self.c.post("/api/chats", {"ai": {"provider": "private", "private_id": "cloud"}}, format="json").json()
+        sent = []
+
+        def post(url, headers, payload, timeout, on_text=None):
+            sent.append((url, headers))
+            on_text("o")
+            on_text("k")
+            return {"choices": [{"message": {"content": "ok"}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 500}}
+
+        with mock.patch("kern.sse_chat.post", post), mock.patch.object(agent, "LIVE_EVERY", 0), \
+                mock.patch("notes.views_data._mail_ok", return_value=True), \
+                mock.patch("mail.aicontext.context_note", return_value="(the email)"):
+            r = self.c.post(f"/api/chats/{chat['id']}/message/stream", {"text": "hi", "mail_thread": 1}, format="json")
+            body = b"".join(r.streaming_content).decode()
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('"live"', body)
+        self.assertEqual(sent[0][1].get("Authorization"), "Bearer sk-private-123")
+        answer = self.c.get(f"/api/chats/{chat['id']}").json()["messages"][-1]
+        self.assertTrue(answer["costEstimated"])
+        self.assertAlmostEqual(answer["cost"], (1000 * 2 + 500 * 10) / 1e6)
+        self.assertEqual(calls(), before + 1)  # an email's question counts as "questions"
+
+
 class SavedModelTests(TestCase):
     """The workspace keeps a list of models; one is the default, and a chat or an app can pick any of them."""
 

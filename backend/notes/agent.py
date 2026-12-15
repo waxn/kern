@@ -704,6 +704,8 @@ def pending_json(chat: Chat) -> dict | None:
 
 def chat_turn(chat: Chat, text: str, page_id=None, mail_ok=False, mail_thread=None, emit=None) -> Chat:
     cfg = ai.config_for_chat(chat.ai_override)
+    if cfg.get("missing"):
+        raise ai.AIError("This chat's private model was removed. Pick another model for it.", 409)
     if not ai.is_ready(cfg):
         raise ai.AIError("The AI assistant is not set up yet. Choose a provider in Settings → AI.", 409)
     if chat.pending:
@@ -734,7 +736,8 @@ def chat_turn(chat: Chat, text: str, page_id=None, mail_ok=False, mail_thread=No
     run.emit = emit
     user_msg = f"<context>{note}</context>\n\n{text}"
     state = {"messages": [*chat.history, {"role": "user", "content": user_msg}], "steps": 0, "container": None,
-             "reply": "", "text": text, "logged": False}
+             "reply": "", "text": text, "logged": False,
+             "kind": "questions" if mail_thread is not None else "intelligence"}  # a private model's spend, by use
     return _drive(chat, cfg, provider_family, run, state)
 
 
@@ -877,9 +880,12 @@ def _drive(chat: Chat, cfg: dict, family: str, run: Run, state: dict) -> Chat:
         chat.save()
         return chat
     answer = {"role": "assistant", "text": state["reply"] or "Done.", "actions": run.actions, "at": timezone.now().isoformat(),
-              "model": cfg.get("model") or "", **_stats(state)}
+              "model": cfg.get("name") or cfg.get("model") or "", **_stats(state)}
     if cfg.get("provider") in ("ollama", "lmstudio") and "cost" not in answer:
         answer["local"] = True  # a model on the user's own machine: shown as free
+    elif cfg.get("provider") == ai.PRIVATE and _is_local(cfg.get("base_url", "")) and not answer.get("cost"):
+        answer.pop("cost", None)
+        answer["local"] = True
     if run.sources:
         answer["sources"] = run.sources[:8]
     chat.transcript = [*chat.transcript, answer]
@@ -887,6 +893,12 @@ def _drive(chat: Chat, cfg: dict, family: str, run: Run, state: dict) -> Chat:
     chat.pending = None
     chat.save()
     return chat
+
+
+def _is_local(base_url: str) -> bool:
+    from mail import model_prices
+
+    return model_prices.is_local(base_url)
 
 
 def _strip_web(messages: list) -> None:
@@ -1026,7 +1038,10 @@ def _openai_loop(cfg: dict, run: Run, state: dict):
     import urllib.request
     import urllib.error
 
-    key = ai.api_key(None, cfg["provider"])
+    key = ai.key_for(cfg)
+    private = ai.private_settings(cfg)  # a private model: its spend counts in Settings → Mail, under its limit
+    if cfg.get("provider") == ai.PRIVATE and private is None:
+        raise ai.AIError("That private model is not in your list any more. Pick another model.", 409)
     messages = state["messages"]
     while state["steps"] < MAX_STEPS:
         state["steps"] += 1
@@ -1036,6 +1051,14 @@ def _openai_loop(cfg: dict, run: Run, state: dict):
         system = SYSTEM + (MAIL_NO_WEB if run.mail_seen else WEB_KERN)
         payload = {"model": cfg["model"], "messages": [{"role": "system", "content": system}, *messages],
                    "tools": tools, "max_tokens": ai.MAX_TOKENS}
+        if private is not None:
+            from mail import private_ai
+
+            b = private_ai.budget(private)
+            if b["level"] == "stopped":
+                raise ai.AIError(private_ai.limit_message(b), 503)
+            if not cfg["model"]:
+                payload.pop("model")  # the server answers with whichever model it has loaded
         if openrouter.is_openrouter(cfg["base_url"]):
             payload["usage"] = {"include": True}  # OpenRouter then reports each call's price
         headers = {"Content-Type": "application/json", **openrouter.headers(cfg["base_url"]),
@@ -1051,7 +1074,14 @@ def _openai_loop(cfg: dict, run: Run, state: dict):
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
             raise ai.AIError(f"Could not reach {cfg['base_url']} ({getattr(e, 'reason', e)}).", 502)
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-        _count(state, usage.get("completion_tokens"), time.monotonic() - t, usage.get("cost"))
+        cost = usage.get("cost")
+        if private is not None:
+            from mail import private_ai
+
+            cost, estimated, _ = private_ai.record_use(state.get("kind") or "intelligence", usage, private)
+            if estimated:
+                _use(state)["estimated"] = True
+        _count(state, usage.get("completion_tokens"), time.monotonic() - t, cost)
         try:
             m = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError):

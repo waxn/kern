@@ -22,6 +22,9 @@ PROVIDERS = {
     "custom": {"label": "Other OpenAI-compatible", "base_url": "", "model": ""},
 }
 NEEDS_KEY = {"anthropic", "openai", "gemini", "openrouter"}
+# A private model (mail/private_ai.py, Settings → Mail → Private models): its address, key and price live
+# there, and a chat names it by id. Never in PROVIDERS, so it is never offered in the add-a-model form.
+PRIVATE = "private"
 MAX_TOKENS = 16000
 EFFORT_MODELS = ("claude-opus-5", "claude-fable-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-opus-4-8", "claude-opus-4-7")
 
@@ -131,6 +134,88 @@ def api_key(app_slug: str | None = None, provider: str | None = None) -> str:
     return _setting(_provider_secret_key(provider)).get("api_key", "")
 
 
+# ------------------------------------------------------- private models
+
+
+def _pa():
+    from mail import private_ai
+
+    return private_ai
+
+
+def private_models() -> list[dict]:
+    """The private models, as Intelligence lists them: [{id, name, model, base_url}]."""
+    try:
+        pa = _pa()
+        raw = pa._raw()
+        return [{"id": m["id"], "name": pa.display_name(pa._merge(raw, m)), "model": m.get("model") or "",
+                 "base_url": m["base_url"].rstrip("/")} for m in pa._models(raw)]
+    except Exception:  # noqa: BLE001 - mail's settings can't be read: Intelligence works without them
+        import logging
+
+        logging.getLogger("kern.ai").exception("could not read the private models")
+        return []
+
+
+def private_role(role: str) -> str:
+    """The id of the private model chosen for ``role`` ("intelligence" or "questions"), or ""."""
+    try:
+        return _pa().role_model(role)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def private_config(private_id: str, fallback: dict | None = None) -> dict:
+    """A chat's provider settings for the private model ``private_id``; "missing" when it was removed."""
+    c = _pa().model_cfg(private_id) if private_id else None
+    if c is None:
+        o = fallback or {}
+        return {"provider": PRIVATE, "model": o.get("model") or "", "base_url": o.get("base_url") or "",
+                "private_id": private_id or "", "missing": True}
+    return {"provider": PRIVATE, "model": c.get("model") or "", "base_url": c["base_url"].rstrip("/"),
+            "private_id": private_id, "name": _pa().display_name(c)}
+
+
+def private_settings(cfg: dict) -> dict | None:
+    """mail/private_ai's own settings for a private chat config (key, price, limits), or None."""
+    if cfg.get("provider") != PRIVATE or not cfg.get("private_id"):
+        return None
+    return _pa().model_cfg(cfg["private_id"])
+
+
+def key_for(cfg: dict) -> str:
+    """The API key a resolved chat config is called with."""
+    if cfg.get("provider") == PRIVATE:
+        pc = private_settings(cfg)
+        return _pa()._api_key(pc) if pc else ""
+    return api_key(None, cfg.get("provider"))
+
+
+def _start_private(purpose: str = "") -> str:
+    """The id of the private model a new chat starts on: the one chosen for questions about an email
+    (``purpose`` "mail") or for Intelligence; with neither chosen and no workspace model that can run,
+    the first private model; else "" (the workspace default)."""
+    pid = (private_role("questions") if purpose == "mail" else "") or private_role("intelligence")
+    if pid:
+        return pid
+    d = default_entry()
+    if d and is_ready(d):
+        return ""
+    first = private_models()
+    return first[0]["id"] if first else ""
+
+
+def new_chat_override(purpose: str = "") -> dict:
+    """The model a new chat starts with when none was picked (_start_private), or {} for the workspace default."""
+    pid = _start_private(purpose)
+    if not pid:
+        return {}
+    cfg = private_config(pid)
+    if cfg.get("missing"):
+        return {}
+    return {"provider": PRIVATE, "private_id": pid, "model": cfg["model"], "base_url": cfg["base_url"]}
+
+
 def config(app_slug: str | None = None) -> dict:
     cfg = _get("ai", app_slug)
     provider = cfg.get("provider") if cfg.get("provider") in PROVIDERS else ""
@@ -183,6 +268,8 @@ def public_config(app_slug: str | None = None) -> dict:
     else:
         out["models"] = all_models()
         out["keys"] = [p for p in PROVIDERS if _setting(_provider_secret_key(p)).get("api_key")]
+        # Chats can run on a private model even with no provider set up here.
+        out["chat_ready"] = ready or any(m.get("private") for m in out["models"])
     return out
 
 
@@ -230,14 +317,24 @@ def _store_default(e: dict) -> None:
 
 
 def all_models() -> list[dict]:
-    """Every model in the list, the default first. ``ready`` says whether it can be called now."""
+    """Every model in the list, the default first, then the private models. ``ready`` says whether it can
+    be called now; ``newChats`` marks the one a new chat starts with, ``mailChats`` the one a new chat about
+    an email starts with (new_chat_override)."""
     d = default_entry()
     rows = [{**d, "default": True}] if d else []
     rows += [{**e, "default": False} for e in _saved_items() if not d or _eid(e) != _eid(d)]
-    return [
+    out = [
         {**r, "id": _eid(r), "label": PROVIDERS[r["provider"]]["label"], "ready": is_ready(r, api_key(None, r["provider"]))}
         for r in rows
     ]
+    out += [{"provider": PRIVATE, "model": p["model"], "base_url": p["base_url"], "private_id": p["id"], "name": p["name"],
+             "id": f"{PRIVATE}|{p['id']}", "label": "Private model", "default": False, "ready": True, "private": True}
+            for p in private_models()]
+    intel, questions = _start_private(), _start_private("mail")
+    for m in out:
+        m["newChats"] = m.get("private_id") == intel if intel else m["default"]
+        m["mailChats"] = m.get("private_id") == questions if questions else m["default"]
+    return out
 
 
 def _form_entry(data: dict) -> dict:
@@ -360,6 +457,8 @@ def save_config(data: dict, app_slug: str | None = None) -> dict:
 def is_ready(cfg: dict, key: str | None = None) -> bool:
     """Whether a provider config (provider, model, base_url) can be called right now."""
     p = cfg.get("provider")
+    if p == PRIVATE:  # its model name may be empty: the server answers with whichever model it has loaded
+        return bool(cfg.get("base_url")) and not cfg.get("missing")
     if not p or not cfg.get("model"):
         return False
     if p == "anthropic":
@@ -374,6 +473,8 @@ def config_for_chat(override: dict | None) -> dict:
     workspace's. A chat may pick any provider; its key is the one saved for that provider."""
     base = config()
     o = override or {}
+    if o.get("provider") == PRIVATE:
+        return private_config(str(o.get("private_id") or ""), o)
     p = o.get("provider") or base["provider"]
     if p == base["provider"]:
         return {"provider": p, "model": o.get("model") or base["model"], "base_url": o.get("base_url") or base["base_url"]}
@@ -385,6 +486,15 @@ def chat_override(data: dict | None) -> dict:
     """Validate a chat's model choice from the browser: {provider, model, base_url}; empty means the workspace's."""
     data = data or {}
     p = str(data.get("provider") or "").strip()
+    if p == PRIVATE:
+        pid = str(data.get("private_id") or "")
+        if not pid:  # named by model and address instead
+            pid = next((m["id"] for m in private_models() if m["model"] == str(data.get("model") or "")
+                        and m["base_url"] == str(data.get("base_url") or "").rstrip("/")), "")
+        cfg = private_config(pid)
+        if cfg.get("missing"):
+            raise AIError("That private model is not in your list any more. Pick another, or add it in Settings → Mail.", 409)
+        return {"provider": PRIVATE, "private_id": pid, "model": cfg["model"], "base_url": cfg["base_url"]}
     if p and p not in PROVIDERS:
         raise AIError("Unknown provider.")
     model = str(data.get("model") or "").strip()[:200]

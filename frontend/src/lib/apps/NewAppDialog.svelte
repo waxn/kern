@@ -169,7 +169,7 @@
 				{#if kind === 'ai'}
 					<div class="model">
 						<span class="faint small">Model</span>
-						<ModelPicker models={ai.config?.models ?? []} current={chosen} onpick={(m) => (chosenId = m.id)} />
+						<ModelPicker models={(ai.config?.models ?? []).filter((m) => !m.private)} current={chosen} onpick={(m) => (chosenId = m.id)} />
 					</div>
 					{#if ai.config && !chosen?.ready}
 						<p class="err">

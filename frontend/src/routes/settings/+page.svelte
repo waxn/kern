@@ -357,14 +357,14 @@
 				<div class="section-title">Your models</div>
 				<p class="faint small aihint">Each chat, and each app's builder, can use any model here. The default is what new chats start with.</p>
 				<div class="group">
-					{#each ai.config.models ?? [] as m (m.id)}
+					{#each (ai.config.models ?? []).filter((m) => !m.private) as m (m.id)}
 						<div class="item">
 							<div><b>{m.model}</b><span>{m.label}{m.ready ? '' : ' · needs an API key'}</span></div>
 							<div class="row">
 								<button class="btn ghost" disabled={!!busy} onclick={() => editAi(m)}>Edit</button>
 								{#if m.default}
 									<span class="chip" data-c="green">Default</span>
-									{#if (ai.config.models?.length ?? 0) > 1}<span class="faint small">Make another model the default to remove this one.</span>{/if}
+									{#if (ai.config.models?.filter((m) => !m.private).length ?? 0) > 1}<span class="faint small">Make another model the default to remove this one.</span>{/if}
 								{:else}
 									<button class="btn ghost" disabled={!!busy} onclick={() => aiAction('/ai/saved/default', { id: m.id }, 'Default model changed')}>Make default</button>
 									<button class="btn ghost" disabled={!!busy} onclick={() => { if (aiEditing === m.id) cancelEditAi(); aiAction('/ai/saved/remove', { id: m.id }, 'Model removed'); }}>Remove</button>
@@ -376,6 +376,12 @@
 					{/each}
 				</div>
 
+				{#if ai.config.models?.some((m) => m.private)}
+					{@const pm = ai.config.models.filter((m) => m.private)}
+					<p class="faint small aihint">Your {pm.length === 1 ? 'private model' : `${pm.length} private models`} ({pm.map((m) => m.name || m.model).join(', ')}) {pm.length === 1 ? 'is' : 'are'} also in every chat's model menu.
+						{#if pm.some((m) => m.newChats)}New chats start on {pm.find((m) => m.newChats)?.name}.{/if}
+						Add, price and assign them in <a href="/settings?s=mail#private">Settings → Mail → Private models</a>.</p>
+				{/if}
 				<div class="section-title" bind:this={aiFormEl}>{aiEditing ? 'Edit model' : 'Add a model'}</div>
 				<div class="group">
 					<div class="item col"><div><b>Provider</b></div>

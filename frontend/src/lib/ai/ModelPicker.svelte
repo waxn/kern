@@ -6,7 +6,7 @@
 		/** Every saved model; the default is the one marked `default`. */
 		models: AiModel[];
 		/** The model in effect here (a chat's, an app's, or the workspace default). */
-		current: { provider: string; model: string; base_url: string } | null;
+		current: { provider: string; model: string; base_url: string; private_id?: string; name?: string } | null;
 		onpick: (m: AiModel) => void;
 		busy?: boolean;
 		/** An extra action at the foot of the menu, e.g. a separate key for one app. */
@@ -18,8 +18,10 @@
 	let root = $state<HTMLDivElement>();
 
 	const same = (m: AiModel) =>
-		!!current && m.provider === current.provider && m.model === current.model && m.base_url === current.base_url;
-	let shown = $derived(current?.model || 'Choose a model');
+		!!current && (m.private
+			? current.provider === 'private' && m.private_id === current.private_id
+			: m.provider === current.provider && m.model === current.model && m.base_url === current.base_url);
+	let shown = $derived(current?.name || current?.model || models.find(same)?.name || (current?.provider === 'private' ? 'Private model' : '') || 'Choose a model');
 
 	function choose(m: AiModel) {
 		if (!m.ready || busy) return;
@@ -46,8 +48,8 @@
 					onclick={() => choose(m)}>
 					<span class="tick">{#if same(m)}<Check size={13} strokeWidth={2.25} />{/if}</span>
 					<span class="text">
-						<span class="mname truncate">{m.model}</span>
-						<span class="meta truncate">{m.label}{m.default ? ' · default' : ''}{m.ready ? '' : ' · needs an API key'}</span>
+						<span class="mname truncate">{m.name || m.model}</span>
+						<span class="meta truncate">{m.label}{m.private && m.model ? ` · ${m.model}` : ''}{m.default ? ' · default' : ''}{m.ready ? '' : ' · needs an API key'}</span>
 					</span>
 				</button>
 			{:else}
@@ -55,6 +57,7 @@
 			{/each}
 			<div class="foot">
 				<a href="/settings?s=ai" onclick={() => (open = false)}>Manage models</a>
+				{#if models.some((m) => m.private)}<a href="/settings?s=mail#private" onclick={() => (open = false)}>Private models</a>{/if}
 				{#if footer}
 					<button type="button" class="link" onclick={() => { open = false; footer.onclick(); }}>{footer.label}</button>
 				{/if}

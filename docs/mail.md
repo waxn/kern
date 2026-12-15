@@ -178,8 +178,9 @@ and short reasons; the recap never includes links from an email).
 (`backend/mail/ai_chat.py`). It searches and reads mail through tools, shows the steps it took and links the
 conversations it used. Chats are saved on your server (`MailChat`, one table per user) and listed on the left,
 like Intelligence's; only the private model ever reads them. A question that fails (model off, busy, at the
-monthly limit) saves nothing. Under each answer: when it came, how long it took, how fast the model wrote
-(tokens per second) and, for OpenRouter, what it cost. A model on your own PC shows "Free".
+monthly limit) saves nothing. Under each answer: which model wrote it, when, how long it took, how fast the model
+wrote (tokens per second) and what it cost (reported by OpenRouter, or "≈" worked out from the model's price). A
+model on your own PC shows "Free".
 
 `POST /api/ai/chat {chat, text}` asks in a saved chat (`chat: null` starts one); `GET /api/ai/chats`,
 `GET/DELETE /api/ai/chats/<id>`. The older `{messages}` form (the Android app) still works and saves nothing.
@@ -193,16 +194,69 @@ on in its own thread, so it still finishes and saves if the page is closed. Inte
 Anthropic models the price is worked out from Anthropic's list prices (`notes/agent.py` `ANTHROPIC_PRICES`) and
 marked "≈". Caddy passes `/api/…/stream` through uncompressed and unbuffered (`frontend/Caddyfile`).
 
+### Several private models, and which one does what
+
+**Settings → Mail → Private models** holds any number of OpenAI-compatible endpoints (up to 20): a PC on your
+network running LM Studio, Ollama or llama.cpp, a hosted open-model API, or OpenRouter. Each has its own name,
+address, model, key, wait time, token limit and price. **Uses** picks which one does each job:
+
+| Use | What it is | Default |
+| --- | --- | --- |
+| Sorting mail | Inbox or Junk for new mail, its Inbox tab, feedback on a message | the first model |
+| Ask mail | the Ask mail chat in the mail sidebar | the first model |
+| Questions about an email | the ✨ Intelligence popup on an open email | the same as Intelligence |
+| Weekly recap | the Monday recap | the first model |
+| Intelligence | new chats in Intelligence | the workspace model (Settings → AI) |
+
+Every private model is also in Intelligence's model menu ("Private model"), so any chat can switch to one. Its
+key stays with it (it is never copied into Settings → AI) and Intelligence still refuses private addresses when
+an administrator has turned local AI off (`notes/ai.py` `check_base_url`). New chats start on the model chosen
+for Intelligence, or for questions about an email (`POST /api/chats {"purpose": "mail"}`; `ai.new_chat_override`);
+a model picked by hand always wins.
+
+Settings saved before there could be several models keep working: the one model is read as model `main`
+doing every use, and the next save moves it into the list (`private_ai._migrated`). `POST /api/mail/private-ai`
+takes `saveModel` ({id?, name, baseUrl, model, key, timeout, maxTokens, price}; no id adds one),
+`removeModel`, `roles` ({use: model id}), `refreshPrices`, and still the older top-level `baseUrl`/`model`/`key`
+form, which changes the sorting model. `POST /api/mail/private-ai/test {"model": id}` tests one model. A model
+that is off is backed off on its own, so testing or losing one never holds up sorting on another.
+
+### Prices
+
+When a model is saved, Kern finds its price per million tokens in and out (`backend/mail/model_prices.py`) and
+keeps it on the model, so no lookup ever happens while mail is delivered:
+
+- **OpenRouter**: its listed price, and every call's exact cost as OpenRouter reports it (always used first).
+- **Listed by the server**: Together, DeepInfra and other hosts give prices in their own `/models` list.
+- **Local** (a private address, `localhost`, `host.docker.internal`, `.lan`/`.local` names): free. Kern also
+  finds the same model on OpenRouter ("qwen3.8:27b" from Ollama, "Qwen3.8-27B-GGUF" from LM Studio and
+  "qwen/qwen3.8-27b" are one model) and shows what your local calls would have cost there.
+- **Matched on OpenRouter**: a hosted server that lists no prices is estimated at OpenRouter's price for the same model.
+- **Set by hand**: any model can have its own price, or be marked free.
+
+OpenRouter's public model list is fetched (no key, nothing about you sent) when a model is saved or **Refresh
+prices** is pressed, and cached for a day. Costs worked out from tokens are marked "≈" everywhere: under Ask mail
+and Intelligence answers, in Recent activity and in the spend tables.
+
 ### Private model costs and the monthly limit
 
-For a model that reports a price per call (OpenRouter does; a model on your own PC costs nothing), Kern adds
-every call's cost to a ledger in your data folder (`private_ai_spend.json`, `mail/private_ai.py` `budget()`):
-sorting, chat, the weekly recap and the test button alike. **Settings → Mail → Private model** shows what Kern
-spent this calendar month, where the month should end, and an estimate per month and per year from the average
-day of the last 30 days. Below them, **this month by use** splits the calls, tokens and spend into sorting mail, Ask mail,
-the weekly recap and tests (`private_ai.usage_parts`; spend recorded before this split shows as "Earlier").
+Every call to a private model is counted in a ledger in your data folder (`private_ai_spend.json`,
+`mail/private_ai.py` `record_use`, `budget()`): its tokens always, and its cost when the provider reports one or
+Kern can work one out from the model's price. Sorting, Ask mail, questions about an email, the weekly recap,
+Intelligence and the test button all count. **Settings → Mail → Private models → Spending** shows
+(`private_ai.spending`):
 
-Set a **monthly limit** there to cap it. It is Kern's own limit, apart from any limit on an OpenRouter key.
+- this month: what was spent, how much of it was reported by providers and how much estimated, where the month
+  should end, and an estimate per month and per year from the average day of the last 30 days;
+- what local models saved: the same calls at the matching hosted price;
+- the last 30 days, a bar per day split by use, and the last 12 months, split by model;
+- **by model**: calls, tokens in and out, spend, cost per call and spend per use, for each model (a removed
+  model keeps its line under its old name);
+- **by use**: calls, tokens and spend for each use (`private_ai.usage_parts`; spend recorded before uses were
+  counted apart shows as "Earlier").
+
+Set a **monthly limit** there to cap it: one limit for all private models together, estimates included. It is
+Kern's own limit, apart from any limit on an OpenRouter key.
 
 - Up to 80% of the limit nothing changes. From there the built-in rules sort a share of new mail instead of the
   model, growing evenly with the spend: none at 80%, about half at 90%, all of it at the limit
@@ -210,7 +264,8 @@ Set a **monthly limit** there to cap it. It is Kern's own limit, apart from any 
   delivery and in the pipeline). Mail that looks risky and senders you have a rule about always go to the model.
   What the model is shown for the rest is unchanged.
 - At the limit Kern stops using the model until the 1st of next month: the built-in filter sorts everything
-  (phishing included), and chat and the recap pause. Raising the limit turns it back on at once.
+  (phishing included), and Ask mail, the recap and Intelligence chats on a private model pause. Raising the limit
+  turns it back on at once.
 - Recent activity shows "Saved a call", "Saving mode" and "Limit reached".
 
 ### Your picture on mail you send

@@ -70,7 +70,7 @@ def _save_state(state: dict) -> None:
 
 
 def enabled() -> bool:
-    c = private_ai._cfg()
+    c = private_ai._cfg("recap")
     return private_ai.configured(c) and bool(c.get("weekly_recap", True))
 
 
@@ -110,7 +110,7 @@ def check_due(now=None) -> bool:
 
     now = now or timezone.now()
     state = _state()
-    wanted = bool(state.get("want")) and private_ai.configured()
+    wanted = bool(state.get("want")) and private_ai.configured(private_ai._cfg("recap"))
     if not wanted and not enabled():
         return False
     if not wanted and not state.get("last"):
@@ -167,7 +167,7 @@ def _unique(qs, limit: int) -> list:
 
 
 def _tokens() -> int:
-    return int(private_ai._cfg().get("max_tokens") or private_ai.DEFAULT_TOKENS)  # reasoning models think first
+    return int(private_ai._cfg("recap").get("max_tokens") or private_ai.DEFAULT_TOKENS)  # reasoning models think first
 
 
 def _neutral(text: str) -> str:
@@ -340,7 +340,7 @@ def send_now(now=None) -> bool:
     to = cfg()["USERNAME"]
     if not to:
         return False
-    if not private_ai.configured():
+    if not private_ai.configured(private_ai._cfg("recap")):
         raise private_ai.PrivateAIError("No private model is set up.")
     content = build(now)
     _save_state({"last": now.isoformat()})  # (also ends a requested recap)

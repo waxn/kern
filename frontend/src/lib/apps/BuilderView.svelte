@@ -649,7 +649,7 @@
 				placeholder={busy ? 'The AI is working. You can write your next message…' : chat.transcript.length ? 'Ask for a change…' : 'Describe the app…'}
 				onkeydown={keydown}></textarea>
 			<div class="row">
-				<ModelPicker models={ai.config?.models ?? []} current={appCurrent} onpick={pickAppModel} busy={busy}
+				<ModelPicker models={(ai.config?.models ?? []).filter((m) => !m.private)} current={appCurrent} onpick={pickAppModel} busy={busy}
 					footer={{ label: 'Use a separate key for this app…', onclick: openAi }} />
 				<span class="hint">Enter to send · Shift+Enter for a new line</span>
 				<span class="grow"></span>

@@ -18,8 +18,8 @@ export type ChatScope = 'mail.read' | 'bookmarks.write';
 /** A turn paused until the user allows or refuses what the assistant wants to do. */
 export interface ChatPending { id: string; asks: { scope: ChatScope; title: string; detail: string }[]; scopes: ChatScope[] }
 /** A chat's own model choice; an empty one means the workspace's (backend notes/ai.py config_for_chat). */
-export interface ChatModel { provider?: string; model?: string; base_url?: string }
-export interface Chat extends ChatSummary { messages: ChatMessage[]; pending?: ChatPending | null; granted?: ChatScope[]; ai?: ChatModel; resolved?: { provider: string; model: string; base_url: string } }
+export interface ChatModel { provider?: string; model?: string; base_url?: string; private_id?: string }
+export interface Chat extends ChatSummary { messages: ChatMessage[]; pending?: ChatPending | null; granted?: ChatScope[]; ai?: ChatModel; resolved?: { provider: string; model: string; base_url: string; private_id?: string; name?: string } }
 export type PermissionAnswer = 'once' | 'chat' | 'deny';
 
 export const SCOPE_LABELS: Record<ChatScope, string> = {
@@ -44,7 +44,8 @@ export async function sendChat(chat: Chat | null, text: string, page?: string | 
 	let target = chat;
 	if (!target) {
 		// A model picked before the first message sticks to the new chat.
-		target = await api.post<Chat>('/chats', model ? { ai: model } : {});
+		// With none, the server starts it on the private model chosen for Intelligence or for questions about an email.
+		target = await api.post<Chat>('/chats', model ? { ai: model } : { purpose: mailThread ? 'mail' : '' });
 		onCreated?.(target);
 	}
 	const body = mailThread ? { text, page: null, mail_thread: mailThread } : { text, page: page ?? null };

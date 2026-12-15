@@ -1111,8 +1111,8 @@ def packages_list(request):
 
 @api(("GET", "POST"))
 def private_ai_view(request):
-    """The private model (mail/private_ai.py): {baseUrl, model, key?, timeout, sortMail}. GET also
-    says whether it answers right now (online) and which models it offers."""
+    """The private models (mail/private_ai.py): every model, which one does what, the shared settings and
+    the spend. POST changes them (private_ai.configure). GET also says whether each answers right now."""
     from .. import private_ai
 
     if request.method == "POST":
@@ -1163,12 +1163,17 @@ def face_gravatar(request):
 
 @api(("POST",))
 def private_ai_test(request):
-    """Sort a sample promotional email with the private model now; says what it answered."""
+    """Sort a sample promotional email now, by the sorting model or {"model": id}; says what it answered."""
     from .. import private_ai
 
-    if not private_ai.configured():
+    mid = str(body(request).get("model") or "") or None
+    if not (private_ai.model_cfg(mid) if mid else private_ai.configured()):
         raise ApiError("Set up the private model first.")
-    return {**private_ai.test_sample(), "settings": private_ai.settings_json(check=False)}
+    try:
+        got = private_ai.test_sample(mid)
+    except private_ai.PrivateAIError as exc:
+        raise ApiError(str(exc)) from exc
+    return {**got, "settings": private_ai.settings_json(check=False)}
 
 
 @api(("POST",))
@@ -1177,7 +1182,7 @@ def private_ai_recap(request):
     Inbox when the private model has read the week (a minute or more)."""
     from .. import digest, private_ai
 
-    if not private_ai.configured():
+    if not private_ai.configured(private_ai._cfg("recap")):
         raise ApiError("Set up the private model first.")
     digest.request_now()
     return {"ok": True, "queued": True}

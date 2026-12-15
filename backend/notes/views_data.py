@@ -608,6 +608,8 @@ def chat_json(c: Chat, full=False) -> dict:
         # The model this chat really uses, with the workspace's filled in where the chat chose none.
         resolved = ai_mod.config_for_chat(c.ai_override)
         out["resolved"] = {"provider": resolved["provider"], "model": resolved["model"], "base_url": resolved["base_url"]}
+        if resolved.get("provider") == ai_mod.PRIVATE:
+            out["resolved"].update(private_id=resolved.get("private_id") or "", name=resolved.get("name") or "")
         out["messages"] = c.transcript
         out["pending"] = agent.pending_json(c)
         out["granted"] = agent._perms(c)["granted"]
@@ -625,7 +627,10 @@ def _mail_ok(request) -> bool:
 def chats(request):
     if request.method == "POST":
         try:
-            override = ai_mod.chat_override(request.data.get("ai"))
+            if request.data.get("ai"):
+                override = ai_mod.chat_override(request.data.get("ai"))
+            else:  # no model picked: the private model chosen for Intelligence (or for mail questions), if any
+                override = ai_mod.new_chat_override(str(request.data.get("purpose") or ""))
         except ai_mod.AIError as e:
             return _ai_error(e)
         c = Chat.objects.create(title=str(request.data.get("title") or "")[:200], ai_override=override)
@@ -696,7 +701,10 @@ def _chat_stream(c, go):
     with the chat as the plain endpoint returns it, or "error". Setup problems still answer plainly."""
     from kern import streaming
 
-    if not ai_mod.is_ready(ai_mod.config_for_chat(c.ai_override)):
+    resolved = ai_mod.config_for_chat(c.ai_override)
+    if resolved.get("missing"):
+        return Response({"detail": "This chat's private model was removed. Pick another model for it."}, status=409)
+    if not ai_mod.is_ready(resolved):
         return Response({"detail": "The AI assistant is not set up yet. Choose a provider in Settings → AI.", "setup": True}, status=409)
 
     def work(emit):

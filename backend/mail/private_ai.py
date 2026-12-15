@@ -32,6 +32,7 @@ import urllib.request
 
 from kern import openrouter, secretbox, tenancy
 
+from . import model_prices
 from .models import Preferences
 
 log = logging.getLogger("kern.mail.private_ai")
@@ -47,9 +48,9 @@ SYNC_WAIT = 120  # seconds one piece of new mail waits for an answer before it i
 JUDGE_BUDGET = 90  # seconds of model time new mail may hold up delivery in any JUDGE_WINDOW (the sync is shared
 JUDGE_WINDOW = 300  # with outgoing mail, so past the budget the rest are delivered at once and sorted later)
 
-# Per user: {"until": monotonic time to retry after, "online": bool, "checked": monotonic}
+# Per (user, model id): {"until": monotonic time to retry after}: one model being off never holds up another
 _state: dict = {}
-# Per user: {"until": monotonic time the reachability answer lasts, "ok": bool} (see _reachable)
+# Per (user, model id): {"until": monotonic time the reachability answer lasts, "ok": bool} (see _reachable)
 _reach: dict = {}
 REACH_SECONDS = 20
 # Per user: {"start": monotonic time the window began, "secs": seconds spent before delivery}
@@ -65,10 +66,34 @@ class BudgetStop(PrivateAIError):
 
 
 # --- settings ---------------------------------------------------------------------------
+# Preferences.data["private_ai"] holds settings shared by every model (the owner's rules, the toggles,
+# the monthly limit), the models themselves under "models" and which one does what under "roles".
+# Settings saved before there could be several models kept one model's fields at the top level: read,
+# they are one model ("main") that does everything, and the first save moves them into "models".
+
+MODEL_FIELDS = ("base_url", "model", "key_enc", "timeout", "max_tokens")
+LEGACY_ID = "main"
+MAX_MODELS = 20
+ROLES = {
+    "sorting": "Sorting mail",
+    "chat": "Ask mail",
+    "questions": "Questions about an email",
+    "recap": "Weekly recap",
+    "intelligence": "Intelligence",
+}
+# Roles that may be left to Intelligence's own model ("" = not a private model).
+OPTIONAL_ROLES = ("questions", "intelligence")
+# Which role's model answers a call of each kind (KINDS).
+KIND_ROLE = {"sorting": "sorting", "test": "sorting", "chat": "chat", "recap": "recap",
+             "questions": "questions", "intelligence": "intelligence"}
 
 
 def _key():
     return "test" if tenancy.testing() else tenancy.current_uid()
+
+
+def _mkey(c: dict | None) -> tuple:
+    return (_key(), (c or {}).get("id") or "")
 
 
 def _row() -> Preferences:
@@ -76,19 +101,92 @@ def _row() -> Preferences:
     return row
 
 
-def _cfg() -> dict:
+def _raw() -> dict:
     return dict((_row().data or {}).get("private_ai") or {})
 
 
-def _save(c: dict) -> None:
+def _models(raw: dict | None = None) -> list[dict]:
+    raw = _raw() if raw is None else raw
+    items = raw.get("models")
+    if isinstance(items, list):
+        return [dict(m) for m in items if isinstance(m, dict) and m.get("id") and m.get("base_url")]
+    if raw.get("base_url"):
+        return [{"id": LEGACY_ID, "name": "", **{k: raw[k] for k in MODEL_FIELDS if k in raw}}]
+    return []
+
+
+def _role_id(raw: dict, role: str) -> str:
+    """The id of the model that does ``role``: the one chosen, else the first model ("" for an optional
+    role, which then stays with Intelligence's own model)."""
+    models = _models(raw)
+    ids = [m["id"] for m in models]
+    roles = raw.get("roles") if isinstance(raw.get("roles"), dict) else {}
+    want = roles.get(role)
+    if want in ids:
+        return want
+    if role in OPTIONAL_ROLES:
+        return ""
+    return ids[0] if ids else ""
+
+
+def _merge(raw: dict, m: dict | None) -> dict:
+    """The shared settings plus one model's: the shape every call to an endpoint takes."""
+    out = {k: v for k, v in raw.items() if k not in MODEL_FIELDS and k not in ("models", "roles")}
+    if m:
+        out.update({k: m[k] for k in MODEL_FIELDS if k in m})
+        out.update(id=m["id"], name=m.get("name") or "", price=dict(m.get("price") or {}))
+    return out
+
+
+def _cfg(role: str = "sorting", model_id: str | None = None) -> dict:
+    """Settings for the model that does ``role`` (or for ``model_id``). Without a model it has no
+    base_url, so configured() is False."""
+    raw = _raw()
+    mid = model_id if model_id is not None else _role_id(raw, role)
+    return _merge(raw, next((m for m in _models(raw) if m["id"] == mid), None))
+
+
+def model_cfg(model_id: str) -> dict | None:
+    """One model's settings by id, or None when there is no such model."""
+    c = _cfg(model_id=model_id)
+    return c if configured(c) else None
+
+
+def role_model(role: str) -> str:
+    """The id of the model doing ``role`` ("" when none: no model, or an optional role left alone)."""
+    return _role_id(_raw(), role)
+
+
+def display_name(c: dict) -> str:
+    from urllib.parse import urlsplit
+
+    return (c.get("name") or c.get("model") or urlsplit(c.get("base_url") or "").hostname or "Private model")[:80]
+
+
+def _migrated(raw: dict) -> dict:
+    """``raw`` with an older single model moved into "models", doing every use it did before."""
+    if isinstance(raw.get("models"), list):
+        return raw
+    raw = dict(raw)
+    models = _models(raw)
+    raw["models"] = models
+    raw["roles"] = {r: LEGACY_ID for r in ROLES if r not in OPTIONAL_ROLES} if models else {}
+    for k in MODEL_FIELDS:
+        raw.pop(k, None)
+    return raw
+
+
+def _save(raw: dict) -> None:
     row = _row()
     data = dict(row.data or {})
-    data["private_ai"] = c
+    data["private_ai"] = raw
     row.data = data
     row.save(update_fields=["data", "updated"])
-    _state.pop(_key(), None)
-    _reach.pop(_key(), None)
-    _budget_cache.pop(_key(), None)
+    user = _key()
+    for cache in (_state, _reach):
+        for k in [k for k in cache if k[0] == user]:
+            cache.pop(k, None)
+    _budget_cache.pop(user, None)
 
 
 def _api_key(c: dict | None = None) -> str:
@@ -106,44 +204,103 @@ def configured(c: dict | None = None) -> bool:
     return bool(c.get("base_url"))
 
 
+def any_model() -> bool:
+    return bool(_models())
+
+
 def sorting_on(c: dict | None = None) -> bool:
     """Whether new mail is shown to the model. Off once the monthly limit is used up, so the built-in
     filter takes everything back (including phishing it would otherwise leave to the model)."""
-    c = _cfg() if c is None else c
+    c = _cfg("sorting") if c is None else c
     return configured(c) and bool(c.get("sort_mail", True)) and budget(c)["level"] != "stopped"
 
 
+def _probe(c: dict, *, account: bool = True) -> dict:
+    """Ask one model's server what it offers (and, on OpenRouter, what its key has spent)."""
+    out: dict = {"online": None, "offered": [], "listed": {}}
+    try:
+        data = _request(c, "/models", None, CONNECT_TIMEOUT)
+        items = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise PrivateAIError("That address answered, but not like an OpenAI-compatible API. Try adding /v1.")
+        out["offered"] = [m["id"] for m in items if isinstance(m, dict) and m.get("id")][:100]
+        out["listed"] = model_prices.endpoint_prices(data)
+        out["online"] = True
+    except PrivateAIError as e:
+        out.update(online=False, offlineReason=str(e))
+    if account and out["online"] and is_openrouter(c):
+        out["account"] = openrouter_account(c)
+    return out
+
+
+def _probe_all(raw: dict) -> dict[str, dict]:
+    """_probe for every model at once, so N switched-off PCs cost one connect timeout, not N."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    models = _models(raw)
+    if not models:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(8, len(models))) as pool:
+        got = list(pool.map(lambda m: _probe(_merge(raw, m)), models))
+    return {m["id"]: g for m, g in zip(models, got)}
+
+
+def _model_json(raw: dict, m: dict, probe: dict | None, month: dict | None) -> dict:
+    c = _merge(raw, m)
+    p = c.get("price") or {}
+    return {
+        "id": m["id"], "name": display_name(c), "label": c.get("name") or "", "baseUrl": c.get("base_url", ""),
+        "model": c.get("model", ""), "hasKey": bool(_api_key(c)), "timeout": int(c.get("timeout") or DEFAULT_TIMEOUT),
+        "maxTokens": int(c.get("max_tokens") or DEFAULT_TOKENS), "local": model_prices.is_local(c.get("base_url", "")),
+        "provider": "openrouter" if is_openrouter(c) else "",
+        "roles": [r for r in ROLES if _role_id(raw, r) == m["id"]],
+        "price": {"mode": p.get("mode") or "auto", "in": p.get("in"), "out": p.get("out"), "auto": p.get("auto"),
+                  "effective": price_of(c)},
+        "online": (probe or {}).get("online"), "offlineReason": (probe or {}).get("offlineReason"),
+        "offered": (probe or {}).get("offered") or [], "account": (probe or {}).get("account"),
+        "month": month or {"calls": 0, "tokens": 0, "cost": 0.0, "estimated": 0.0, "value": 0.0},
+    }
+
+
 def settings_json(*, check: bool = False) -> dict:
-    c = _cfg()
+    raw = _raw()
+    c = _cfg("sorting")
+    probes = _probe_all(raw) if check else {}
+    spent = spending()
+    month = {e["id"]: e for e in spent["byModel"]}
+    sort_probe = probes.get(c.get("id") or "") or {}
     out = {
+        # The sorting model, as the single private model was described before there could be several.
         "baseUrl": c.get("base_url", ""),
         "model": c.get("model", ""),
         "hasKey": bool(_api_key(c)),
         "timeout": int(c.get("timeout") or DEFAULT_TIMEOUT),
+        "maxTokens": int(c.get("max_tokens") or DEFAULT_TOKENS),
+        "online": sort_probe.get("online") if check and configured(c) else None,
+        "models": sort_probe.get("offered") or [],
+        "provider": "openrouter" if is_openrouter(c) else "",
+        # Shared by every model.
         "sortMail": bool(c.get("sort_mail", True)),
         "weeklyRecap": bool(c.get("weekly_recap", True)),
-        "maxTokens": int(c.get("max_tokens") or DEFAULT_TOKENS),
         "guidance": c.get("guidance", ""),
         "learned": list(c.get("learned") or []),
         "configured": configured(c),
-        "online": None,
-        "models": [],
         "activity": recent(),
-        "provider": "openrouter" if is_openrouter(c) else "",
         "spend": spend_summary(),
         "monthlyLimit": c.get("monthly_limit"),
         "budget": budget(c),
         "usage": usage_parts(),
+        # Every model, and which one does what.
+        "items": [_model_json(raw, m, probes.get(m["id"]), month.get(m["id"])) for m in _models(raw)],
+        "roles": {r: _role_id(raw, r) for r in ROLES},
+        "roleLabels": ROLES,
+        "optionalRoles": list(OPTIONAL_ROLES),
+        "spending": spent,
     }
-    if check and configured(c) and is_openrouter(c):
-        out["account"] = openrouter_account(c)
-    if check and configured(c):
-        try:
-            out["models"] = list_models(c)
-            out["online"] = True
-        except PrivateAIError as e:
-            out["online"] = False
-            out["offlineReason"] = str(e)
+    if sort_probe.get("offlineReason"):
+        out["offlineReason"] = sort_probe["offlineReason"]
+    if sort_probe.get("account"):
+        out["account"] = sort_probe["account"]
     return out
 
 
@@ -157,8 +314,11 @@ def openrouter_account(c: dict | None = None) -> dict | None:
     all, and the limit left. None when it cannot be asked."""
     c = _cfg() if c is None else c
     try:
-        d = (_request(c, "/key", None, CONNECT_TIMEOUT) or {}).get("data") or {}
+        got = _request(c, "/key", None, CONNECT_TIMEOUT)
     except PrivateAIError:
+        return None
+    d = got.get("data") if isinstance(got, dict) else None
+    if not isinstance(d, dict):
         return None
     pick = lambda k: d.get(k) if isinstance(d.get(k), (int, float)) else None  # noqa: E731
     return {"label": str(d.get("label") or "")[:80], "usage": pick("usage"), "today": pick("usage_daily"),
@@ -193,62 +353,217 @@ def spend_summary() -> dict:
     return {"calls": calls, "tokens": tokens, "promptTokens": prompt, "cost": round(cost, 6) if priced else None}
 
 
-def configure(data: dict) -> dict:
-    c = _cfg()
-    if "baseUrl" in data:
-        url = str(data["baseUrl"] or "").strip().rstrip("/")
-        if url and not re.match(r"^https?://[^\s/]+", url):
-            raise PrivateAIError("The address must start with http:// or https://, for example http://192.168.1.20:1234/v1.")
-        if url and not re.match(r"^https?://[^/]+/.", url):
-            url += "/v1"  # LM Studio, Ollama and llama.cpp all serve the API under /v1
-        c["base_url"] = url[:500]
-    if "model" in data:
-        c["model"] = str(data["model"] or "").strip()[:200]
-    if "timeout" in data:
+def _clean_url(v) -> str:
+    url = str(v or "").strip().rstrip("/")
+    if url and not re.match(r"^https?://[^\s/]+", url):
+        raise PrivateAIError("The address must start with http:// or https://, for example http://192.168.1.20:1234/v1.")
+    if url and not re.match(r"^https?://[^/]+/.", url):
+        url += "/v1"  # LM Studio, Ollama and llama.cpp all serve the API under /v1
+    return url[:500]
+
+
+def _price_num(v, what: str) -> float:
+    try:
+        n = round(float(v), 6)
+    except (TypeError, ValueError):
+        raise PrivateAIError(f"The {what} price must be a number of dollars per million tokens, like 0.15.") from None
+    if not 0 <= n <= 10_000:
+        raise PrivateAIError(f"The {what} price must be between $0 and $10,000 per million tokens.")
+    return n
+
+
+def _apply_model(m: dict, d: dict) -> bool:
+    """Change one model from the form's fields ({name, baseUrl, model, key, timeout, maxTokens, price});
+    True when its address or model name changed, so its price is looked up again."""
+    before = (m.get("base_url"), m.get("model"))
+    if "name" in d:
+        m["name"] = " ".join(str(d["name"] or "").split())[:80]
+    if "baseUrl" in d:
+        m["base_url"] = _clean_url(d["baseUrl"])
+    if "model" in d:
+        m["model"] = str(d["model"] or "").strip()[:200]
+    if "timeout" in d:
         try:
-            c["timeout"] = max(10, min(900, int(data["timeout"] or DEFAULT_TIMEOUT)))
+            m["timeout"] = max(10, min(900, int(d["timeout"] or DEFAULT_TIMEOUT)))
         except (TypeError, ValueError):
             raise PrivateAIError("The wait time must be a number of seconds.") from None
-    if "maxTokens" in data:
+    if "maxTokens" in d:
         try:
-            c["max_tokens"] = max(200, min(200_000, int(data["maxTokens"] or DEFAULT_TOKENS)))
+            m["max_tokens"] = max(200, min(200_000, int(d["maxTokens"] or DEFAULT_TOKENS)))
         except (TypeError, ValueError):
             raise PrivateAIError("The token limit must be a number.") from None
+    if "key" in d and d["key"] is not None:
+        key = str(d["key"]).strip()
+        if key:
+            m["key_enc"] = secretbox.encrypt(key)
+        else:
+            m.pop("key_enc", None)
+    if isinstance(d.get("price"), dict):
+        p = d["price"]
+        mode = p.get("mode") if p.get("mode") in ("auto", "manual", "free") else "auto"
+        price = {**(m.get("price") or {}), "mode": mode}
+        if mode == "manual":
+            price["in"], price["out"] = _price_num(p.get("in"), "input"), _price_num(p.get("out"), "output")
+        m["price"] = price
+    if not m.get("base_url"):
+        raise PrivateAIError("Enter the model's address, for example http://192.168.1.20:1234/v1.")
+    return before != (m.get("base_url"), m.get("model"))
+
+
+def _look_up_price(raw: dict, m: dict) -> None:
+    """Find the model's price now (mail/model_prices.py) and keep it on the model, so calls are priced
+    without asking anyone. A model with no name is priced as the first one its server offers."""
+    c = _merge(raw, m)
+    probe = _probe(c, account=False)
+    name = c.get("model") or (probe["offered"][0] if probe["offered"] else "")
+    auto = model_prices.lookup(c.get("base_url", ""), name, probe["listed"])
+    auto["checked"] = datetime.now().astimezone().isoformat(timespec="seconds")
+    auto["for"] = name
+    m["price"] = {**(m.get("price") or {"mode": "auto"}), "auto": auto}
+
+
+def _upsert(raw: dict, m: dict, *, new: bool) -> None:
+    models = _models(raw)
+    if new:
+        if len(models) >= MAX_MODELS:
+            raise PrivateAIError(f"You can have up to {MAX_MODELS} private models.")
+        models.append(m)
+    else:
+        models = [m if x["id"] == m["id"] else x for x in models]
+    raw["models"] = models
+
+
+def _remove(raw: dict, model_id: str) -> None:
+    raw["models"] = [m for m in _models(raw) if m["id"] != model_id]
+    raw["roles"] = {r: v for r, v in (raw.get("roles") or {}).items() if v != model_id}
+
+
+def _set_roles(raw: dict, roles) -> None:
+    if not isinstance(roles, dict):
+        raise PrivateAIError("Roles must name a model for each use.")
+    ids = {m["id"] for m in _models(raw)}
+    out = dict(raw.get("roles") or {})
+    for r, v in roles.items():
+        if r not in ROLES:
+            continue
+        v = str(v or "")
+        if v and v not in ids:
+            raise PrivateAIError("That model is not in your list any more.")
+        if not v and r not in OPTIONAL_ROLES:
+            raise PrivateAIError(f"{ROLES[r]} needs a model.")
+        out[r] = v
+    raw["roles"] = out
+
+
+def configure(data: dict) -> dict:
+    """Change the private models and their shared settings. Each model is changed with saveModel
+    ({id?, name, baseUrl, model, key, timeout, maxTokens, price}: no id adds one) or removeModel (an id);
+    roles ({use: model id}) says which one does what. The older form (baseUrl, model, key, timeout,
+    maxTokens at the top) still changes the model that sorts mail, adding one when there is none, and an
+    empty baseUrl removes it."""
+    raw = _migrated(_raw())
+    legacy = {k: data[k] for k in ("baseUrl", "model", "key", "timeout", "maxTokens") if k in data}
+    if legacy:
+        sid = _role_id(raw, "sorting")
+        if "baseUrl" in legacy and not str(legacy["baseUrl"] or "").strip():
+            if sid:
+                _remove(raw, sid)
+        else:
+            cur = next((m for m in _models(raw) if m["id"] == sid), None)
+            m = dict(cur or {"id": secrets.token_hex(4)})
+            if _apply_model(m, legacy) or not (m.get("price") or {}).get("auto"):
+                _look_up_price(raw, m)
+            _upsert(raw, m, new=cur is None)
+    if isinstance(data.get("saveModel"), dict):
+        d = data["saveModel"]
+        cur = next((m for m in _models(raw) if m["id"] == str(d.get("id") or "")), None)
+        if d.get("id") and cur is None:
+            raise PrivateAIError("That model is not in your list any more.")
+        m = dict(cur or {"id": secrets.token_hex(4)})
+        if _apply_model(m, d) or not (m.get("price") or {}).get("auto"):
+            _look_up_price(raw, m)
+        _upsert(raw, m, new=cur is None)
+    if data.get("removeModel"):
+        _remove(raw, str(data["removeModel"]))
+    if "roles" in data:
+        _set_roles(raw, data["roles"])
+    if data.get("refreshPrices"):
+        model_prices.catalog()  # fetched once for all of them
+        models = _models(raw)
+        for m in models:
+            _look_up_price(raw, m)
+        raw["models"] = models
     if "guidance" in data:
-        c["guidance"] = str(data["guidance"] or "").strip()[:GUIDANCE_CHARS]
+        raw["guidance"] = str(data["guidance"] or "").strip()[:GUIDANCE_CHARS]
     if "sortMail" in data:
-        c["sort_mail"] = bool(data["sortMail"])
+        raw["sort_mail"] = bool(data["sortMail"])
     if "weeklyRecap" in data:
-        c["weekly_recap"] = bool(data["weeklyRecap"])
+        raw["weekly_recap"] = bool(data["weeklyRecap"])
     if "monthlyLimit" in data:
-        raw = data["monthlyLimit"]
-        if raw in (None, "", 0, "0"):
-            c.pop("monthly_limit", None)
+        lim = data["monthlyLimit"]
+        if lim in (None, "", 0, "0"):
+            raw.pop("monthly_limit", None)
         else:
             try:
-                amount = round(float(raw), 2)
+                amount = round(float(lim), 2)
             except (TypeError, ValueError):
                 raise PrivateAIError("The monthly limit must be an amount in dollars, like 5 or 12.50.") from None
             if not 0.01 <= amount <= 100_000:
                 raise PrivateAIError("The monthly limit must be between $0.01 and $100,000.")
-            c["monthly_limit"] = amount
+            raw["monthly_limit"] = amount
     if "forgetLearned" in data:  # remove one rule learned from feedback, by its exact line
         line = str(data["forgetLearned"] or "")
-        c["learned"] = [x for x in (c.get("learned") or []) if x != line]
-    if "key" in data and data["key"] is not None:
-        key = str(data["key"]).strip()
-        if key:
-            c["key_enc"] = secretbox.encrypt(key)
-        else:
-            c.pop("key_enc", None)
-    _save(c)
+        raw["learned"] = [x for x in (raw.get("learned") or []) if x != line]
+    _save(raw)
     return settings_json(check=True)
+
+
+# --- prices -------------------------------------------------------------------------------
+
+
+def price_of(c: dict) -> dict:
+    """The price Kern uses for a model's calls when the provider reports none: {kind, in, out, ref...},
+    dollars per million tokens. ``kind`` is "manual" (set by hand), "free", or what model_prices found
+    ("openrouter", "endpoint", "local", "catalog", "unknown")."""
+    p = c.get("price") or {}
+    mode = p.get("mode") or "auto"
+    auto = p.get("auto") if isinstance(p.get("auto"), dict) else None
+    ref = {k: auto[k] for k in ("ref", "refName", "refIn", "refOut") if auto and k in auto}
+    if mode == "manual" and isinstance(p.get("in"), (int, float)) and isinstance(p.get("out"), (int, float)):
+        return {"kind": "manual", "in": p["in"], "out": p["out"], **ref}
+    if mode == "free":
+        return {"kind": "free", "in": 0.0, "out": 0.0, **ref}
+    if auto is None:  # never looked up (saved before prices were): a guess with no network call
+        auto = model_prices.lookup(c.get("base_url", ""), c.get("model", ""), None, model_prices.catalog(fetch=False))
+    return {k: auto.get(k) for k in ("kind", "in", "out", "ref", "refName", "refIn", "refOut", "checked") if k in auto}
+
+
+def call_cost(c: dict, usage) -> tuple[float | None, bool, float | None]:
+    """(cost, estimated, value) of one call: the provider's own figure when it reports one, else its tokens
+    at price_of(). ``value`` is what a free (local) call would have cost at the matching hosted price."""
+    usage = usage if isinstance(usage, dict) else {}
+    reported = _num(usage.get("cost"))
+    if reported is not None:
+        return reported, False, None
+    pin, pout = _num(usage.get("prompt_tokens")) or 0, _num(usage.get("completion_tokens")) or 0
+    if not (pin or pout):
+        return None, False, None
+    pr = price_of(c)
+    if pr.get("kind") in ("local", "free"):
+        value = None
+        if isinstance(pr.get("refIn"), (int, float)) and isinstance(pr.get("refOut"), (int, float)):
+            value = (pin * pr["refIn"] + pout * pr["refOut"]) / 1_000_000
+        return 0.0, False, value
+    if not isinstance(pr.get("in"), (int, float)) or not isinstance(pr.get("out"), (int, float)):
+        return None, False, None
+    return (pin * pr["in"] + pout * pr["out"]) / 1_000_000, True, None
 
 
 # --- talking to the endpoint --------------------------------------------------------------
 
 
-KINDS = {"sorting": "Sorting mail", "chat": "Ask mail", "recap": "Weekly recap", "test": "Tests", "other": "Other"}
+KINDS = {"sorting": "Sorting mail", "chat": "Ask mail", "questions": "Questions about an email", "recap": "Weekly recap",
+         "intelligence": "Intelligence", "test": "Tests", "other": "Other"}
 
 
 def _request(c: dict, path: str, payload: dict | None, timeout: float, kind: str = "other", on_text=None) -> dict:
@@ -265,7 +580,8 @@ def _request(c: dict, path: str, payload: dict | None, timeout: float, kind: str
             payload = {**payload, "usage": {"include": True}}
     data = _send_stream(c, path, payload, timeout, on_text) if chat and on_text else _send(c, path, payload, timeout)
     if chat and isinstance(data, dict):
-        record_use(kind, data.get("usage"))
+        cost, estimated, _ = record_use(kind, data.get("usage"), c)
+        data["kern_cost"] = {"cost": cost, "estimated": estimated}  # for the answer's own price line
     return data
 
 
@@ -319,10 +635,11 @@ def list_models(c: dict | None = None) -> list[str]:
 
 
 def complete(system: str, prompt: str, *, max_tokens: int = 400, meta: dict | None = None,
-             timeout: int | None = None, kind: str = "other") -> str:
-    """One chat completion. Raises PrivateAIError when it can't be had. ``meta``, when given, is
-    filled with how it went (seconds, finish reason, token counts) for the activity log."""
-    c = _cfg()
+             timeout: int | None = None, kind: str = "other", c: dict | None = None) -> str:
+    """One chat completion, by the model doing ``kind``'s role (KIND_ROLE) unless ``c`` names one.
+    Raises PrivateAIError when it can't be had. ``meta``, when given, is filled with how it went (seconds,
+    finish reason, token counts, price) for the activity log."""
+    c = _cfg(KIND_ROLE.get(kind, "sorting")) if c is None else c
     if not configured(c):
         raise PrivateAIError("No private model is set up.")
     payload = {
@@ -348,10 +665,13 @@ def complete(system: str, prompt: str, *, max_tokens: int = 400, meta: dict | No
         raise PrivateAIError("The private model sent an answer Kern could not read.") from None
     if meta is not None:
         usage = data.get("usage") or {}
+        priced = data.get("kern_cost") or {}
         meta.update(finish=choice.get("finish_reason") or "", model=data.get("model") or c.get("model") or "",
                     tokens=usage.get("completion_tokens"), promptTokens=usage.get("prompt_tokens"),
-                    cost=usage.get("cost") if isinstance(usage.get("cost"), (int, float)) else None,
+                    cost=priced.get("cost") if isinstance(priced.get("cost"), (int, float)) else None,
                     thinking=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"))
+        if priced.get("estimated"):
+            meta["costEstimated"] = True
     return text
 
 
@@ -466,8 +786,8 @@ def reason(text: str) -> str:
     return " ".join(m.group(1).split()).strip(" *\"")[:300] if m else ""
 
 
-def _skip_until() -> float:
-    return _state.get(_key(), {}).get("until", 0.0)
+def _skip_until(c: dict | None = None) -> float:
+    return _state.get(_mkey(_cfg("sorting") if c is None else c), {}).get("until", 0.0)
 
 
 def rules_text(c: dict | None = None) -> str:
@@ -513,16 +833,20 @@ def _neutral(text: str) -> str:
     return re.sub(r"</?\s*email", "email", text, flags=re.I)
 
 
-def classify(message, body_text: str, *, test: bool = False, timeout: int | None = None) -> tuple[str, str] | None:
-    """("junk" | "inbox" | "unclear", why), or None when the endpoint is off (or was a moment ago)."""
+def classify(message, body_text: str, *, test: bool = False, timeout: int | None = None,
+             model_id: str | None = None) -> tuple[str, str] | None:
+    """("junk" | "inbox" | "unclear", why), or None when the endpoint is off (or was a moment ago).
+    By the sorting model, or (for a test) the model ``model_id``."""
+    c = _cfg("sorting") if model_id is None else _cfg(model_id=model_id)
     who = {"from": message.from_addr, "subject": (message.subject or "")[:120]}
     if test:
         who["test"] = True
-    left = _skip_until() - time.monotonic()
+    if model_id is not None or len(_models()) > 1:
+        who["by"] = display_name(c)
+    left = _skip_until(c) - time.monotonic()
     if left > 0 and not test:
         activity("skipped", reason=f"offline a moment ago; trying again in {int(left)} s", **who)
         return None
-    c = _cfg()
     snippet = _neutral(" ".join((body_text or "").split())[:BODY_CHARS])
     # The owner's rules go in the user turn, right before the email: a small model weighs what is
     # closest to the mail more than a long system prompt's general categories. Only the rules that name
@@ -551,15 +875,15 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
     tokens = int(c.get("max_tokens") or DEFAULT_TOKENS)
     try:
         answer = complete(SORT_SYSTEM, prompt, max_tokens=tokens, meta=meta, timeout=timeout,
-                          kind="test" if test else "sorting")
+                          kind="test" if test else "sorting", c=c)
     except BudgetStop as e:
         activity("limit", reason=str(e), **who)
         return None
     except PrivateAIError as e:
-        _state[_key()] = {"until": time.monotonic() + OFFLINE_BACKOFF}
+        _state[_mkey(c)] = {"until": time.monotonic() + OFFLINE_BACKOFF}
         activity("offline", error=str(e), **who, **meta)
         return None
-    _state.pop(_key(), None)
+    _state.pop(_mkey(c), None)
     v = verdict(answer)
     if v is None:  # said nothing usable: usually it ran out of tokens while thinking
         if meta.get("finish") == "length":
@@ -580,12 +904,15 @@ SAMPLE = {"from_name": "Pentel", "from_addr": "news@pentel.example", "subject": 
                   "Free shipping on orders over $25. Unsubscribe | View in browser"}
 
 
-def test_sample() -> dict:
-    """Sort a made-up promotional email right now, so the settings page can show it working."""
+def test_sample(model_id: str | None = None) -> dict:
+    """Sort a made-up promotional email right now (by the sorting model, or the model ``model_id``), so the
+    settings page can show it working."""
     from types import SimpleNamespace
 
+    if model_id is not None and model_cfg(model_id) is None:
+        raise PrivateAIError("That model is not in your list any more.")
     m = SimpleNamespace(**{k: v for k, v in SAMPLE.items() if k != "body"})
-    got = classify(m, SAMPLE["body"], test=True)
+    got = classify(m, SAMPLE["body"], test=True, model_id=model_id)
     entry = (recent(1) or [{}])[0]
     if got is None:
         return {"ok": False, "error": entry.get("error") or "The private model didn't answer.", "entry": entry}
@@ -643,12 +970,12 @@ def feedback(message, text: str) -> dict:
     if message.subject:
         about += f' (like "{message.subject[:80]}")'
     line = f"- About {about}{', which you put in ' + put if put else ''}: {text}"
-    c = _cfg()
-    learned = [*(c.get("learned") or []), line]
+    raw = _raw()
+    learned = [*(raw.get("learned") or []), line]
     while len(learned) > 1 and sum(len(x) + 1 for x in learned) > LEARNED_CHARS:
         learned.pop(0)  # oldest first
-    c["learned"] = learned
-    _save(c)
+    raw["learned"] = learned
+    _save(raw)
     activity("feedback", reason=text, **{"from": message.from_addr, "subject": (message.subject or "")[:120]})
     result: dict = {"rule": line, "verdict": None, "reason": ""}
     got = decide_before_delivery(message, message.body_text or message.snippet or "")
@@ -684,11 +1011,11 @@ def _reachable() -> bool:
     """A quick look at the endpoint before new mail waits on it, so a switched-off PC never holds a
     sync up for long. The answer is remembered briefly, apart from the sorting backoff, so a queued
     message is still asked as soon as the model is back."""
-    c = _cfg()
+    c = _cfg("sorting")
     if not configured(c):
         return False
     now = time.monotonic()
-    hit = _reach.get(_key())
+    hit = _reach.get(_mkey(c))
     if hit and hit["until"] > now:
         return hit["ok"]
     try:
@@ -697,7 +1024,7 @@ def _reachable() -> bool:
     except PrivateAIError as e:
         ok = False
         activity("offline", error=str(e))
-    _reach[_key()] = {"until": now + (REACH_SECONDS if ok else OFFLINE_BACKOFF), "ok": ok}
+    _reach[_mkey(c)] = {"until": now + (REACH_SECONDS if ok else OFFLINE_BACKOFF), "ok": ok}
     return ok
 
 
@@ -751,7 +1078,7 @@ def decide_before_delivery(message, body_text: str, headers: dict | None = None)
         return None
     t0 = time.monotonic()
     try:
-        wait = min(SYNC_WAIT, left, int(_cfg().get("timeout") or DEFAULT_TIMEOUT))
+        wait = min(SYNC_WAIT, left, int(_cfg("sorting").get("timeout") or DEFAULT_TIMEOUT))
         return classify(message, body_text, timeout=max(1, int(wait)))
     finally:
         _spend(time.monotonic() - t0)
@@ -942,21 +1269,34 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
 
 
-def record_use(kind: str, usage) -> None:
-    """Count one model call under ``kind``: its tokens always, its price when the model reports one
-    (which also adds it to today's and this month's spend, for budget())."""
+def record_use(kind: str, usage, c: dict | None = None) -> tuple[float | None, bool, float | None]:
+    """Count one model call under ``kind`` and the model ``c``: its tokens always, its price when the
+    model reports one or Kern can work one out (call_cost), which also adds it to today's and this
+    month's spend, for budget(). Returns call_cost's (cost, estimated, value)."""
     usage = usage if isinstance(usage, dict) else {}
-    tokens = int((_num(usage.get("prompt_tokens")) or 0) + (_num(usage.get("completion_tokens")) or 0))
-    add_cost(_num(usage.get("cost")), kind=kind if kind in KINDS else "other", tokens=tokens)
+    c = c or {}
+    pin, pout = int(_num(usage.get("prompt_tokens")) or 0), int(_num(usage.get("completion_tokens")) or 0)
+    try:
+        cost, estimated, value = call_cost(c, usage)
+    except Exception:  # noqa: BLE001 - pricing must never break mail
+        log.exception("could not price a private model call")
+        cost, estimated, value = _num(usage.get("cost")), False, None
+    add_cost(cost, kind=kind if kind in KINDS else "other", tokens=pin + pout, model=c.get("id") or "",
+             name=display_name(c) if c.get("base_url") else "", prompt=pin, completion=pout,
+             estimated=estimated, value=value)
+    return cost, estimated, value
 
 
-def add_cost(cost: float | None, *, kind: str = "other", tokens: int = 0) -> None:
-    """Add one call to this month's count for ``kind`` and, when it has a price, to the spend."""
+def add_cost(cost: float | None, *, kind: str = "other", tokens: int = 0, model: str = "", name: str = "",
+             prompt: int = 0, completion: int = 0, estimated: bool = False, value: float | None = None) -> None:
+    """Add one call to this month's count for ``kind`` (and for the model ``model``, by id, with its name
+    as it was, so a removed model still shows) and, when it has a price, to the spend. ``estimated`` says
+    the price was worked out from tokens; ``value`` is what a free call would have cost hosted."""
     today = _today()
 
     def change(led):
         day, month = today.isoformat(), today.strftime("%Y-%m")
-        if cost is not None:
+        if cost:  # a free (local) call costs 0.0: counted below, but it doesn't make the spend "priced"
             led["days"][day] = round(led["days"].get(day, 0.0) + cost, 8)
             led["months"][month] = round(led["months"].get(month, 0.0) + cost, 8)
             led["priced"] = True
@@ -968,8 +1308,41 @@ def add_cost(cost: float | None, *, kind: str = "other", tokens: int = 0) -> Non
         k["cost"] = round(k["cost"] + (cost or 0.0), 8)
         kinds[month] = {**(kinds.get(month) or {}), kind: k}
         led["kinds"] = dict(sorted(kinds.items())[-LEDGER_MONTHS:])
+        if model:
+            mods = led.get("models") if isinstance(led.get("models"), dict) else {}
+            mm = dict(mods.get(month) or {})
+            e = {"name": "", "calls": 0, "prompt": 0, "completion": 0, "cost": 0.0, "estimated": 0.0, "value": 0.0,
+                 "unpriced": 0, "kinds": {}, **(mm.get(model) or {})}
+            e["name"] = name or e["name"]
+            e["calls"] += 1
+            e["prompt"] += prompt
+            e["completion"] += completion
+            e["cost"] = round(e["cost"] + (cost or 0.0), 8)
+            if estimated and cost:
+                e["estimated"] = round(e["estimated"] + cost, 8)
+            if value:
+                e["value"] = round(e["value"] + value, 8)
+            if cost is None:
+                e["unpriced"] += 1
+            e["kinds"] = {**e["kinds"], kind: round(e["kinds"].get(kind, 0.0) + (cost or 0.0), 8)}
+            mm[model] = e
+            mods[month] = mm
+            led["models"] = dict(sorted(mods.items())[-LEDGER_MONTHS:])
+        daily = led.get("daily") if isinstance(led.get("daily"), dict) else {}
+        d = {"calls": 0, "tokens": 0, "estimated": 0.0, "value": 0.0, "kinds": {}, "models": {}, **(daily.get(day) or {})}
+        d["calls"] += 1
+        d["tokens"] += tokens
+        if estimated and cost:
+            d["estimated"] = round(d["estimated"] + cost, 8)
+        if value:
+            d["value"] = round(d["value"] + value, 8)
+        d["kinds"] = {**d["kinds"], kind: round(d["kinds"].get(kind, 0.0) + (cost or 0.0), 8)}
+        if model:
+            d["models"] = {**d["models"], model: round(d["models"].get(model, 0.0) + (cost or 0.0), 8)}
+        daily[day] = d
         cut = (today - timedelta(days=LEDGER_DAYS)).isoformat()
-        led["days"] = {d: v for d, v in led["days"].items() if d >= cut}
+        led["daily"] = {x: v for x, v in daily.items() if x >= cut}
+        led["days"] = {x: v for x, v in led["days"].items() if x >= cut}
         led["months"] = dict(sorted(led["months"].items())[-LEDGER_MONTHS:])
 
     try:
@@ -977,6 +1350,61 @@ def add_cost(cost: float | None, *, kind: str = "other", tokens: int = 0) -> Non
     except Exception:  # noqa: BLE001 - counting must never break mail
         log.exception("could not record the private model's cost")
     _budget_cache.pop(_key(), None)
+
+
+SPEND_DAYS = 30
+SPEND_MONTHS = 12
+
+
+def spending() -> dict:
+    """Everything Settings shows about where the money went: this month in total (reported by providers
+    vs estimated from tokens, and what free local calls would have cost hosted), this month by model and
+    by use, every day of the last SPEND_DAYS, and the last SPEND_MONTHS months."""
+    today = _today()
+    month = today.strftime("%Y-%m")
+    try:
+        led = _read_ledger()
+    except Exception:  # noqa: BLE001
+        led = {"days": {}, "months": {}}
+    names = {m["id"]: display_name(_merge({}, m)) for m in _models()}
+    mods = led.get("models") if isinstance(led.get("models"), dict) else {}
+    by_model = []
+    for mid, e in (mods.get(month) or {}).items():
+        if not isinstance(e, dict):
+            continue
+        calls = int(e.get("calls") or 0)
+        cost = round(float(e.get("cost") or 0.0), 6)
+        by_model.append({"id": mid, "name": names.get(mid) or e.get("name") or "Removed model", "removed": mid not in names,
+                         "calls": calls, "prompt": int(e.get("prompt") or 0), "completion": int(e.get("completion") or 0),
+                         "cost": cost, "estimated": round(float(e.get("estimated") or 0.0), 6),
+                         "value": round(float(e.get("value") or 0.0), 6), "unpriced": int(e.get("unpriced") or 0),
+                         "perCall": round(cost / calls, 6) if calls else None,
+                         "kinds": {k: round(float(v), 6) for k, v in (e.get("kinds") or {}).items()}})
+    by_model.sort(key=lambda e: (-e["cost"], -e["calls"]))
+    daily = led.get("daily") if isinstance(led.get("daily"), dict) else {}
+    days = []
+    for i in range(SPEND_DAYS - 1, -1, -1):
+        day = (today - timedelta(days=i)).isoformat()
+        d = daily.get(day) or {}
+        days.append({"day": day, "cost": round(float(led["days"].get(day, 0.0)), 6), "calls": int(d.get("calls") or 0),
+                     "tokens": int(d.get("tokens") or 0), "estimated": round(float(d.get("estimated") or 0.0), 6),
+                     "kinds": {k: round(float(v), 6) for k, v in (d.get("kinds") or {}).items() if v},
+                     "models": {k: round(float(v), 6) for k, v in (d.get("models") or {}).items() if v}})
+    months = []
+    for m, cost in sorted(led["months"].items())[-SPEND_MONTHS:]:
+        per = {mid: round(float((e or {}).get("cost") or 0.0), 6) for mid, e in (mods.get(m) or {}).items()}
+        months.append({"month": m, "cost": round(float(cost), 6), "models": {k: v for k, v in per.items() if v}})
+    total = round(float(led["months"].get(month, 0.0)), 6)
+    estimated = round(sum(e["estimated"] for e in by_model), 6)
+    kinds = ((led.get("kinds") or {}).get(month) or {}) if isinstance(led.get("kinds"), dict) else {}
+    return {
+        "month": month, "total": total, "estimated": estimated, "reported": round(max(0.0, total - estimated), 6),
+        "value": round(sum(e["value"] for e in by_model), 6),
+        "calls": sum(int((v or {}).get("calls") or 0) for v in kinds.values()),
+        "tokens": sum(int((v or {}).get("tokens") or 0) for v in kinds.values()),
+        "byModel": by_model, "byUse": usage_parts(), "days": days, "months": months,
+        "models": {mid: names.get(mid) or "" for mid in names},
+    }
 
 
 def usage_parts() -> list[dict]:

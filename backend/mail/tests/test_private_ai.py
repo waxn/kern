@@ -652,3 +652,173 @@ def test_local_model_calls_are_counted_without_a_price(api, on, monkeypatch):
     parts = {p["kind"]: p for p in private_ai.usage_parts()}
     assert parts["sorting"]["calls"] == 1 and parts["sorting"]["tokens"] == 37 and parts["sorting"]["cost"] == 0
     assert private_ai.budget()["priced"] is False and private_ai.budget()["month"] == 0
+
+
+# --- several private models -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def wire(monkeypatch):
+    """Every call goes to a fake server that answers by address; records (base_url, kind of request)."""
+    seen = []
+
+    def send(c, path, payload, timeout):
+        seen.append((c["base_url"], path))
+        if path != "/chat/completions":
+            return {"data": [{"id": "m"}]}
+        return {"choices": [{"message": {"content": "VERDICT: inbox\nREASON: fine"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 500}}
+
+    monkeypatch.undo()
+    monkeypatch.setattr(private_ai, "_send", send)
+    return seen
+
+
+def add(api, **form):
+    r = api.post("/api/private-ai", {"saveModel": form})
+    assert r.status_code == 200, r.content
+    return r.json()
+
+
+def test_an_older_single_model_becomes_the_first_of_the_list(api):
+    from mail.models import Preferences
+
+    row, _ = Preferences.objects.get_or_create(pk=1, defaults={"data": {}})
+    row.data = {**(row.data or {}), "private_ai": {"base_url": "http://pc.lan:1234/v1", "model": "qwen", "sort_mail": True,
+                                                    "monthly_limit": 3.0}}
+    row.save()
+    d = api.get("/api/private-ai").json()
+    assert [m["id"] for m in d["items"]] == [private_ai.LEGACY_ID] and d["items"][0]["model"] == "qwen"
+    assert d["roles"] == {"sorting": "main", "chat": "main", "questions": "", "recap": "main", "intelligence": ""}
+    assert d["baseUrl"] == "http://pc.lan:1234/v1" and d["monthlyLimit"] == 3.0
+    # The first save moves it into the list and keeps every use it had.
+    d = api.post("/api/private-ai", {"guidance": "x.example is junk"}).json()
+    stored = Preferences.objects.get(pk=1).data["private_ai"]
+    assert "base_url" not in stored and stored["models"][0]["model"] == "qwen" and stored["roles"]["chat"] == "main"
+    assert d["guidance"] == "x.example is junk" and d["items"][0]["roles"] == ["sorting", "chat", "recap"]
+
+
+def test_each_use_goes_to_the_model_chosen_for_it(api, wire):
+    a = add(api, name="Desk PC", baseUrl="http://192.168.1.20:1234/v1", model="qwen3.8-27b")["items"][0]["id"]
+    b = add(api, name="Cloud", baseUrl="https://api.example.com/v1", model="big",
+            price={"mode": "manual", "in": 2, "out": 10})["items"][1]["id"]
+    d = api.post("/api/private-ai", {"roles": {"chat": b, "recap": b, "intelligence": b}}).json()
+    assert d["roles"] == {"sorting": a, "chat": b, "questions": "", "recap": b, "intelligence": b}
+    wire.clear()
+    ask()
+    private_ai.complete("s", "p", kind="recap")
+    private_ai.complete("s", "p", kind="chat")
+    assert [u for u, p in wire if p == "/chat/completions"] == [
+        "http://192.168.1.20:1234/v1", "https://api.example.com/v1", "https://api.example.com/v1"]
+    assert private_ai._cfg("chat")["name"] == "Cloud"
+    # A use can't be left without a model, and only listed models can be chosen.
+    assert api.post("/api/private-ai", {"roles": {"sorting": ""}}).status_code == 400
+    assert api.post("/api/private-ai", {"roles": {"chat": "nope"}}).status_code == 400
+    # Removing a model hands its uses back to the first one.
+    d = api.post("/api/private-ai", {"removeModel": b}).json()
+    assert d["roles"] == {"sorting": a, "chat": a, "questions": "", "recap": a, "intelligence": ""}
+
+
+def test_one_model_being_off_never_holds_up_another(api, monkeypatch):
+    a = add(api, baseUrl="http://192.168.1.20:1234/v1", model="qwen")["items"][0]["id"]
+    b = add(api, baseUrl="http://192.168.1.30:1234/v1", model="other")["items"][1]["id"]
+    private_ai._state.clear()
+
+    def send(c, path, payload, timeout):
+        if c["id"] == b:
+            raise private_ai.PrivateAIError("off")
+        return {"choices": [{"message": {"content": "junk"}}], "usage": {}}
+
+    monkeypatch.setattr(private_ai, "_request", lambda c, path, payload, timeout, kind="other", on_text=None: send(c, path, payload, timeout))
+    assert private_ai.test_sample(b)["ok"] is False  # testing the other model fails...
+    assert private_ai._skip_until(private_ai._cfg(model_id=b)) > 0
+    assert private_ai._skip_until() == 0  # ...and sorting goes on
+    assert ask()[0] == "junk"
+    assert private_ai.test_sample(a)["ok"] is True
+
+
+def test_estimated_prices_count_toward_the_month_by_model_and_use(api, wire):
+    a = add(api, name="Cloud", baseUrl="https://api.example.com/v1", model="big",
+            price={"mode": "manual", "in": 2, "out": 10})["items"][0]["id"]
+    ask()
+    ask()
+    private_ai.complete("s", "p", kind="chat")
+    one = (1000 * 2 + 500 * 10) / 1e6
+    b = private_ai.budget()
+    assert b["priced"] and b["month"] == pytest.approx(3 * one)
+    s = api.get("/api/private-ai").json()["spending"]
+    m = s["byModel"][0]
+    assert (m["id"], m["name"], m["calls"], m["prompt"], m["completion"]) == (a, "Cloud", 3, 3000, 1500)
+    assert m["cost"] == pytest.approx(3 * one) and m["estimated"] == pytest.approx(3 * one)
+    assert m["kinds"]["sorting"] == pytest.approx(2 * one) and m["kinds"]["chat"] == pytest.approx(one)
+    assert s["total"] == pytest.approx(3 * one) and s["reported"] == pytest.approx(0)
+    assert s["days"][-1]["cost"] == pytest.approx(3 * one) and s["days"][-1]["models"][a] == pytest.approx(3 * one)
+    assert len(s["days"]) == private_ai.SPEND_DAYS and s["months"][-1]["models"][a] == pytest.approx(3 * one)
+    assert recent_entry()["costEstimated"] is True
+    # A limit counts estimates too.
+    api.post("/api/private-ai", {"monthlyLimit": 0.01})
+    assert private_ai.budget()["level"] == "stopped"
+
+
+def recent_entry():
+    return next(e for e in private_ai.recent() if e.get("cost") is not None)
+
+
+def test_a_reported_price_beats_the_estimate(api, priced):
+    api.post("/api/private-ai", {"saveModel": {"baseUrl": "https://openrouter.ai/api/v1", "model": "m",
+                                               "price": {"mode": "manual", "in": 100, "out": 100}}})
+    ask()
+    s = private_ai.spending()
+    assert s["total"] == pytest.approx(0.25) and s["estimated"] == 0 and s["reported"] == pytest.approx(0.25)
+
+
+def test_a_local_model_is_free_and_shows_what_it_saved(api, wire):
+    from mail import model_prices
+
+    model_prices._catalog.update(at=__import__("time").monotonic(), items=[
+        {"id": "qwen/qwen3.8-27b", "name": "Qwen3.8 27B", "hf": "", "in": 0.5, "out": 2.0}])
+    try:
+        d = add(api, baseUrl="http://192.168.1.20:1234/v1", model="qwen3.8:27b")
+    finally:
+        model_prices._catalog.update(at=0.0, items=None)
+    eff = d["items"][0]["price"]["effective"]
+    assert (eff["kind"], eff["in"], eff["ref"]) == ("local", 0.0, "qwen/qwen3.8-27b")
+    assert d["items"][0]["local"] is True
+    ask()
+    s = private_ai.spending()
+    assert s["total"] == 0 and s["value"] == pytest.approx((1000 * 0.5 + 500 * 2.0) / 1e6)
+    assert not private_ai.budget()["priced"]
+
+
+def test_prices_found_for_names_as_local_servers_spell_them():
+    from mail import model_prices as mp
+
+    items = [{"id": "qwen/qwen3.8-27b", "name": "", "hf": "Qwen/Qwen3.8-27B", "in": 0.1, "out": 1.0},
+             {"id": "qwen/qwen3.8-27b:free", "name": "", "hf": "", "in": 0.0, "out": 0.0},
+             {"id": "meta-llama/llama-3.3-70b-instruct", "name": "", "hf": "", "in": 0.2, "out": 0.6},
+             {"id": "openai/gpt-oss-20b", "name": "", "hf": "", "in": 0.03, "out": 0.13}]
+    for name in ("qwen3.8:27b", "lmstudio-community/Qwen3.8-27B-GGUF", "Qwen3.8-27B-Q4_K_M.gguf", "qwen3.8-27b@q4_k_m",
+                 "qwen/qwen3.8-27b"):
+        assert mp.match(name, items)["id"] == "qwen/qwen3.8-27b", name
+    assert mp.match("llama3.3:70b", items)["id"] == "meta-llama/llama-3.3-70b-instruct"
+    assert mp.match("gpt-oss:20b", items)["id"] == "openai/gpt-oss-20b"
+    assert mp.match("something-else", items) is None
+    assert mp.is_local("http://192.168.1.20:1234/v1") and mp.is_local("http://host.docker.internal:11434/v1")
+    assert mp.is_local("http://pc.lan:1234") and not mp.is_local("https://api.together.xyz/v1")
+    listed = mp.endpoint_prices({"data": [{"id": "a", "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
+                                          {"id": "b", "pricing": {"input": 0.5, "output": 1.5}},
+                                          {"id": "c", "metadata": {"pricing": {"input_tokens": 0.2, "output_tokens": 0.4}}},
+                                          {"id": "auto", "pricing": {"prompt": "-1", "completion": "-1"}}]})
+    assert listed == {"a": (1.0, 2.0), "b": (0.5, 1.5), "c": (0.2, 0.4)}
+    assert mp.lookup("https://api.together.xyz/v1", "b", listed)["kind"] == "endpoint"
+    assert mp.lookup("https://api.example.com/v1", "qwen3.8:27b", {}, items)["kind"] == "catalog"
+    assert mp.lookup("https://api.example.com/v1", "mystery", {}, items)["kind"] == "unknown"
+    assert mp.lookup("https://openrouter.ai/api/v1", "qwen/qwen3.8-27b", {}, items)["kind"] == "openrouter"
+
+
+def test_bad_prices_and_too_many_models_are_refused(api, wire, monkeypatch):
+    r = api.post("/api/private-ai", {"saveModel": {"baseUrl": "http://pc.lan:1/v1", "price": {"mode": "manual", "in": "x", "out": 1}}})
+    assert r.status_code == 400
+    monkeypatch.setattr(private_ai, "MAX_MODELS", 1)
+    add(api, baseUrl="http://pc.lan:1/v1")
+    assert api.post("/api/private-ai", {"saveModel": {"baseUrl": "http://pc.lan:2/v1"}}).status_code == 400

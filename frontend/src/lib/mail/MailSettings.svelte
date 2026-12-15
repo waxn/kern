@@ -10,6 +10,7 @@
   import { loadMailStatus, mailStatus } from './status.svelte.js';
   import { account as prefsSrv, dropMailCache, loadAccountPrefs, prefs, saveAccountPrefs, savePrefs } from './state.svelte.js';
   import { loadTemplates, templates } from './templates.svelte.js';
+  import PrivateModels from './PrivateModels.svelte';
 
   const PROVIDERS = [
     { id: 'purelymail', name: 'Purelymail', imap_host: 'imap.purelymail.com', imap_port: 993, smtp_host: 'smtp.purelymail.com', smtp_port: 465, smtp_security: 'ssl', authserv_id: 'purelymail.com' },
@@ -62,7 +63,6 @@
     try {
       [trusted, rules, failed, idents] = await Promise.all([api.get('/trusted-senders'), api.get('/risk/rules'), api.get('/ops/failed'),
         api.get('/identities')]);
-      loadPrivate(); // not awaited: an off PC takes a few seconds to say so
       loadFace();
     } catch {
       /* not connected yet */
@@ -160,77 +160,6 @@
     } catch (err) {
       gravatar = { error: err.message };
     }
-  }
-
-  // The private model (mail/private_ai.py): an endpoint on your own machine, apart from Intelligence.
-  let priv = $state(null);
-  let privForm = $state({ baseUrl: '', model: '', timeout: 300, maxTokens: 10000, guidance: '', key: '' });
-  let privBusy = $state(false);
-  let privMsg = $state(null);
-  let limitInput = $state('');
-  function privFill(d) {
-    priv = d;
-    limitInput = d.monthlyLimit != null ? String(d.monthlyLimit) : '';
-    privForm = { baseUrl: d.baseUrl, model: d.model, timeout: d.timeout, maxTokens: d.maxTokens, guidance: d.guidance, key: '' };
-  }
-  const money = (n) => '$' + Number(n).toFixed(2);
-  const pct = (r) => Math.round((r || 0) * 100);
-  const resetDay = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
-  const usd = (n) => (n < 0.01 && n > 0 ? '<$0.01' : '$' + n.toFixed(n < 1 ? 3 : 2));
-  async function loadPrivate() {
-    try {
-      privFill(await api.get('/private-ai'));
-    } catch {
-      /* leave the section out */
-    }
-  }
-  async function savePrivate(extra = {}) {
-    privBusy = true;
-    privMsg = null;
-    try {
-      const { key, ...rest } = privForm;
-      privFill(await api.post('/private-ai', { ...rest, ...(key ? { key } : {}), ...extra }));
-    } catch (e) {
-      privMsg = { ok: false, text: e.message };
-    } finally {
-      privBusy = false;
-    }
-  }
-  // Only the listed rule changes: the form's unsaved text is left alone.
-  async function forgetLearned(line) {
-    try {
-      const r = await api.post('/private-ai', { forgetLearned: line });
-      priv = { ...priv, learned: r.learned };
-    } catch (e) {
-      privMsg = { ok: false, text: e.message };
-    }
-  }
-  let privTest = $state(null); // result of the sample-email test
-  async function testPrivate() {
-    privBusy = true;
-    privTest = null;
-    try {
-      const r = await api.post('/private-ai/test');
-      privTest = r;
-      if (r.settings) priv = { ...priv, activity: r.settings.activity };
-    } catch (e) {
-      privTest = { ok: false, error: e.message };
-    } finally {
-      privBusy = false;
-    }
-  }
-  async function sendRecap() {
-    try {
-      await api.post('/private-ai/recap');
-      ui.toast('Writing your recap. It lands in the Inbox when the private model has read the week; see Recent activity if it never does.');
-    } catch (e) {
-      ui.toast(e.message);
-    }
-  }
-  const ACT = { recap: 'Weekly recap', recap_failed: 'Recap failed', junk: 'Junk', inbox: 'Inbox', unclear: 'No clear answer', offline: 'Offline', skipped: 'Skipped', feedback: 'Your feedback', saved: 'Saved a call', saving: 'Saving mode', limit: 'Limit reached' };
-  function actTime(iso) {
-    const d = new Date(iso);
-    return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   }
 
   function pick(p) {
@@ -473,155 +402,7 @@
       </div>
     </div>
 
-    <div class="section-title" id="private">Private model</div>
-    <div class="group">
-      <div class="item col pa">
-        <div><b>Your own AI endpoint</b><span>An OpenAI-compatible server you run yourself, such as LM Studio, Ollama or llama.cpp. It is kept apart from
-          Intelligence: mail is only ever shown to this one, never to a hosted model. Plain http:// works, and Kern waits a good while for
-          an answer. If it's switched off, nothing happens and mail is sorted the normal way. Kern runs on a server, so “localhost” means
-          that server: use your PC's address on the network (in Docker, host.docker.internal also reaches the machine it runs on). Everything here takes effect on the next email, with no restart; only updating Kern itself needs the backend and mail worker restarted.</span></div>
-        <div class="row">
-          <input class="input wide" bind:value={privForm.baseUrl} placeholder="http://192.168.1.20:1234/v1" aria-label="Private model address" />
-          {#if priv?.configured}
-            {#if priv.online}<span class="test good" aria-live="polite"><CircleCheck size={13} /> Online</span>
-            {:else if priv.online === false}<span class="test bad" aria-live="polite" title={priv.offlineReason || ''}><CircleAlert size={13} /> Offline</span>{/if}
-          {/if}
-        </div>
-        <div class="row">
-          <input class="input wide" bind:value={privForm.model} list="priv-models" placeholder="Model (empty: whichever is loaded)" aria-label="Private model name" />
-          <input class="input" type="password" bind:value={privForm.key} autocomplete="off" style="width:170px"
-                 placeholder={priv?.hasKey ? 'Key saved' : 'API key (optional)'} aria-label="Private model API key" />
-        </div>
-        <datalist id="priv-models">{#each priv?.models || [] as m (m)}<option value={m}></option>{/each}</datalist>
-        <div class="row lim"><span class="faint">Wait up to</span><input class="input port" type="number" min="10" max="900" bind:value={privForm.timeout} aria-label="Seconds to wait for an answer" /><span class="faint">seconds for an answer</span>
-        </div>
-        <div class="row lim"><span class="faint">Let it write up to</span><input class="input port" style="width:90px" type="number" min="200" max="200000" bind:value={privForm.maxTokens} aria-label="Most tokens it may write" /><span class="faint">tokens per email (thinking models use thousands before answering)</span>
-        </div>
-        <textarea class="input" rows="4" maxlength="6000" bind:value={privForm.guidance} placeholder="Your own sorting rules, one per line, optional. e.g. “Anything from pentel.com is junk.” “Mail from myschool.edu is always inbox.”" aria-label="Your own sorting rules"></textarea>
-        <p class="hint">One rule per line, each naming a sender's address or domain. The model is shown only the lines that name
-          the sender of the email it is sorting (its address, or its domain), so a line that names no address or domain is never
-          used. Feedback you give on a single email is kept apart, under “Learned from your feedback”.</p>
-        {#if priv?.learned?.length}
-          <div class="learned">
-            <span class="faint small-label">Learned from your feedback ({priv.learned.length})</span>
-            <ul>
-              {#each priv.learned as line (line)}
-                <li><span>{line.replace(/^- /, '')}</span><button class="btn ghost" onclick={() => forgetLearned(line)}>Remove</button></li>
-              {/each}
-            </ul>
-          </div>
-        {/if}
-        <div class="row lim">
-          <button class="btn primary" disabled={privBusy || !privForm.baseUrl} onclick={() => savePrivate()}>{privBusy ? 'Checking…' : 'Save'}</button>
-          {#if priv?.configured}<button class="btn" disabled={privBusy} onclick={testPrivate} title="Sort a made-up promotional email now">{privBusy ? 'Working…' : 'Test with a sample ad'}</button>{/if}
-          {#if priv?.configured}<button class="btn ghost" disabled={privBusy} onclick={() => { privForm.baseUrl = ''; privForm.key = ''; savePrivate({ baseUrl: '', key: '' }); }}>Remove</button>{/if}</div>
-        {#if privMsg}<span class="test bad"><CircleAlert size={13} /> {privMsg.text}</span>{/if}
-        {#if priv?.online === false && priv.offlineReason}<span class="faint small">{priv.offlineReason}</span>{/if}
-        {#if privTest}
-          <span class="test" class:good={privTest.ok && privTest.verdict === 'junk'} class:bad={!privTest.ok}>
-            {#if privTest.ok}{#if privTest.verdict === 'junk'}<CircleCheck size={13} />{:else}<CircleAlert size={13} />{/if}
-              {`Answered ${ACT[privTest.verdict] || privTest.verdict}` + (privTest.entry?.secs ? ` in ${privTest.entry.secs} s` : '') + (privTest.entry?.tokens ? ` (${privTest.entry.tokens.toLocaleString()} tokens)` : '') + `: ${privTest.reason}`}
-            {:else}<CircleAlert size={13} /> {privTest.error}{/if}</span>
-        {/if}
-      </div>
-      {#if priv?.configured}
-        <div class="item"><div><b>Sort incoming mail</b><span>New mail is shown to the private model, which decides Inbox or Junk. People you've written to are never judged.</span></div>
-          <input type="checkbox" checked={priv.sortMail} onchange={(e) => savePrivate({ sortMail: e.currentTarget.checked })} /></div>
-        <div class="item"><div><b>Weekly recap</b><span>Every Monday morning an email lands in your Inbox: what the week's mail was about, what may need you, and the few Junk mails worth a glance. Written by the private model; nothing leaves your machine.</span></div>
-          <div class="row"><button class="btn" onclick={sendRecap} title="Write this week's recap now">Send one now</button>
-            <input type="checkbox" checked={priv.weeklyRecap} onchange={(e) => savePrivate({ weeklyRecap: e.currentTarget.checked })} /></div></div>
-        {#if priv.provider === 'openrouter' || priv.spend?.calls || priv.budget?.priced || priv.usage?.length}
-          {@const b = priv.budget}
-          <div class="item col usage">
-            <div><b>Usage{priv.provider === 'openrouter' ? ' on OpenRouter' : ''}</b>
-              <span>{priv.spend?.calls ? `Kern has asked the model ${priv.spend.calls.toLocaleString()} time${priv.spend.calls === 1 ? '' : 's'} recently: ${(priv.spend.promptTokens + priv.spend.tokens).toLocaleString()} tokens${priv.spend.cost != null ? `, ${usd(priv.spend.cost)}` : ''}.` : priv.usage?.length ? '' : 'Nothing asked yet.'}</span></div>
-            {#if b?.priced}
-              <span class="faint small-label">What Kern spent, and the estimates from its average day over the last 30 days</span>
-              <div class="spends">
-                <div class="spend"><em>{usd(b.month)}</em><span>This month</span></div>
-                <div class="spend" title="This month so far, plus the daily average for the days left"><em>{usd(b.projected)}</em><span>By month’s end</span></div>
-                <div class="spend" title="The daily average of the last 30 days × 365 ÷ 12"><em>≈ {usd(b.estMonth)}</em><span>Per month</span></div>
-                <div class="spend" title="The daily average of the last 30 days × 365"><em>≈ {usd(b.estYear)}</em><span>Per year</span></div>
-              </div>
-            {/if}
-            {#if priv.usage?.length}
-              {@const total = priv.usage.reduce((n, p) => n + (p.cost || 0), 0)}
-              <span class="faint small-label">This month by use</span>
-              <table class="uses">
-                <thead><tr><th>Use</th><th class="num">Calls</th><th class="num">Tokens</th>{#if b?.priced}<th class="num">Spent</th><th></th>{/if}</tr></thead>
-                <tbody>
-                  {#each priv.usage as p (p.kind)}
-                    <tr>
-                      <td>{p.label}</td>
-                      <td class="num">{p.calls != null ? p.calls.toLocaleString() : '—'}</td>
-                      <td class="num">{p.tokens != null ? p.tokens.toLocaleString() : '—'}</td>
-                      {#if b?.priced}
-                        <td class="num">{p.cost ? usd(p.cost) : '$0'}</td>
-                        <td class="share"><span class="bar" style="width:{total ? Math.round((p.cost / total) * 100) : 0}%"></span></td>
-                      {/if}
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            {/if}
-            {#if priv.account}
-              <span class="faint small-label">This key on OpenRouter (everything it was used for)</span>
-              <div class="spends">
-                {#each [['Today', priv.account.today], ['This week', priv.account.week], ['This month', priv.account.month], ['All time', priv.account.usage]] as [k, v] (k)}
-                  {#if v != null}<div class="spend"><em>{usd(v)}</em><span>{k}</span></div>{/if}
-                {/each}
-                {#if priv.account.remaining != null}<div class="spend"><em>{usd(priv.account.remaining)}</em><span>{priv.account.limit != null ? `left of ${usd(priv.account.limit)}` : 'left'}</span></div>{/if}
-              </div>
-            {:else if priv.provider === 'openrouter'}
-              <span class="faint small">OpenRouter did not answer for the key's balance. Check the key.</span>
-            {/if}
-          </div>
-        {/if}
-        {#if priv.budget}
-          {@const b = priv.budget}
-          <div class="item col budget">
-            <div><b>Monthly limit</b><span>The most Kern may spend on the private model in a calendar month. Up to {pct(b.saveAt)}% of it nothing
-              changes. From there the built-in filter sorts a growing share of new mail instead of the model: almost none at {pct(b.saveAt)}%,
-              about half halfway to the limit, nearly all just before it (never mail that looks risky, nor a sender you have a rule about). At the limit Kern stops using the private model until the 1st: the built-in filter
-              sorts everything, and chat and the weekly recap pause. This is Kern's own limit, apart from any limit on an OpenRouter key.</span></div>
-            {#if !b.priced}<span class="faint small">Your model hasn't reported a price for anything yet (a model on your own PC costs nothing), so a limit can't be reached.</span>{/if}
-            <div class="row lim">
-              <span class="faint">$</span><input class="input port" style="width:90px" type="number" min="0.01" step="0.01" bind:value={limitInput} placeholder="No limit" aria-label="Monthly limit in dollars" />
-              <span class="faint">a month</span>
-              <button class="btn" disabled={privBusy || String(limitInput ?? '') === String(priv.monthlyLimit ?? '')} onclick={() => savePrivate({ monthlyLimit: limitInput === '' || limitInput == null ? null : limitInput })}>Save limit</button>
-              {#if priv.monthlyLimit != null}<button class="btn ghost" disabled={privBusy} onclick={() => savePrivate({ monthlyLimit: null })}>No limit</button>{/if}
-            </div>
-            {#if b.limit}
-              <div class="meter" class:warn={b.level === 'saving'} class:over={b.level === 'stopped'} role="meter" aria-valuemin="0" aria-valuemax={b.limit} aria-valuenow={b.month} aria-label="Spent this month">
-                <i style="width:{Math.min(100, pct(b.ratio))}%"></i><s style="left:{pct(b.saveAt)}%" title="Saving starts here"></s>
-              </div>
-              <span class="small budget-state {b.level}">
-                {#if b.level === 'stopped'}<CircleAlert size={13} /> Limit reached: {usd(b.month)} of {money(b.limit)}. Kern isn't using the private model until {resetDay(b.resets)}; raise the limit to turn it back on now.
-                {:else if b.level === 'saving'}<CircleAlert size={13} /> Saving: {usd(b.month)} of {money(b.limit)} used ({pct(b.ratio)}%). The built-in filter now sorts about {Math.round((b.pressure || 0) * 100)}% of new mail instead of the model.
-                {:else}{usd(b.month)} of {money(b.limit)} used this month ({pct(b.ratio)}%). Saving starts at {money(b.limit * b.saveAt)}.{#if b.projected > b.limit}{' '}At this pace it reaches the limit before the month ends.{/if}{/if}
-              </span>
-            {/if}
-          </div>
-        {/if}
-        <details class="item col act">
-          <summary><b>Recent activity</b><span>{priv.activity?.length ? `What the private model did with the last ${priv.activity.length === 1 ? 'email' : priv.activity.length + ' emails'} it saw.` : 'Nothing yet. New mail shows up here as it arrives.'}</span></summary>
-          {#if priv.activity?.length}
-            <ul class="list actlist">
-              {#each priv.activity as a, i (a.at + i)}
-                <li>
-                  <span class="faint when">{actTime(a.at)}</span>
-                  <span class="ev ev-{a.event}">{ACT[a.event] || a.event}</span>
-                  <span class="what"><b class="inline">{a.test ? 'Test: ' : ''}{a.subject || '(no subject)'}</b> <span class="faint">{a.from}</span>
-                    {#if a.reason || a.error}<br /><span class="faint">{a.reason || a.error}</span>{/if}
-                    {#if a.secs != null}<br /><span class="faint small">{[`${a.secs} s`, a.tokens ? `${a.tokens.toLocaleString()} tokens` + (a.thinking ? ` (${a.thinking.toLocaleString()} thinking)` : '') : '', a.cost != null ? usd(a.cost) : '', a.finish && a.finish !== 'stop' ? `stopped: ${a.finish}` : '', a.model || ''].filter(Boolean).join(' · ')}</span>{/if}</span>
-                </li>
-              {/each}
-            </ul>
-            <button class="btn ghost small" onclick={loadPrivate}>Refresh</button>
-          {/if}
-        </details>
-      {/if}
-    </div>
+    <PrivateModels />
   {/if}
 
   {#if prefsSrv.loaded}
@@ -726,25 +507,6 @@
   .group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
   .item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
   .item.col { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
-  .spends { display: flex; flex-wrap: wrap; gap: 8px; }
-  .uses { width: 100%; max-width: 520px; border-collapse: collapse; font-size: 12.5px; }
-  .uses th { text-align: left; font-weight: 550; color: var(--text-3); padding: 4px 8px 4px 0; border-bottom: 1px solid var(--border); }
-  .uses td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--border); }
-  .uses tr:last-child td { border-bottom: 0; }
-  .uses .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .uses .share { width: 30%; }
-  .uses .bar { display: block; height: 6px; min-width: 2px; border-radius: 3px; background: var(--accent); opacity: .75; }
-  .spend { min-width: 92px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2, var(--bg-side)); }
-  .spend em { display: block; font-style: normal; font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
-  .spend span { font-size: 11.5px; }
-  .meter { position: relative; height: 8px; border-radius: 99px; background: var(--bg-sunken); overflow: hidden; }
-  .meter i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--c-green); }
-  .meter.warn i { background: var(--c-orange); }
-  .meter.over i { background: var(--danger); }
-  .meter s { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-3); opacity: .6; }
-  .budget-state { display: flex !important; align-items: center; gap: 6px; }
-  .budget-state.saving { color: var(--c-orange) !important; }
-  .budget-state.stopped { color: var(--danger) !important; }
   .item:first-child { border-top: 0; }
   .item > div:first-child { flex: 1; min-width: 220px; }
   .item b { display: block; font-weight: 550; }
@@ -772,27 +534,7 @@
   .grav img { border-radius: 50%; }
   .grav.ok { color: var(--c-green) !important; }
   .grav.bad { color: var(--danger) !important; }
-  .learned { display: flex; flex-direction: column; gap: 6px; }
   .small-label { font-size: 12px; }
-  .learned ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .learned li { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text-2); line-height: 1.45; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-  .learned li span { min-width: 0; overflow-wrap: anywhere; }
-  .learned li .btn { flex: none; font-size: 12px; padding: 0 8px; height: 26px; }
-  .pa > .row { width: 100%; }
-  .act summary { cursor: pointer; display: grid; gap: 2px; }
-  .actlist { margin-top: 8px; gap: 8px; }
-  .actlist li { align-items: flex-start; gap: 10px; }
-  .act .actlist li { display: flex; justify-content: flex-start; align-items: flex-start; }
-  .act .actlist li > :first-child { flex: none; }
-  .act .actlist .what { flex: 1; text-align: left; }
-  .act .actlist b.inline { display: inline; }
-  .actlist .when { flex: none; width: 64px; font-size: 12px; }
-  .actlist .what { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
-  .act .ev { flex: none; font-size: 11.5px; padding: 1px 7px; border-radius: 99px; background: var(--bg-sunken); color: var(--text-2); }
-  .act .ev-junk { color: var(--danger); }
-  .act .ev-inbox { color: var(--c-green); }
-  .act .ev-offline, .act .ev-unclear, .act .ev-saving, .act .ev-saved { color: var(--c-amber, var(--text-2)); }
-  .act .ev-limit { color: var(--danger); }
   .test { display: inline-flex !important; align-items: center; gap: 5px; }
   .test.good { color: var(--c-green) !important; }
   .test.bad { color: var(--danger) !important; }
@@ -809,7 +551,6 @@
   .rules td span { display: block; }
   .rules td.w { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 12px; color: var(--text-2); }
   .rules tr.off { opacity: 0.55; }
-  .small { font-size: 12px; width: 100%; }
   .identform { display: grid; gap: 8px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius); }
   .inline { display: inline !important; }
 </style>

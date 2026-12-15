@@ -184,8 +184,8 @@
     if (m.at) out.push({ text: stamp(m.at), title: new Date(m.at).toLocaleString() });
     if (m.seconds != null) out.push({ text: `${m.seconds < 10 ? m.seconds.toFixed(1) : Math.round(m.seconds)} s`, title: 'Time to answer, searches included' });
     if (m.tps) out.push({ text: `${m.tps >= 100 ? Math.round(m.tps) : m.tps} tok/s`, title: `${m.tokens} tokens written` });
-    if (m.cost != null) out.push({ text: price(m.cost), title: 'What this answer cost on OpenRouter' });
-    else if (m.local) out.push({ text: 'Free', title: 'Answered on a machine you run' });
+    if (m.local && !m.cost) out.push({ text: 'Free', title: 'Answered on a machine you run' });
+    else if (m.cost != null) out.push({ text: (m.costEstimated ? '≈ ' : '') + price(m.cost), title: m.costEstimated ? "Worked out from the model's price per token" : 'What the provider charged for this answer' });
     return out;
   }
 </script>
@@ -269,7 +269,7 @@
                     </div>
                   {/if}
                   <div class="meta">
-                    <span class="model" class:local={m.local} title={m.local ? 'Answered on a machine you run' : 'Answered by a hosted model'}>{m.local ? 'Local model' : 'Hosted model'}</span>
+                    <span class="model" class:local={m.local} title={m.local ? 'Answered on a machine you run' : 'Answered by a hosted model'}>{m.model || (m.local ? 'Local model' : 'Hosted model')}</span>
                     {#each meta(m) as x (x.text)}<span class="dot" aria-hidden="true">·</span><span title={x.title}>{x.text}</span>{/each}
                   </div>
                 </div>

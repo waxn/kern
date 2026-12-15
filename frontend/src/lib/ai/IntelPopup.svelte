@@ -8,7 +8,7 @@
 	import { modKey } from '../util.ts';
 	import { ui } from '../state/ui.svelte.ts';
 	import { ws } from '../state/workspace.svelte.ts';
-	import { ai, type AiModel } from './ai.svelte.ts';
+	import { ai, choiceFor, type AiModel } from './ai.svelte.ts';
 	// @ts-ignore: plain JavaScript module
 	import { current as mailCurrent } from '../mail/state.svelte.js';
 	import { answerPermission, revokeGrant, sendChat, setChatModel, type Chat, type ChatModel, type ChatScope, type PermissionAnswer } from './chat.ts';
@@ -35,7 +35,7 @@
 	});
 	let doc = $derived(pageId ? ws.docs[pageId] : undefined);
 	let scopeKey = $derived(`kern:intel-chat:${mailThread ? 'mail:' + mailThread : pageId ?? 'all'}`);
-	let configured = $derived(ai.config?.configured ?? true);
+	let configured = $derived((ai.config?.configured || ai.config?.chat_ready) ?? true);
 	let web = $derived(!!ai.config?.web_search);
 
 	const pageIdeas = [
@@ -107,19 +107,22 @@
 
 	// The model for the next message: a chat keeps its own; before its first message the choice is held here.
 	let pickedModel = $state<ChatModel | null>(null);
-	const defaultModel = $derived(ai.config?.models?.find((m) => m.default) ?? null);
+	// A new chat starts on the model chosen for it: about an email, the one for questions about an email.
+	const startModel = $derived(ai.config?.models?.find((m) => (mailThread ? m.mailChats : m.newChats))
+		?? ai.config?.models?.find((m) => m.default) ?? null);
 	const effectiveModel = $derived.by(() => {
 		if (chat) return chat.resolved ?? null;
-		if (pickedModel) return { provider: pickedModel.provider ?? '', model: pickedModel.model ?? '', base_url: pickedModel.base_url ?? '' };
-		return defaultModel;
+		if (pickedModel) return { provider: pickedModel.provider ?? '', model: pickedModel.model ?? '', base_url: pickedModel.base_url ?? '', private_id: pickedModel.private_id };
+		return startModel;
 	});
 
 	async function pickModel(m: AiModel) {
-		const choice: ChatModel | null = m.default ? null : { provider: m.provider, model: m.model, base_url: m.base_url };
 		if (!chat) {
-			pickedModel = choice;
+			// The model the chat would start on anyway needs no choice; any other is kept explicitly.
+			pickedModel = m.id === startModel?.id ? null : choiceFor(m);
 			return;
 		}
+		const choice: ChatModel | null = m.default ? null : choiceFor(m);
 		const target = chat;
 		try {
 			const updated = await setChatModel(target, choice);
@@ -140,7 +143,7 @@
 	async function send(text = draft) {
 		text = text.trim();
 		if (!text || sending || answering) return;
-		if (!(await ai.ready())) return;
+		if (!(await ai.chatReady())) return;
 		const key = scopeKey;
 		sending = true;
 		pendingText = text;

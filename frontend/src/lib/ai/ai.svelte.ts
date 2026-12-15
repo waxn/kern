@@ -12,6 +12,13 @@ export interface AiModel {
 	default: boolean;
 	/** False when its provider has no key yet, so calling it would fail. */
 	ready: boolean;
+	/** A private model (Settings → Mail → Private models): picked by its id, shown by its name. */
+	private?: boolean;
+	private_id?: string;
+	name?: string;
+	/** The model a new chat starts with, and a new chat about an email (backend ai.new_chat_override). */
+	newChats?: boolean;
+	mailChats?: boolean;
 }
 
 export interface AiConfig {
@@ -31,6 +38,8 @@ export interface AiConfig {
 	models?: AiModel[];
 	/** Only on the workspace config: the providers that have a key saved. */
 	keys?: string[];
+	/** Only on the workspace config: chats can run (a provider here, or a private model). */
+	chat_ready?: boolean;
 }
 
 class AiState {
@@ -56,6 +65,15 @@ class AiState {
 		return false;
 	}
 
+	/** Like ready(), for chats: a private model (Settings → Mail) is enough for those. */
+	async chatReady(): Promise<boolean> {
+		if (!this.config) await this.load();
+		if (this.config?.configured || this.config?.chat_ready) return true;
+		ui.toast('Set up an AI provider first.');
+		goto('/settings?s=ai');
+		return false;
+	}
+
 	/** Call an AI endpoint; a missing setup sends the user to settings. */
 	async run<T>(path: string, body: Record<string, unknown>): Promise<T | null> {
 		try {
@@ -71,3 +89,10 @@ class AiState {
 }
 
 export const ai = new AiState();
+
+/** What a chat stores to use model `m` (backend ai.chat_override). */
+export function choiceFor(m: AiModel): { provider: string; model: string; base_url: string; private_id?: string } {
+	return m.private
+		? { provider: m.provider, model: m.model, base_url: m.base_url, private_id: m.private_id }
+		: { provider: m.provider, model: m.model, base_url: m.base_url };
+}
