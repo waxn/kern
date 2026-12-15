@@ -3,7 +3,7 @@
 ``post(...)`` sends the request, calls ``on_text`` with each piece of the answer's text (and
 ``on_reasoning`` with each piece of a model's separate reasoning, when it sends one) and returns the
 whole completion in the shape of a non-streamed one: ``{"choices": [{"message": {...}, "finish_reason"}],
-"usage": {...}, "model"}``. Tool calls arrive in pieces (their id and name first, the arguments in
+"usage": {...}, "model", "id"}``. Tool calls arrive in pieces (their id and name first, the arguments in
 fragments) and are joined by their ``index``. Network and HTTP errors are raised as urllib raises them.
 """
 
@@ -46,6 +46,7 @@ def post(url: str, headers: dict, payload: dict, timeout: float, on_text=None, o
             if isinstance(chunk.get("usage"), dict):
                 out["usage"] = chunk["usage"]
             out["model"] = chunk.get("model") or out["model"]
+            out["id"] = chunk.get("id") or out.get("id")
             for choice in chunk.get("choices") or []:
                 delta = choice.get("delta") or {}
                 finish = choice.get("finish_reason") or finish
@@ -75,4 +76,5 @@ def post(url: str, headers: dict, payload: dict, timeout: float, on_text=None, o
         message["reasoning"] = "".join(reasoning)
     if calls:
         message["tool_calls"] = [calls[i] for i in sorted(calls)]
-    return {"choices": [{"message": message, "finish_reason": finish}], "usage": out["usage"] or {}, "model": out["model"]}
+    return {"choices": [{"message": message, "finish_reason": finish}], "usage": out["usage"] or {}, "model": out["model"],
+            "id": out.get("id")}

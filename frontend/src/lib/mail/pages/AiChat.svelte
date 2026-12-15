@@ -11,6 +11,7 @@
   import Sparkle from '#lib/ai/Sparkle.svelte';
   import { ui } from '#lib/state/ui.svelte.ts';
   import { streamPost } from '#lib/stream.ts';
+  import { ai } from '#lib/ai/ai.svelte.ts';
 
   const IDEAS = [
     'What is waiting for my reply?',
@@ -36,6 +37,20 @@
 
   const messages = $derived(chat?.messages ?? []);
 
+  // Which private model answers: '' for the one chosen for Ask mail in Settings, else a model's id. A saved
+  // chat keeps the model that last answered in it.
+  let picked = $state('');
+  const privModels = $derived((ai.config?.models ?? []).filter((m) => m.private));
+  const defaultModel = $derived(privModels.find((m) => m.askMail) ?? privModels[0] ?? null);
+  // A model removed in Settings since it was picked: back to the default.
+  $effect(() => {
+    if (picked && ai.config && !privModels.some((m) => m.private_id === picked)) picked = '';
+  });
+  function pickFor(c) {
+    const last = [...(c?.messages ?? [])].reverse().find((m) => m.role === 'assistant' && m.modelId);
+    picked = last && last.modelId !== defaultModel?.private_id && privModels.some((m) => m.private_id === last.modelId) ? last.modelId : '';
+  }
+
   function failure(e) {
     if (e?.status === 409) return 'The assistant is busy with another request. Try again in a moment.';
     return (e && e.message) || 'Something went wrong. Try again.';
@@ -53,6 +68,7 @@
     error = '';
     try {
       chat = await api.get(`/ai/chats/${id}`);
+      pickFor(chat);
       sessionStorage.setItem(KEY, String(id));
       if (narrow()) listOpen = false;
       await tick();
@@ -68,6 +84,7 @@
     chat = null;
     error = '';
     input = '';
+    picked = '';
     sessionStorage.removeItem(KEY);
     if (narrow()) listOpen = false;
     tick().then(() => { grow(); box?.focus(); });
@@ -86,6 +103,7 @@
 
   onMount(() => {
     loadList();
+    ai.load(true).then(() => chat && pickFor(chat)); // the private models, as Settings has them now
     const last = sessionStorage.getItem(KEY);
     if (last) openChat(last);
     box?.focus();
@@ -102,7 +120,7 @@
     await tick();
     scroll();
     try {
-      const done = await streamPost('/api/mail/ai/chat/stream', { chat: chat?.id ?? null, text }, onEvent);
+      const done = await streamPost('/api/mail/ai/chat/stream', { chat: chat?.id ?? null, text, ...(picked ? { model: picked } : {}) }, onEvent);
       const { type: _t, ...res } = done;
       if (res.chat) {
         chat = res.chat;
@@ -304,7 +322,16 @@
         <textarea bind:this={box} rows="1" bind:value={input} oninput={grow} onkeydown={onKey}
                   placeholder={chat ? 'Reply…' : 'Ask about your mail, calendar or tasks…'} aria-label="Question"></textarea>
         <div class="comp-foot">
-          <span class="hint faint">Private model</span>
+          {#if privModels.length > 1}
+            <select class="pick" bind:value={picked} disabled={busy} aria-label="Model" title="Which private model answers. Settings → Mail picks the default.">
+              <option value="">{defaultModel ? defaultModel.name : 'Default model'}{defaultModel ? ' (default)' : ''}</option>
+              {#each privModels.filter((m) => m.private_id !== defaultModel?.private_id) as m (m.private_id)}
+                <option value={m.private_id}>{m.name}</option>
+              {/each}
+            </select>
+          {:else}
+            <span class="hint faint">{defaultModel?.name || 'Private model'}</span>
+          {/if}
           <span class="grow"></span>
           <button class="send" type="submit" disabled={busy || !input.trim()} aria-label="Send" title="Send (Enter)">
             <ArrowUp size={16} strokeWidth={2.25} />
@@ -402,6 +429,9 @@
   textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; line-height: 1.5; padding: 4px 0; max-height: 220px; }
   .comp-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .hint { font-size: 12px; }
+  .pick { font: inherit; font-size: 12px; color: var(--text-2); background: var(--surface); border: 1px solid var(--border);
+          border-radius: 6px; padding: 2px 6px; max-width: 60%; min-width: 0; text-overflow: ellipsis; cursor: pointer; }
+  .pick:hover { background: var(--hover); }
   .grow { flex: 1; }
   .send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: #17130c; transition: filter .12s, opacity .12s; }
   .send:hover:not(:disabled) { filter: brightness(1.08); }

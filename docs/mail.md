@@ -214,9 +214,20 @@ an administrator has turned local AI off (`notes/ai.py` `check_base_url`). New c
 for Intelligence, or for questions about an email (`POST /api/chats {"purpose": "mail"}`; `ai.new_chat_override`);
 a model picked by hand always wins.
 
+The uses are defaults. Ask mail has its own model menu under the question box when there are several private
+models: a chat can switch to any of them, and a saved chat reopens on the model that last answered in it
+(`POST /api/mail/ai/chat/stream {"model": id}`; each answer keeps `modelId`). Intelligence's own menu lists
+every private model too.
+
+Several models can share one server: **Another model here** on a model (or picking a server under **Server**
+when adding one) adds a model at the same address with the same key, so a dozen OpenRouter models need one key.
+Each keeps its own name, model, price and spend. Models with the same address and key are one server: it is
+checked once (`private_ai._servers`), and a new key on any of them goes to all of them.
+
 Settings saved before there could be several models keep working: the one model is read as model `main`
 doing every use, and the next save moves it into the list (`private_ai._migrated`). `POST /api/mail/private-ai`
-takes `saveModel` ({id?, name, baseUrl, model, key, timeout, maxTokens, price}; no id adds one),
+takes `saveModel` ({id?, name, baseUrl, model, key, timeout, maxTokens, price, keyFrom}; no id adds one, and
+`keyFrom` names a model whose address and key the new one uses),
 `removeModel`, `roles` ({use: model id}), `refreshPrices`, and still the older top-level `baseUrl`/`model`/`key`
 form, which changes the sorting model. `POST /api/mail/private-ai/test {"model": id}` tests one model. A model
 that is off is backed off on its own, so testing or losing one never holds up sorting on another.
@@ -233,6 +244,12 @@ keeps it on the model, so no lookup ever happens while mail is delivered:
   "qwen/qwen3.8-27b" are one model) and shows what your local calls would have cost there.
 - **Matched on OpenRouter**: a hosted server that lists no prices is estimated at OpenRouter's price for the same model.
 - **Set by hand**: any model can have its own price, or be marked free.
+- **OpenRouter presets and routers** (`@preset/name`, `model@preset/name`, `openrouter/auto`): no price ahead of
+  time, since the model that answers is only known once it has. Each call is priced from the cost OpenRouter
+  reports with the answer; when an answer comes without one, Kern asks OpenRouter for that call's cost by its id
+  (`GET /generation`, `private_ai.generation_cost`). If even that fails, the call is estimated at what the preset
+  has cost per token so far (`private_ai.seen_prices`). Settings shows that rate, the last call's cost and the
+  model the preset last went to.
 
 OpenRouter's public model list is fetched (no key, nothing about you sent) when a model is saved or **Refresh
 prices** is pressed, and cached for a day. Costs worked out from tokens are marked "≈" everywhere: under Ask mail

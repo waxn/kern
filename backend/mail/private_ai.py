@@ -215,6 +215,22 @@ def sorting_on(c: dict | None = None) -> bool:
     return configured(c) and bool(c.get("sort_mail", True)) and budget(c)["level"] != "stopped"
 
 
+def _servers(models: list[dict]) -> list[dict]:
+    """The models grouped by server: the same address and the same saved key (several OpenRouter models on
+    one key are one server). Each is {id (its first model's), base_url, key_enc, models: [ids]}."""
+    out: dict[tuple, dict] = {}
+    for m in models:
+        k = (m.get("base_url") or "", m.get("key_enc") or "")
+        if k not in out:
+            out[k] = {"id": m["id"], "base_url": k[0], "key_enc": k[1], "models": []}
+        out[k]["models"].append(m["id"])
+    return list(out.values())
+
+
+def _server_of(models: list[dict], model_id: str) -> dict | None:
+    return next((s for s in _servers(models) if model_id in s["models"]), None)
+
+
 def _probe(c: dict, *, account: bool = True) -> dict:
     """Ask one model's server what it offers (and, on OpenRouter, what its key has spent)."""
     out: dict = {"online": None, "offered": [], "listed": {}}
@@ -223,7 +239,7 @@ def _probe(c: dict, *, account: bool = True) -> dict:
         items = data.get("data") if isinstance(data, dict) else None
         if not isinstance(items, list):
             raise PrivateAIError("That address answered, but not like an OpenAI-compatible API. Try adding /v1.")
-        out["offered"] = [m["id"] for m in items if isinstance(m, dict) and m.get("id")][:100]
+        out["offered"] = [m["id"] for m in items if isinstance(m, dict) and m.get("id")][:OFFERED_MAX]
         out["listed"] = model_prices.endpoint_prices(data)
         out["online"] = True
     except PrivateAIError as e:
@@ -233,23 +249,33 @@ def _probe(c: dict, *, account: bool = True) -> dict:
     return out
 
 
+OFFERED_MAX = 1000  # model names a server offers, for the form's suggestions (OpenRouter lists a few hundred)
+
+
 def _probe_all(raw: dict) -> dict[str, dict]:
-    """_probe for every model at once, so N switched-off PCs cost one connect timeout, not N."""
+    """_probe for every server at once (models on one server share one check), so N switched-off PCs cost
+    one connect timeout, not N. Keyed by server id (_servers)."""
     from concurrent.futures import ThreadPoolExecutor
 
     models = _models(raw)
-    if not models:
+    servers = _servers(models)
+    if not servers:
         return {}
-    with ThreadPoolExecutor(max_workers=min(8, len(models))) as pool:
-        got = list(pool.map(lambda m: _probe(_merge(raw, m)), models))
-    return {m["id"]: g for m, g in zip(models, got)}
+    first = {m["id"]: m for m in models}
+    with ThreadPoolExecutor(max_workers=min(8, len(servers))) as pool:
+        got = list(pool.map(lambda sv: _probe(_merge(raw, first[sv["id"]])), servers))
+    return {sv["id"]: g for sv, g in zip(servers, got)}
 
 
-def _model_json(raw: dict, m: dict, probe: dict | None, month: dict | None) -> dict:
+def _model_json(raw: dict, m: dict, probe: dict | None, month: dict | None, server: dict | None = None,
+                seen: dict | None = None) -> dict:
     c = _merge(raw, m)
     p = c.get("price") or {}
     return {
         "id": m["id"], "name": display_name(c), "label": c.get("name") or "", "baseUrl": c.get("base_url", ""),
+        "server": (server or {}).get("id") or m["id"], "shares": len((server or {}).get("models") or [m["id"]]) - 1,
+        "perCall": model_prices.per_call(c.get("model", "")) if is_openrouter(c) else None,
+        "seen": seen or None,
         "model": c.get("model", ""), "hasKey": bool(_api_key(c)), "timeout": int(c.get("timeout") or DEFAULT_TIMEOUT),
         "maxTokens": int(c.get("max_tokens") or DEFAULT_TOKENS), "local": model_prices.is_local(c.get("base_url", "")),
         "provider": "openrouter" if is_openrouter(c) else "",
@@ -257,7 +283,7 @@ def _model_json(raw: dict, m: dict, probe: dict | None, month: dict | None) -> d
         "price": {"mode": p.get("mode") or "auto", "in": p.get("in"), "out": p.get("out"), "auto": p.get("auto"),
                   "effective": price_of(c)},
         "online": (probe or {}).get("online"), "offlineReason": (probe or {}).get("offlineReason"),
-        "offered": (probe or {}).get("offered") or [], "account": (probe or {}).get("account"),
+        "account": (probe or {}).get("account"),
         "month": month or {"calls": 0, "tokens": 0, "cost": 0.0, "estimated": 0.0, "value": 0.0},
     }
 
@@ -268,7 +294,13 @@ def settings_json(*, check: bool = False) -> dict:
     probes = _probe_all(raw) if check else {}
     spent = spending()
     month = {e["id"]: e for e in spent["byModel"]}
-    sort_probe = probes.get(c.get("id") or "") or {}
+    models = _models(raw)
+    servers = _servers(models)
+    server_of = {mid: sv for sv in servers for mid in sv["models"]}
+    seen = seen_prices()
+    sort_server = server_of.get(c.get("id") or "")
+    sort_probe = probes.get(sort_server["id"]) if sort_server else None
+    sort_probe = sort_probe or {}
     out = {
         # The sorting model, as the single private model was described before there could be several.
         "baseUrl": c.get("base_url", ""),
@@ -291,7 +323,14 @@ def settings_json(*, check: bool = False) -> dict:
         "budget": budget(c),
         "usage": usage_parts(),
         # Every model, and which one does what.
-        "items": [_model_json(raw, m, probes.get(m["id"]), month.get(m["id"])) for m in _models(raw)],
+        "items": [_model_json(raw, m, probes.get(server_of[m["id"]]["id"]), month.get(m["id"]), server_of[m["id"]],
+                              seen.get(m["id"])) for m in models],
+        # Each server once: what it offers (for the form's suggestions) and which models use it.
+        "servers": [{"id": sv["id"], "baseUrl": sv["base_url"], "models": sv["models"],
+                     "name": display_name(_merge(raw, next(m for m in models if m["id"] == sv["id"]))),
+                     "hasKey": bool(sv["key_enc"]), "provider": "openrouter" if "openrouter.ai" in sv["base_url"] else "",
+                     "online": (probes.get(sv["id"]) or {}).get("online"),
+                     "offered": (probes.get(sv["id"]) or {}).get("offered") or []} for sv in servers],
         "roles": {r: _role_id(raw, r) for r in ROLES},
         "roleLabels": ROLES,
         "optionalRoles": list(OPTIONAL_ROLES),
@@ -433,6 +472,19 @@ def _upsert(raw: dict, m: dict, *, new: bool) -> None:
     raw["models"] = models
 
 
+def _share_key(raw: dict, old: tuple, m: dict) -> None:
+    """A new (or removed) key on one model goes to every other model that used the same key on the same
+    server, so a server's models keep one key."""
+    models = _models(raw)
+    for x in models:
+        if x["id"] != m["id"] and (x.get("base_url"), x.get("key_enc")) == old:
+            if m.get("key_enc"):
+                x["key_enc"] = m["key_enc"]
+            else:
+                x.pop("key_enc", None)
+    raw["models"] = models
+
+
 def _remove(raw: dict, model_id: str) -> None:
     raw["models"] = [m for m in _models(raw) if m["id"] != model_id]
     raw["roles"] = {r: v for r, v in (raw.get("roles") or {}).items() if v != model_id}
@@ -475,14 +527,29 @@ def configure(data: dict) -> dict:
                 _look_up_price(raw, m)
             _upsert(raw, m, new=cur is None)
     if isinstance(data.get("saveModel"), dict):
-        d = data["saveModel"]
-        cur = next((m for m in _models(raw) if m["id"] == str(d.get("id") or "")), None)
+        d = dict(data["saveModel"])
+        models = _models(raw)
+        cur = next((m for m in models if m["id"] == str(d.get("id") or "")), None)
         if d.get("id") and cur is None:
             raise PrivateAIError("That model is not in your list any more.")
         m = dict(cur or {"id": secrets.token_hex(4)})
+        if d.get("keyFrom"):  # another model on a server already added: its address and its key
+            src = next((x for x in models if x["id"] == str(d["keyFrom"])), None)
+            if src is None:
+                raise PrivateAIError("That server is not in your list any more.")
+            d.setdefault("baseUrl", src.get("base_url"))
+            if not d.get("key"):
+                d.pop("key", None)
+                if src.get("key_enc"):
+                    m["key_enc"] = src["key_enc"]
+                else:
+                    m.pop("key_enc", None)
+        old = (m.get("base_url"), m.get("key_enc"))
         if _apply_model(m, d) or not (m.get("price") or {}).get("auto"):
             _look_up_price(raw, m)
         _upsert(raw, m, new=cur is None)
+        if cur is not None and old[1] and m.get("key_enc") != old[1]:
+            _share_key(raw, old, m)
     if data.get("removeModel"):
         _remove(raw, str(data["removeModel"]))
     if "roles" in data:
@@ -535,12 +602,17 @@ def price_of(c: dict) -> dict:
         return {"kind": "free", "in": 0.0, "out": 0.0, **ref}
     if auto is None:  # never looked up (saved before prices were): a guess with no network call
         auto = model_prices.lookup(c.get("base_url", ""), c.get("model", ""), None, model_prices.catalog(fetch=False))
-    return {k: auto.get(k) for k in ("kind", "in", "out", "ref", "refName", "refIn", "refOut", "checked") if k in auto}
+    out = {k: auto.get(k) for k in ("kind", "in", "out", "ref", "refName", "refIn", "refOut", "checked") if k in auto}
+    pc = auto.get("perCall") or (model_prices.per_call(c.get("model", "")) if is_openrouter(c) else None)
+    if pc:  # looked up before presets were known: never a price, whatever the base model costs
+        out.update(kind="openrouter", perCall=pc, **{"in": None, "out": None})
+    return out
 
 
 def call_cost(c: dict, usage) -> tuple[float | None, bool, float | None]:
     """(cost, estimated, value) of one call: the provider's own figure when it reports one, else its tokens
-    at price_of(). ``value`` is what a free (local) call would have cost at the matching hosted price."""
+    at price_of(), else (a preset, say, whose cost OpenRouter didn't send) at what its past calls cost per
+    token (seen_prices). ``value`` is what a free (local) call would have cost at the matching hosted price."""
     usage = usage if isinstance(usage, dict) else {}
     reported = _num(usage.get("cost"))
     if reported is not None:
@@ -555,8 +627,35 @@ def call_cost(c: dict, usage) -> tuple[float | None, bool, float | None]:
             value = (pin * pr["refIn"] + pout * pr["refOut"]) / 1_000_000
         return 0.0, False, value
     if not isinstance(pr.get("in"), (int, float)) or not isinstance(pr.get("out"), (int, float)):
-        return None, False, None
+        rate = (seen_prices().get(c.get("id") or "") or {}).get("perM")
+        if rate is None:
+            return None, False, None
+        return (pin + pout) * rate / 1_000_000, True, None
     return (pin * pr["in"] + pout * pr["out"]) / 1_000_000, True, None
+
+
+GENERATION_WAITS = (1.0,)  # OpenRouter files a call's stats a moment after it answers; one short try, since
+GENERATION_TIMEOUT = 3     # this runs in line with sorting and chats (seen_prices covers a miss)
+
+
+def generation_cost(c: dict, gen_id: str) -> tuple[float | None, str]:
+    """(cost, model) of one OpenRouter call by its id (GET /generation), for an answer that came without
+    its cost. (None, "") when OpenRouter can't say within a few seconds. Rare: answers asked with
+    usage.include carry their cost already."""
+    if not gen_id or not is_openrouter(c):
+        return None, ""
+    from urllib.parse import quote
+
+    for wait in GENERATION_WAITS:
+        time.sleep(0 if tenancy.testing() else wait)
+        try:
+            got = _send(c, "/generation?id=" + quote(str(gen_id), safe=""), None, GENERATION_TIMEOUT)
+        except PrivateAIError:
+            continue
+        d = got.get("data") if isinstance(got, dict) else None
+        if isinstance(d, dict) and _num(d.get("total_cost")) is not None:
+            return _num(d["total_cost"]), str(d.get("model") or "")[:200]
+    return None, ""
 
 
 # --- talking to the endpoint --------------------------------------------------------------
@@ -580,7 +679,7 @@ def _request(c: dict, path: str, payload: dict | None, timeout: float, kind: str
             payload = {**payload, "usage": {"include": True}}
     data = _send_stream(c, path, payload, timeout, on_text) if chat and on_text else _send(c, path, payload, timeout)
     if chat and isinstance(data, dict):
-        cost, estimated, _ = record_use(kind, data.get("usage"), c)
+        cost, estimated, _ = record_use(kind, data.get("usage"), c, data)
         data["kern_cost"] = {"cost": cost, "estimated": estimated}  # for the answer's own price line
     return data
 
@@ -1269,29 +1368,47 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
 
 
-def record_use(kind: str, usage, c: dict | None = None) -> tuple[float | None, bool, float | None]:
+def record_use(kind: str, usage, c: dict | None = None, data: dict | None = None) -> tuple[float | None, bool, float | None]:
     """Count one model call under ``kind`` and the model ``c``: its tokens always, its price when the
     model reports one or Kern can work one out (call_cost), which also adds it to today's and this
-    month's spend, for budget(). Returns call_cost's (cost, estimated, value)."""
-    usage = usage if isinstance(usage, dict) else {}
+    month's spend, for budget(). ``data`` is the whole answer: when OpenRouter sent no cost with it (a
+    preset's price is only known once it has answered), its cost is asked for by the answer's id, and the
+    model it was routed to is kept. Returns call_cost's (cost, estimated, value)."""
+    usage = dict(usage) if isinstance(usage, dict) else {}
     c = c or {}
+    data = data if isinstance(data, dict) else {}
+    routed = str(data.get("model") or "")[:200]
+    if _num(usage.get("cost")) is None and data.get("id") and c.get("base_url") and is_openrouter(c):
+        try:
+            got, model = generation_cost(c, str(data["id"]))
+        except Exception:  # noqa: BLE001 - pricing must never break mail
+            log.exception("could not ask OpenRouter for a call's cost")
+            got, model = None, ""
+        if got is not None:
+            usage["cost"] = got
+            routed = model or routed
     pin, pout = int(_num(usage.get("prompt_tokens")) or 0), int(_num(usage.get("completion_tokens")) or 0)
     try:
         cost, estimated, value = call_cost(c, usage)
     except Exception:  # noqa: BLE001 - pricing must never break mail
         log.exception("could not price a private model call")
         cost, estimated, value = _num(usage.get("cost")), False, None
+    reported = cost if cost is not None and not estimated and _num(usage.get("cost")) is not None else None
     add_cost(cost, kind=kind if kind in KINDS else "other", tokens=pin + pout, model=c.get("id") or "",
              name=display_name(c) if c.get("base_url") else "", prompt=pin, completion=pout,
-             estimated=estimated, value=value)
+             estimated=estimated, value=value, reported=reported,
+             routed=routed if routed and routed != c.get("model") else "")
     return cost, estimated, value
 
 
 def add_cost(cost: float | None, *, kind: str = "other", tokens: int = 0, model: str = "", name: str = "",
-             prompt: int = 0, completion: int = 0, estimated: bool = False, value: float | None = None) -> None:
+             prompt: int = 0, completion: int = 0, estimated: bool = False, value: float | None = None,
+             reported: float | None = None, routed: str = "") -> None:
     """Add one call to this month's count for ``kind`` (and for the model ``model``, by id, with its name
     as it was, so a removed model still shows) and, when it has a price, to the spend. ``estimated`` says
-    the price was worked out from tokens; ``value`` is what a free call would have cost hosted."""
+    the price was worked out from tokens; ``value`` is what a free call would have cost hosted.
+    ``reported`` is the provider's own cost of the call (seen_prices learns a model's price from those),
+    ``routed`` the model a preset or router sent it to."""
     today = _today()
 
     def change(led):
@@ -1324,6 +1441,13 @@ def add_cost(cost: float | None, *, kind: str = "other", tokens: int = 0, model:
                 e["value"] = round(e["value"] + value, 8)
             if cost is None:
                 e["unpriced"] += 1
+            if reported is not None:
+                e["repCalls"] = int(e.get("repCalls") or 0) + 1
+                e["repTokens"] = int(e.get("repTokens") or 0) + tokens
+                e["reported"] = round(float(e.get("reported") or 0.0) + reported, 8)
+                e["last"] = {"cost": round(reported, 8), "tokens": tokens, "at": today.isoformat()}
+            if routed:
+                e["routed"] = routed
             e["kinds"] = {**e["kinds"], kind: round(e["kinds"].get(kind, 0.0) + (cost or 0.0), 8)}
             mm[model] = e
             mods[month] = mm
@@ -1354,6 +1478,33 @@ def add_cost(cost: float | None, *, kind: str = "other", tokens: int = 0, model:
 
 SPEND_DAYS = 30
 SPEND_MONTHS = 12
+SEEN_MONTHS = 2  # a price learned from calls: this month's and last month's
+
+
+def seen_prices() -> dict[str, dict]:
+    """What each model's calls actually cost, from the costs providers reported (this month and last):
+    {model id: {calls, tokens, cost, perM (blended dollars per million tokens), last {cost, tokens, at},
+    routed (the model a preset last went to)}}. The price of a preset, which has none before it answers."""
+    try:
+        led = _read_ledger()
+    except Exception:  # noqa: BLE001
+        return {}
+    mods = led.get("models") if isinstance(led.get("models"), dict) else {}
+    out: dict[str, dict] = {}
+    for month in sorted(mods)[-SEEN_MONTHS:]:
+        for mid, e in (mods.get(month) or {}).items():
+            if not isinstance(e, dict):
+                continue
+            o = out.setdefault(mid, {"calls": 0, "tokens": 0, "cost": 0.0, "last": None, "routed": ""})
+            o["calls"] += int(e.get("repCalls") or 0)
+            o["tokens"] += int(e.get("repTokens") or 0)
+            o["cost"] += float(e.get("reported") or 0.0)
+            o["last"] = e.get("last") or o["last"]
+            o["routed"] = e.get("routed") or o["routed"]
+    for o in out.values():
+        o["cost"] = round(o["cost"], 8)
+        o["perM"] = round(o["cost"] / o["tokens"] * 1_000_000, 6) if o["tokens"] else None
+    return {k: v for k, v in out.items() if v["calls"] or v["routed"]}
 
 
 def spending() -> dict:

@@ -19,6 +19,8 @@ export interface AiModel {
 	/** The model a new chat starts with, and a new chat about an email (backend ai.new_chat_override). */
 	newChats?: boolean;
 	mailChats?: boolean;
+	/** The private model Ask mail answers with unless a chat picks another. */
+	askMail?: boolean;
 }
 
 export interface AiConfig {

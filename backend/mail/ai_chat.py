@@ -232,10 +232,20 @@ def _today_line() -> str:
     return f"Today is {d:%A %Y-%m-%d}."
 
 
-def precheck() -> None:
+def _model(model_id: str | None = None) -> dict:
+    """The model that answers: the one picked in the chat (by id), else the one chosen for Ask mail."""
+    if model_id:
+        c = private_ai.model_cfg(str(model_id))
+        if c is None:
+            raise ChatError("That model is not in your list any more. Pick another one.", status=400)  # 409 means busy
+        return c
+    return private_ai._cfg("chat")
+
+
+def precheck(model_id: str | None = None) -> None:
     """The reasons a question can't be asked right now, raised before anything starts (so a streamed
     request can still answer with a plain error)."""
-    c = private_ai._cfg("chat")
+    c = _model(model_id)
     if not private_ai.configured(c):
         raise ChatError("Set up a private model in Settings → Mail first.", status=503)
     b = private_ai.budget(c)
@@ -278,11 +288,12 @@ class _Live:
             self.emit({"type": "live", "round": self.round, "text": visible})
 
 
-def run(messages, emit=None) -> dict:
-    """Answer the last question in ``messages``. With ``emit``, the answer is streamed: ``live`` events
-    carry the text as it is written and ``step`` events each search or read as it happens."""
+def run(messages, emit=None, model_id: str | None = None) -> dict:
+    """Answer the last question in ``messages``, by the private model ``model_id`` (default: the one chosen
+    for Ask mail). With ``emit``, the answer is streamed: ``live`` events carry the text as it is written
+    and ``step`` events each search or read as it happens."""
     history = clean_history(messages)
-    c = private_ai._cfg("chat")
+    c = _model(model_id)
     if not private_ai.configured(c):
         raise ChatError("Set up a private model in Settings → Mail first.", status=503)
     b = private_ai.budget(c)
@@ -376,7 +387,7 @@ def run(messages, emit=None) -> dict:
         return {"reply": reply or "The model didn't write an answer. Try asking again, or raise its token limit in "
                                   "Settings → Mail.",
                 "thinking": thinking, "steps": steps, "sources": _sources(email_ids, thread_ids),
-                "local": model_prices.is_local(c.get("base_url", "")), "model": private_ai.display_name(c),
+                "local": model_prices.is_local(c.get("base_url", "")), "model": private_ai.display_name(c), "modelId": c.get("id") or "",
                 "seconds": round(time.monotonic() - t0, 1),
                 "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), **_stats(use)}
     finally:
@@ -387,7 +398,7 @@ def run(messages, emit=None) -> dict:
 
 MAX_CHATS = 100       # older ones are dropped
 MAX_TURNS = 200       # messages kept per chat (the model only ever sees the last MAX_HISTORY)
-SHOWN = ("thinking", "steps", "sources", "local", "seconds", "at", "tokens", "tps", "cost", "costEstimated", "model")
+SHOWN = ("thinking", "steps", "sources", "local", "seconds", "at", "tokens", "tps", "cost", "costEstimated", "model", "modelId")
 
 
 def chat_summary(chat) -> dict:
@@ -409,7 +420,7 @@ def _title(text: str) -> str:
     return t if len(t) <= 60 else t[:59].rstrip() + "…"
 
 
-def turn(chat_id, text, emit=None) -> dict:
+def turn(chat_id, text, emit=None, model_id: str | None = None) -> dict:
     """Ask `text` in a saved chat (a new one when `chat_id` is None). Both turns are saved only when the
     model answered; a failure (busy, limit, model off) saves nothing. Returns the answer plus the chat."""
     from .models import MailChat
@@ -425,7 +436,7 @@ def turn(chat_id, text, emit=None) -> dict:
     before = [{"role": m["role"], "content": m["content"]} for m in (chat.messages if chat else [])
               if isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
     asked_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    res = run([*before, {"role": "user", "content": text}], emit)
+    res = run([*before, {"role": "user", "content": text}], emit, model_id)
     mine = {"role": "user", "content": text, "at": asked_at}
     theirs = {"role": "assistant", "content": res["reply"], **{k: res.get(k) for k in SHOWN}}
     if chat is None:

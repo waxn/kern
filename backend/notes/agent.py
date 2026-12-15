@@ -1078,7 +1078,7 @@ def _openai_loop(cfg: dict, run: Run, state: dict):
         if private is not None:
             from mail import private_ai
 
-            cost, estimated, _ = private_ai.record_use(state.get("kind") or "intelligence", usage, private)
+            cost, estimated, _ = private_ai.record_use(state.get("kind") or "intelligence", usage, private, data)
             if estimated:
                 _use(state)["estimated"] = True
         _count(state, usage.get("completion_tokens"), time.monotonic() - t, cost)

@@ -310,3 +310,25 @@ def test_streamed_errors_come_as_an_event(loaded, api, monkeypatch):
     monkeypatch.setattr("mail.ai_chat._fallback", lambda c, h: (_ for _ in ()).throw(private_ai.PrivateAIError("down")))
     events = streaming.read(api.post("/api/ai/chat/stream", {"chat": None, "text": "hi"}))
     assert events[-1]["type"] == "error" and events[-1]["status"] == 503
+
+
+def test_a_chat_can_pick_any_private_model(loaded, api, monkeypatch):
+    seen = []
+
+    def fake(c, path, payload, timeout, kind="other"):
+        seen.append(c["base_url"])
+        return {"choices": [{"message": {"content": "Answer."}}], "usage": {"completion_tokens": 4}}
+
+    monkeypatch.setattr(private_ai, "_request", fake)
+    private_ai._save({"models": [{"id": "pc", "base_url": "http://192.168.1.20:1234/v1", "model": "qwen"},
+                                 {"id": "cloud", "base_url": "https://openrouter.ai/api/v1", "model": "@preset/mail"}],
+                      "roles": {"chat": "pc"}})
+    r = api.post("/api/ai/chat", {"chat": None, "text": "Hi"}).json()  # the default: chosen in Settings
+    assert seen[-1] == "http://192.168.1.20:1234/v1" and r["chat"]["messages"][1]["modelId"] == "pc"
+    r = api.post("/api/ai/chat", {"chat": r["chat"]["id"], "text": "Again", "model": "cloud"}).json()
+    assert seen[-1] == "https://openrouter.ai/api/v1" and r["chat"]["messages"][3]["modelId"] == "cloud"
+    assert api.post("/api/ai/chat", {"chat": None, "text": "Hi", "model": "gone"}).status_code == 400
+    from notes import ai
+
+    rows = {m.get("private_id"): m for m in ai.all_models() if m.get("private")}
+    assert rows["pc"]["askMail"] and not rows["cloud"]["askMail"]

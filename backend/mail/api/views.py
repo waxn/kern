@@ -1992,9 +1992,9 @@ def ai_chat_stream(request):
     from .. import ai_chat as chat
 
     data = body(request)
-    chat_id, text = int_or_none(data.get("chat")), data.get("text")
+    chat_id, text, model = int_or_none(data.get("chat")), data.get("text"), data.get("model") or None
     try:
-        chat.precheck()
+        chat.precheck(model)
     except chat.Busy:
         raise ApiError("The private model is busy. Try again in a moment.", status=409, code="busy") from None
     except chat.ChatError as err:
@@ -2002,7 +2002,7 @@ def ai_chat_stream(request):
 
     def work(emit):
         try:
-            return chat.turn(chat_id, text, emit)
+            return chat.turn(chat_id, text, emit, model)
         except chat.Busy:
             raise chat.ChatError("The private model is busy. Try again in a moment.", status=409) from None
 
@@ -2016,8 +2016,8 @@ def ai_chat(request):
     data = body(request)
     try:
         if "text" in data:  # the web app: a saved chat ({chat: id or null, text})
-            return chat.turn(int_or_none(data.get("chat")), data.get("text"))
-        return chat.run(data.get("messages"))  # the whole history each time, nothing saved (Android 1.22)
+            return chat.turn(int_or_none(data.get("chat")), data.get("text"), model_id=data.get("model") or None)
+        return chat.run(data.get("messages"), model_id=data.get("model") or None)  # the whole history each time, nothing saved (Android 1.22)
     except chat.Busy:
         raise ApiError("The private model is busy. Try again in a moment.", status=409, code="busy") from None
     except chat.ChatError as err:

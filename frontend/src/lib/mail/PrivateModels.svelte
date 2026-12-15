@@ -12,7 +12,8 @@
   let msg = $state(null);
   let tests = $state({}); // model id → result of the sample-email test
   let editing = $state(null); // null, 'new' or a model id
-  const blankForm = { id: '', name: '', baseUrl: '', model: '', key: '', timeout: 300, maxTokens: 10000, priceMode: 'auto', priceIn: '', priceOut: '' };
+  // server: '' for a new server, else the id of a server already in the list (its address and key are used).
+  const blankForm = { id: '', server: '', name: '', baseUrl: '', model: '', key: '', timeout: 300, maxTokens: 10000, priceMode: 'auto', priceIn: '', priceOut: '' };
   let form = $state({ ...blankForm });
   let guidance = $state('');
   let limitInput = $state('');
@@ -47,8 +48,8 @@
 
   // --- models -------------------------------------------------------------------------------
 
-  function startAdd() {
-    form = { ...blankForm };
+  function startAdd(server = '') {
+    form = { ...blankForm, server };
     editing = 'new';
     msg = null;
   }
@@ -61,7 +62,8 @@
   async function saveModel() {
     const f = form;
     const price = { mode: f.priceMode, ...(f.priceMode === 'manual' ? { in: f.priceIn, out: f.priceOut } : {}) };
-    const body = { name: f.name, baseUrl: f.baseUrl, model: f.model, timeout: f.timeout, maxTokens: f.maxTokens, price,
+    const body = { name: f.name, model: f.model, timeout: f.timeout, maxTokens: f.maxTokens, price,
+                   ...(f.server && !f.id ? { keyFrom: f.server } : { baseUrl: f.baseUrl }),
                    ...(f.id ? { id: f.id } : {}), ...(f.key ? { key: f.key } : {}) };
     if (await post({ saveModel: body }, 'model')) editing = null;
   }
@@ -86,7 +88,10 @@
     }
   }
   let editedModel = $derived(priv?.items?.find((m) => m.id === editing) ?? null);
-  let offered = $derived(editedModel?.offered ?? []);
+  // The server the form is about: the edited model's, or the one picked for a new model.
+  let formServer = $derived(priv?.servers?.find((s) => s.id === (editedModel ? editedModel.server : form.server)) ?? null);
+  let offered = $derived(formServer?.offered ?? []);
+  const host = (url) => { try { return new URL(url).host; } catch { return url; } };
 
   // --- uses -------------------------------------------------------------------------------------
 
@@ -122,6 +127,7 @@
   const money = (n) => '$' + Number(n).toFixed(2);
   const pct = (r) => Math.round((r || 0) * 100);
   const usd = (n) => (n == null ? '—' : n === 0 ? '$0' : n < 0.01 && n > 0 ? '<$0.01' : '$' + n.toFixed(n < 1 ? 3 : 2));
+  const exact = (n) => (n == null ? '—' : n >= 0.01 || n === 0 ? usd(n) : '$' + Number(n.toPrecision(2))); // one call's cost
   const perM = (n) => (n == null ? '?' : n === 0 ? '$0' : '$' + (n < 0.1 ? Number(n.toPrecision(2)) : Number(n.toFixed(2))));
   const num = (n) => (n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : n.toLocaleString());
   const resetDay = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
@@ -137,7 +143,11 @@
       case 'manual': return { text: pair, src: 'Set by you' };
       case 'free': return { text: 'Free', src: 'Set by you' + ref };
       case 'local': return { text: 'Free', src: 'On your own machine or network.' + (ref || ' No hosted match found to compare with.') };
-      case 'openrouter': return { text: e.in != null ? pair : 'Priced per call', src: 'OpenRouter: each call reports its exact cost' };
+      case 'openrouter':
+        if (e.perCall) return { text: 'Priced per call', src: e.perCall === 'preset'
+          ? 'OpenRouter preset: its model is only known once it answers, so each call is priced from the cost OpenRouter reports for it'
+          : 'OpenRouter picks the model per call and reports what each one cost' };
+        return { text: e.in != null ? pair : 'Priced per call', src: 'OpenRouter: each call reports its exact cost' };
       case 'endpoint': return { text: pair, src: 'Listed by the server' };
       case 'catalog': return { text: '≈ ' + pair, src: `Estimate: OpenRouter's price for ${e.ref}. Set a price by hand if your provider charges differently.` };
       default: return { text: 'No price found', src: 'Set a price by hand to count what it costs.' };
@@ -195,7 +205,7 @@
         <div class="mhead">
           <div class="mname">
             <b>{m.name}</b>
-            <span class="faint">{m.model || 'whichever model is loaded'} · {m.baseUrl}</span>
+            <span class="faint">{m.model || 'whichever model is loaded'} · {m.baseUrl}{m.shares ? ` · shares its key with ${m.shares} other${m.shares === 1 ? '' : 's'}` : ''}</span>
           </div>
           {#if m.online}<span class="test good" title="It answered just now"><CircleCheck size={13} /> Online</span>
           {:else if m.online === false}<span class="test bad" title={m.offlineReason || ''}><CircleAlert size={13} /> Offline</span>{/if}
@@ -204,12 +214,16 @@
           <span class="price" title={pt.src}><em>{pt.text}</em> <span class="faint">· {pt.src}</span></span>
           {#if m.roles.length}<span class="uses-chips">{#each m.roles as r (r)}<span class="chip">{priv.roleLabels[r]}</span>{/each}</span>{/if}
           <span class="faint">This month: {m.month.calls ? `${m.month.calls.toLocaleString()} call${m.month.calls === 1 ? '' : 's'}, ${m.month.estimated ? '≈ ' : ''}${usd(m.month.cost)}` : 'not used yet'}{m.month.value ? ` · saved ≈ ${usd(m.month.value)} vs. hosted` : ''}</span>
+          {#if m.seen?.calls && (m.perCall || m.price.effective?.in == null)}<span class="faint">So far {m.seen.perM != null ? `≈ ${perM(m.seen.perM)} per 1M tokens` : ''}{m.seen.last ? ` · last call ${exact(m.seen.last.cost)} for ${num(m.seen.last.tokens)} tokens` : ''}</span>{/if}
+          {#if m.seen?.routed}<span class="faint">Last answered by {m.seen.routed}</span>{/if}
           {#if m.account}<span class="faint">OpenRouter key: {usd(m.account.month)} this month{m.account.remaining != null ? `, ${usd(m.account.remaining)} left` : ''}</span>{/if}
         </div>
         <div class="row">
           <button class="btn ghost" disabled={!!busy} onclick={() => (editing === m.id ? (editing = null) : startEdit(m))}>{editing === m.id ? 'Close' : 'Edit'}</button>
           <button class="btn ghost" disabled={!!busy} onclick={() => testModel(m)} title="Sort a made-up promotional email with this model now">{busy === 'test:' + m.id ? 'Testing…' : 'Test'}</button>
           <button class="btn ghost" disabled={!!busy} onclick={() => removeModel(m)}>Remove</button>
+          <button class="btn ghost" disabled={!!busy} onclick={() => startAdd(m.server)} title="Another model at this address, with the same key and its own price">
+            <Plus size={13} /> Another model here</button>
         </div>
         {#if tests[m.id]}
           {@const t = tests[m.id]}
@@ -436,17 +450,37 @@
 {/if}
 
 {#snippet modelForm()}
+  {@const shared = editing === 'new' && !!form.server}
   <div class="mform">
+    {#if editing === 'new' && priv.servers?.length}
+      <div class="row lim">
+        <span class="faint">Server</span>
+        <select class="input wide" bind:value={form.server} aria-label="Server">
+          <option value="">A new server…</option>
+          {#each priv.servers as sv (sv.id)}
+            <option value={sv.id}>{host(sv.baseUrl)}{sv.hasKey ? ' (key saved)' : ''} · {sv.models.length} model{sv.models.length === 1 ? '' : 's'}</option>
+          {/each}
+        </select>
+      </div>
+    {/if}
     <div class="row">
-      <input class="input" style="width:180px" bind:value={form.name} placeholder="Name, e.g. Desk PC" aria-label="Name" maxlength="80" />
-      <input class="input wide" bind:value={form.baseUrl} placeholder="http://192.168.1.20:1234/v1" aria-label="Address" />
+      <input class="input" style="width:180px" bind:value={form.name} placeholder={shared ? 'Name, e.g. Smart' : 'Name, e.g. Desk PC'} aria-label="Name" maxlength="80" />
+      {#if shared}
+        <span class="faint">Uses {formServer?.baseUrl}{formServer?.hasKey ? ' and its saved key' : ''}.</span>
+      {:else}
+        <input class="input wide" bind:value={form.baseUrl} placeholder="http://192.168.1.20:1234/v1" aria-label="Address" />
+      {/if}
     </div>
     <div class="row">
-      <input class="input wide" bind:value={form.model} list="pm-offered" placeholder="Model (empty: whichever is loaded)" aria-label="Model name" />
-      <input class="input" type="password" bind:value={form.key} autocomplete="off" style="width:170px"
-             placeholder={editedModel?.hasKey ? 'Key saved' : 'API key (optional)'} aria-label="API key" />
-      {#if editedModel?.hasKey}<button class="btn ghost" disabled={!!busy} onclick={clearKey}>Remove key</button>{/if}
+      <input class="input wide" bind:value={form.model} list="pm-offered"
+             placeholder={formServer?.provider === 'openrouter' ? 'Model or preset, e.g. qwen/qwen3.8-27b or @preset/mail' : 'Model (empty: whichever is loaded)'} aria-label="Model name" />
+      {#if !shared}
+        <input class="input" type="password" bind:value={form.key} autocomplete="off" style="width:170px"
+               placeholder={editedModel?.hasKey ? 'Key saved' : 'API key (optional)'} aria-label="API key" />
+        {#if editedModel?.hasKey}<button class="btn ghost" disabled={!!busy} onclick={clearKey}>Remove key</button>{/if}
+      {/if}
     </div>
+    {#if editedModel?.shares && !shared}<p class="hint">A new key here goes to the {editedModel.shares} other model{editedModel.shares === 1 ? '' : 's'} on this server too.</p>{/if}
     <datalist id="pm-offered">{#each offered as o (o)}<option value={o}></option>{/each}</datalist>
     <div class="row lim"><span class="faint">Wait up to</span><input class="input port" type="number" min="10" max="900" bind:value={form.timeout} aria-label="Seconds to wait for an answer" /><span class="faint">seconds; write up to</span>
       <input class="input port" style="width:90px" type="number" min="200" max="200000" bind:value={form.maxTokens} aria-label="Most tokens it may write" /><span class="faint">tokens per answer (thinking models use thousands)</span></div>
@@ -463,9 +497,9 @@
         <span class="faint">out per million tokens</span>
       {/if}
     </div>
-    {#if form.priceMode === 'auto'}<p class="hint">Kern looks the price up when you save: OpenRouter's own price, a price the server lists, free for a server on your network (with what the same model costs on OpenRouter, to compare), or OpenRouter's price for the same model as an estimate.</p>{/if}
+    {#if form.priceMode === 'auto'}<p class="hint">Kern looks the price up when you save: OpenRouter's own price, a price the server lists, free for a server on your network (with what the same model costs on OpenRouter, to compare), or OpenRouter's price for the same model as an estimate. An OpenRouter preset (@preset/name) has no price until it answers, so each of its calls is priced from the cost OpenRouter reports.</p>{/if}
     <div class="row">
-      <button class="btn primary" disabled={!!busy || !form.baseUrl.trim()} onclick={saveModel}>{busy === 'model' ? 'Checking…' : editing === 'new' ? 'Add model' : 'Save'}</button>
+      <button class="btn primary" disabled={!!busy || !(shared || form.baseUrl.trim())} onclick={saveModel}>{busy === 'model' ? 'Checking…' : editing === 'new' ? 'Add model' : 'Save'}</button>
       <button class="btn ghost" disabled={!!busy} onclick={() => { editing = null; msg = null; }}>Cancel</button>
     </div>
     {#if msg}<span class="test bad"><CircleAlert size={13} /> {msg.text}</span>{/if}

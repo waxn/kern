@@ -11,6 +11,10 @@ Prices are looked up when a model is saved or its price is refreshed in Settings
 - ``catalog``: a hosted server that lists no prices: OpenRouter's price for the same model, as an estimate.
 - ``unknown``: no match; set a price by hand.
 
+An OpenRouter preset ("@preset/name", or "model@preset/name") or router ("openrouter/auto") has no price
+ahead of time: the model it picks is only known once it answers. Those are ``openrouter`` with ``perCall``,
+priced from each call's reported cost (mail/private_ai.py asks OpenRouter for it when an answer leaves it out).
+
 The catalog is OpenRouter's public model list (no key, no user data sent), cached for a day.
 """
 
@@ -191,15 +195,35 @@ def is_local(base_url: str) -> bool:
     return ip.is_private or ip.is_loopback or ip.is_link_local
 
 
+PRESET = re.compile(r"(?:^|@)preset/([\w.-]+)", re.I)
+ROUTERS = ("openrouter/auto",)
+
+
+def per_call(model: str) -> str | None:
+    """What an OpenRouter model name leaves to OpenRouter, so it has no price before a call: "preset" for a
+    preset ("@preset/name", "model@preset/name"), "router" for openrouter/auto. None for a plain model."""
+    m = (model or "").strip().lower()
+    if PRESET.search(m):
+        return "preset"
+    if m.split(":", 1)[0] in ROUTERS:
+        return "router"
+    return None
+
+
 def lookup(base_url: str, model: str, listed: dict[str, tuple[float, float]] | None = None,
            items: list[dict] | None = None) -> dict:
     """The automatic price of one model: {kind, in, out, ref, refIn, refOut, refName}, dollars per million.
     ``listed`` is what the server's own /models answer priced (endpoint_prices)."""
     from kern import openrouter
 
-    hit = match(model, items) if model else None
+    on_or = openrouter.is_openrouter(base_url)
+    pc = per_call(model) if on_or else None
+    base = (model or "").split("@", 1)[0] if pc == "preset" else ("" if pc else model)
+    hit = match(base, items) if base else None
     ref = {"ref": hit["id"], "refName": hit["name"], "refIn": hit["in"], "refOut": hit["out"]} if hit else {}
-    if openrouter.is_openrouter(base_url):
+    if pc:  # the preset may route anywhere: the base model's price (if it names one) is only a reference
+        return {"kind": "openrouter", "in": None, "out": None, "perCall": pc, **ref}
+    if on_or:
         if listed and model in listed:
             return {"kind": "openrouter", "in": listed[model][0], "out": listed[model][1], **ref}
         if hit:

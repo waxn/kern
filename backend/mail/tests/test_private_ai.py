@@ -822,3 +822,85 @@ def test_bad_prices_and_too_many_models_are_refused(api, wire, monkeypatch):
     monkeypatch.setattr(private_ai, "MAX_MODELS", 1)
     add(api, baseUrl="http://pc.lan:1/v1")
     assert api.post("/api/private-ai", {"saveModel": {"baseUrl": "http://pc.lan:2/v1"}}).status_code == 400
+
+
+def test_models_on_one_server_share_its_key_and_one_check(api, wire):
+    from kern import secretbox
+
+    a = add(api, name="Fast", baseUrl="https://openrouter.ai/api/v1", model="qwen/qwen3.8-27b", key="sk-1")["items"][0]
+    d = add(api, name="Smart", keyFrom=a["id"], model="deepseek/deepseek-v4", price={"mode": "manual", "in": 1, "out": 3})
+    b = d["items"][1]
+    assert b["baseUrl"] == a["baseUrl"] and b["hasKey"] and b["server"] == a["id"] and b["shares"] == 1
+    assert [s["models"] for s in d["servers"]] == [[a["id"], b["id"]]]
+    # Each keeps its own price.
+    assert d["items"][1]["price"]["effective"]["kind"] == "manual" and d["items"][0]["price"]["mode"] == "auto"
+    # One check for the server, not one per model.
+    wire.clear()
+    private_ai._probe_all(private_ai._raw())
+    assert [p for _, p in wire if p == "/models"] == ["/models"]
+    # A new key on one goes to the other; a different server keeps its own.
+    add(api, baseUrl="http://192.168.1.20:1234/v1", model="qwen", key="local")
+    api.post("/api/private-ai", {"saveModel": {"id": a["id"], "key": "sk-2"}})
+    keys = {m["id"]: secretbox.decrypt(m["key_enc"]) for m in private_ai._models()}
+    assert keys[a["id"]] == keys[b["id"]] == "sk-2" and "local" in keys.values()
+    assert api.post("/api/private-ai", {"saveModel": {"keyFrom": "gone", "model": "x"}}).status_code == 400
+
+
+def test_a_preset_is_priced_by_what_each_call_cost(api, monkeypatch):
+    from mail import model_prices
+
+    asked = []
+    gen = {"cost": 0.004}
+
+    def send(c, path, payload, timeout):
+        asked.append(path)
+        if path.startswith("/generation"):
+            if gen["cost"] is None:
+                raise private_ai.PrivateAIError("not yet")
+            return {"data": {"id": "gen-1", "total_cost": gen["cost"], "model": "anthropic/claude-x"}}
+        if path != "/chat/completions":
+            return {"data": [{"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}}]}
+        return {"id": "gen-1", "model": "anthropic/claude-x",  # a preset's answer without its cost
+                "choices": [{"message": {"content": "VERDICT: inbox\nREASON: fine"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 500}}
+
+    monkeypatch.undo()  # the real _request, so its cost bookkeeping runs
+    monkeypatch.setattr(private_ai, "_send", send)
+    private_ai._budget_cache.clear()
+    model_prices._catalog.update(at=__import__("time").monotonic(), items=[
+        {"id": "mail", "name": "Not the preset", "hf": "", "in": 9.0, "out": 9.0}])
+    try:
+        m = add(api, baseUrl="https://openrouter.ai/api/v1", model="@preset/mail", key="sk")["items"][0]
+    finally:
+        model_prices._catalog.update(at=0.0, items=None)
+    eff = m["price"]["effective"]
+    assert (eff["kind"], eff["in"], eff.get("perCall"), eff.get("ref")) == ("openrouter", None, "preset", None)
+    assert m["perCall"] == "preset" and m["seen"] is None
+    ask()
+    assert any(p.startswith("/generation?id=gen-1") for p in asked)
+    s = private_ai.spending()
+    assert s["reported"] == pytest.approx(0.004) and s["estimated"] == 0
+    seen = api.get("/api/private-ai").json()["items"][0]["seen"]
+    assert seen["routed"] == "anthropic/claude-x" and seen["calls"] == 1
+    assert seen["perM"] == pytest.approx(0.004 / 1500 * 1e6) and seen["last"]["cost"] == pytest.approx(0.004)
+    # When OpenRouter can't say, the call is estimated at what the preset has cost so far.
+    gen["cost"] = None
+    ask()
+    s = private_ai.spending()
+    assert s["total"] == pytest.approx(0.008) and s["estimated"] == pytest.approx(0.004)
+
+
+def test_presets_and_routers_have_no_price_ahead_of_time():
+    from mail import model_prices as mp
+
+    items = [{"id": "openai/gpt-5", "name": "GPT-5", "hf": "", "in": 1.25, "out": 10.0},
+             {"id": "fast-model", "name": "", "hf": "", "in": 1.0, "out": 1.0}]
+    assert mp.per_call("@preset/fast") == "preset" and mp.per_call("openai/gpt-5@preset/fast") == "preset"
+    assert mp.per_call("openrouter/auto") == "router" and mp.per_call("openai/gpt-5") is None
+    p = mp.lookup("https://openrouter.ai/api/v1", "@preset/fast", {}, items)
+    assert (p["kind"], p["in"], p["perCall"], p.get("ref")) == ("openrouter", None, "preset", None)
+    p = mp.lookup("https://openrouter.ai/api/v1", "openai/gpt-5@preset/fast", {}, items)
+    assert (p["in"], p["ref"], p["refIn"]) == (None, "openai/gpt-5", 1.25)
+    assert mp.lookup("https://openrouter.ai/api/v1", "openrouter/auto", {}, items)["perCall"] == "router"
+    # Off OpenRouter, a name with "@" is just a name.
+    assert "perCall" not in mp.lookup("https://api.example.com/v1", "openai/gpt-5", {}, items)

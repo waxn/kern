@@ -319,7 +319,7 @@ def _store_default(e: dict) -> None:
 def all_models() -> list[dict]:
     """Every model in the list, the default first, then the private models. ``ready`` says whether it can
     be called now; ``newChats`` marks the one a new chat starts with, ``mailChats`` the one a new chat about
-    an email starts with (new_chat_override)."""
+    an email starts with (new_chat_override), ``askMail`` the private model Ask mail answers with by default."""
     d = default_entry()
     rows = [{**d, "default": True}] if d else []
     rows += [{**e, "default": False} for e in _saved_items() if not d or _eid(e) != _eid(d)]
@@ -331,7 +331,9 @@ def all_models() -> list[dict]:
              "id": f"{PRIVATE}|{p['id']}", "label": "Private model", "default": False, "ready": True, "private": True}
             for p in private_models()]
     intel, questions = _start_private(), _start_private("mail")
+    ask = private_role("chat")
     for m in out:
+        m["askMail"] = bool(ask) and m.get("private_id") == ask
         m["newChats"] = m.get("private_id") == intel if intel else m["default"]
         m["mailChats"] = m.get("private_id") == questions if questions else m["default"]
     return out
