@@ -1842,12 +1842,15 @@ def today(request):
     end = timezone.localtime(now).replace(hour=23, minute=59, second=59)
     inbox = Folder.objects.filter(role=FolderRole.INBOX).first()
     unread = 0
-    if inbox:
-        unread = Message.objects.filter(folder=inbox, seen=False).values("thread_id").distinct().count()
     important = []
     if inbox:
-        for m in (Message.objects.filter(folder=inbox, seen=False).exclude(risk_level="high")
-                  .order_by("-sort_date").select_related("thread")[:5]):
+        # The same count as Mail itself (the window title and the icon's dot): unread conversations listed
+        # in the Inbox's Primary tab, so mail that is only in another tab, or not yet sorted into a
+        # conversation, doesn't light the dot while the Inbox looks empty.
+        waiting = ThreadFolder.objects.filter(folder=inbox, unread=True, category__in=("", "primary"))
+        unread = waiting.count()
+        for m in (Message.objects.filter(folder=inbox, seen=False, thread_id__in=waiting.values("thread_id"))
+                  .exclude(risk_level="high").order_by("-sort_date").select_related("thread")[:5]):
             important.append({"threadId": m.thread_id, "subject": m.subject,
                               "from": display_name({"name": m.from_name, "addr": m.from_addr}),
                               "date": iso(m.sort_date)})

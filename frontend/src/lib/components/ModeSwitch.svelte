@@ -1,12 +1,17 @@
 <script lang="ts">
 	// Notes | Mail, at the top of the sidebar (like Claude's Chat | Code switch).
+	import { untrack } from 'svelte';
 	import { Mail, NotebookPen } from '@lucide/svelte';
-	import { mailToday } from '#lib/mail/badge.svelte.js';
+	import { mailToday, refreshMailToday } from '#lib/mail/badge.svelte.js';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { switchMode, type Mode } from '#lib/state/mode.ts';
 
 	let { mode }: { mode: Mode } = $props();
 	const unread = $derived((mailToday as { data?: { unread?: number } }).data?.unread ?? 0);
+	// Back from Mail: count again now, so mail just read there doesn't keep the dot lit for a minute.
+	$effect(() => {
+		if (mode !== 'mail') untrack(() => refreshMailToday()); // only a change of mode counts again
+	});
 </script>
 
 {#if session.site?.allow_mail !== false}

@@ -107,3 +107,17 @@ def test_today_summary(loaded, api):
     r = api.get("/api/today").json()
     assert r["connected"] and r["unread"] > 0 and r["latest"]
     assert all("high" != Message.objects.filter(thread_id=x["threadId"]).first().risk_level for x in r["latest"])
+
+
+def test_today_unread_is_what_the_inbox_shows(loaded, api):
+    """The mail icon's dot (and Home) count what Mail counts: unread conversations in the Inbox's Primary
+    tab. Unread mail only in another tab leaves it dark."""
+    from mail.models import Folder, FolderRole, ThreadFolder
+
+    shown = api.get("/api/folders").json()["tabs"]["primary"]["unread"]
+    assert api.get("/api/today").json()["unread"] == shown > 0
+    inbox = Folder.objects.get(role=FolderRole.INBOX)
+    ThreadFolder.objects.filter(folder=inbox).update(category="promotions")
+    assert Message.objects.filter(folder=inbox, seen=False).exists()
+    r = api.get("/api/today").json()
+    assert r["unread"] == 0 and r["latest"] == []
