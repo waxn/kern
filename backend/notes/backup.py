@@ -12,6 +12,7 @@ encrypted (mail and AI keys, an app's environment) only open again on the server
 """
 import datetime as dt
 import json
+import logging
 import os
 import re
 import shutil
@@ -24,6 +25,8 @@ from django.conf import settings
 from django.core.management import call_command
 from kern import tenancy
 from django.utils import timezone
+
+log = logging.getLogger(__name__)
 
 NAME_RE = re.compile(r"^kern-\d{8}-\d{6}(?:-\d+)?(?:-[a-z]+)?\.zip$")
 AUTO_RE = re.compile(r"^kern-(\d{8}-\d{6})(?:-\d+)?-auto\.zip$")
@@ -214,7 +217,9 @@ def _create(kind: str, downloads: bool | None) -> dict:
             for full, rel in _walk(base_dir()):
                 if not os.path.basename(rel).startswith(".upload-"):  # an upload in progress
                     z.write(full, f"{RELEASES}/{rel}", compress_type=zipfile.ZIP_STORED)
-            _write_apps(z)
+            apps_incomplete = _write_apps(z)
+            if apps_incomplete:
+                manifest["apps_incomplete"] = apps_incomplete
             if account is not None:
                 z.writestr("account.json", json.dumps(account, indent=2))
             z.writestr("manifest.json", json.dumps(manifest, indent=2))
@@ -240,24 +245,51 @@ def _owned_apps() -> list:
     return list(App.objects.filter(owner=uid).order_by("slug"))
 
 
-def _write_apps(z: zipfile.ZipFile) -> None:
+# What one backup takes from all apps' data folders together. An app writes what it likes there (caches,
+# thousands of small files): past this the rest of that app's files are left out and it is marked partial,
+# so an app can never make a backup too big, or too many files, to restore.
+APPS_MAX_ENTRIES = _env_int("KERN_BACKUP_APPS_MAX_FILES", 50_000)
+APPS_MAX_BYTES = _env_int("KERN_BACKUP_APPS_MAX_BYTES", 5 * 1024 ** 3)
+
+
+def _write_apps(z: zipfile.ZipFile) -> dict:
     """apps/<slug>/app.json and apps/<slug>/data/...: the owner's apps and the data each keeps.
+    Returns {slug: "partial" | "skipped"} for apps whose data is not all in the backup.
 
     SECURITY. The data folder belongs to the app, which can put links in it or swap a folder for one at
     any moment, so it is read through kernapps.safefs (as the app's own data download is): links and
-    files of other users are skipped, never followed."""
+    files of other users are skipped, never followed. Nothing an app does may break the backup: names
+    a restore would refuse are left out, and an error in one app skips that app only."""
     from kernapps import dbexplore, safefs
+    budget = {"entries": APPS_MAX_ENTRIES, "bytes": APPS_MAX_BYTES}
+    notes = {}
     for a in _owned_apps():
         base = f"apps/{a.slug}/"
         z.writestr(base + "app.json", json.dumps({f: getattr(a, f) for f in APP_FIELDS}, indent=2))
         z.writestr(base + "data/", b"")
+        entries = None
         try:
             entries = safefs.walk_data(a.id, open_files=True)
             for rel, st, fd in entries:
-                if fd is None:
-                    z.writestr(base + "data/" + rel + "/", b"")
+                name = base + "data/" + rel + ("/" if fd is None else "")
+                fits = budget["entries"] > 0 and (fd is None or st.st_size <= budget["bytes"])
+                try:
+                    name.encode("utf-8")
+                    usable = not _unsafe_name(name)
+                except UnicodeEncodeError:
+                    usable = False
+                if not (usable and fits):
+                    if fd is not None:
+                        os.close(fd)
+                    if not fits:
+                        notes[a.slug] = "partial"
                     continue
-                with open(fd, "rb", closefd=True) as fh, z.open(base + "data/" + rel, "w", force_zip64=True) as out:
+                budget["entries"] -= 1
+                if fd is None:
+                    z.writestr(name, b"")
+                    continue
+                budget["bytes"] -= st.st_size
+                with open(fd, "rb", closefd=True) as fh, z.open(name, "w", force_zip64=True) as out:
                     left = st.st_size  # what was there when it was opened; a file still growing is cut there
                     while left > 0:
                         chunk = fh.read(min(left, 1 << 20))
@@ -267,6 +299,13 @@ def _write_apps(z: zipfile.ZipFile) -> None:
                         left -= len(chunk)
         except dbexplore.DbError:
             continue  # no data folder yet, or not a plain one: nothing of the app's to keep
+        except Exception:
+            log.exception("backup: the data of app %s could not be read", a.slug)
+            notes[a.slug] = "skipped"
+        finally:
+            if entries is not None and hasattr(entries, "close"):
+                entries.close()  # closes the folders the walk still holds open
+    return notes
 
 
 def contents_of(manifest: dict) -> dict:
@@ -381,7 +420,7 @@ def validate(zip_path) -> dict:
 def _check_space(zip_path) -> None:
     """Refuse a restore that would fill the disk (the backup is unpacked next to the live data)."""
     with zipfile.ZipFile(zip_path) as z:
-        need = sum(i.file_size for i in z.infolist())
+        need = sum(i.file_size for i in z.infolist() if not i.filename.startswith("apps/"))  # apps/ is not unpacked
     free = shutil.disk_usage(tenancy.data_dir()).free
     if need + RESTORE_DISK_HEADROOM > free:
         raise ValueError(f"Not enough free disk space to restore this backup "

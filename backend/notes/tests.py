@@ -1742,6 +1742,37 @@ class FullBackupTests(TransactionTestCase):
             self.assertEqual(self.c.post(f"/api/backups/{b['name']}/restore").status_code, 200)
             self.assertTrue((data / "db" / "weights.sqlite3").is_file())
 
+    def test_an_app_cannot_break_a_backup(self):
+        """Too many files, a name that isn't UTF-8 or one a restore refuses: the backup is made and restores."""
+        import json
+        import os
+        import zipfile
+        from unittest import mock
+        from django.contrib.auth.models import User
+        from kernapps import core
+        from kernapps.models import App
+        from notes import backup
+        with override_settings(KERN_APPS_DIR=str(self.tmp / "apps")):
+            me = User.objects.get(username="tester")
+            a = App.objects.create(owner=me.id, slug="noisy", name="Noisy", secret="s", hook_secret="h")
+            data = core.data_dir(a.id)
+            data.mkdir(parents=True)
+            for i in range(30):
+                (data / f"cache-{i:02d}").write_text("x")
+            os.close(os.open(os.path.join(os.fsencode(data), b"bad-\xff-name"), os.O_CREAT | os.O_WRONLY))
+            (data / "back\\slash").write_text("x")
+            with mock.patch.object(backup, "APPS_MAX_ENTRIES", 10):
+                b = self.c.post("/api/backups")
+            self.assertEqual(b.status_code, 201, b.content)
+            name = b.json()["name"]
+            with zipfile.ZipFile(backup.BACKUP_DIR / name) as z:
+                files = [n for n in z.namelist() if n.startswith("apps/noisy/data/") and not n.endswith("/")]
+                manifest = json.loads(z.read("manifest.json"))
+            self.assertEqual(len(files), 10)
+            self.assertEqual(manifest["apps_incomplete"], {"noisy": "partial"})
+            r = self.c.post(f"/api/backups/{name}/restore")
+            self.assertEqual(r.status_code, 200, r.content)
+
     def test_older_backup_keeps_current_repositories(self):
         import json
         import zipfile
