@@ -133,6 +133,10 @@ internal fun snoozeLabel(at: LocalDateTime, h24: Boolean, today: LocalDate = Loc
     }
 }
 
+/** A [snoozeLabel] in the middle of a sentence: "Snoozed until tomorrow 8:00 AM". */
+internal fun inSentence(label: String): String =
+    if (label.startsWith("Today ") || label.startsWith("Tomorrow ")) label.replaceFirstChar { it.lowercase() } else label
+
 internal fun snoozeLabel(iso: String?, h24: Boolean): String = local(iso)?.let { snoozeLabel(it.toLocalDateTime(), h24) } ?: ""
 
 internal data class SnoozePreset(val label: String, val at: LocalDateTime)
@@ -289,7 +293,9 @@ internal fun MailAvatar(p: MailAddr, size: Dp = 38.dp, modifier: Modifier = Modi
             .border(1.dp, k.text.copy(alpha = 0.08f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (!shown) Text(initials(p), color = k.text, fontSize = (size.value * 0.38f).sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        // Initials fit the circle, which doesn't grow with the phone's text size, so neither do they.
+        val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        if (!shown) Text(initials(p), color = k.text, fontSize = (size.value * 0.38f / scale).sp, fontWeight = FontWeight.Medium, maxLines = 1)
         if (picture != null) coil.compose.AsyncImage(picture, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             onSuccess = { shown = true }, modifier = Modifier.fillMaxSize())
     }

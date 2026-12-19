@@ -208,20 +208,24 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     val scope = rememberCoroutineScope()
     val snack = LocalSnack.current
     val ctx = LocalContext.current
-    var status by remember { mutableStateOf<MailStatus?>(null) }
-    var folders by remember { mutableStateOf<List<MailFolder>>(emptyList()) }
-    var view by remember { mutableStateOf(initialView ?: "inbox") }
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-    var unreadOnly by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf(ctx.app.settings.mailTab) }
-    var tabs by remember { mutableStateOf<Map<String, app.kern.data.MailTab>>(emptyMap()) }
-    val threads = remember { mutableStateListOf<MailThread>() }
-    var next by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    // The list outlives the screen: opening a conversation (or writing) and coming back keeps the
+    // folder, tab, filter, search and the rows themselves, instead of starting over at the Inbox.
+    val m = androidx.lifecycle.viewmodel.compose.viewModel { MailListModel(initialView ?: "inbox", ctx.app.settings.mailTab) }
+    var status by m.status
+    var folders by m.folders
+    var view by m.view
+    var query by m.query
+    var searching by m.searching
+    var unreadOnly by m.unreadOnly
+    var tab by m.tab
+    var tabs by m.tabs
+    val threads = m.threads
+    var next by m.next
+    var loading by m.loading
     var refreshing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var parcels by remember { mutableStateOf<List<app.kern.data.MailPackage>>(emptyList()) }
+    var error by m.error
+    var parcels by m.parcels
+    var plainLoaded by m.plainLoaded
     val me = status?.account?.str("address") ?: ""
 
     /** The Inbox as this phone last saw it. */
@@ -231,7 +235,18 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     // Instant start: the cached Inbox until the server answers.
     LaunchedEffect(Unit) {
         if (standalone) app.kern.notify.Notifications.clearMail(ctx) // you're looking at it now
-        if (view == "inbox" && threads.isEmpty()) cachedInbox()?.let { threads.addAll(it); loading = false }
+        if (view == "inbox" && tab == "all" && !unreadOnly && threads.isEmpty()) cachedInbox()?.let { threads.addAll(it); loading = false }
+    }
+    // The cache follows the list as you change it (archived, read, starred), so the next start doesn't
+    // bring back what you already dealt with; only the plain Inbox (All, no filter, no search) is kept.
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow {
+            if (plainLoaded && view == "inbox" && tab == "all" && !searching && !unreadOnly && !loading && error == null) threads.take(60) else null
+        }.collect { rows ->
+            if (rows != null) runCatching {
+                ctx.app.settings.mailInboxCache = app.kern.data.KernJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(MailThread.serializer()), rows)
+            }
+        }
     }
 
     /** Loads the list (or its next page); [counts] also refreshes the folders and their unread numbers. */
@@ -258,9 +273,8 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
             threads.addAll(r.threads.filter { shown.add(it.id) })
             next = r.next
             error = null
-            if (!more && view == "inbox" && !searching && !unreadOnly && askedTab == null) runCatching {
-                ctx.app.settings.mailInboxCache = app.kern.data.KernJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(MailThread.serializer()), r.threads)
-            }
+            // Only rows from the plain Inbox (no tab, filter or search) may become the cached Inbox.
+            plainLoaded = askedTab == null && asked == Triple("inbox", false, null)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // a newer load took over
         } catch (e: ApiError) {
@@ -273,7 +287,8 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
         }
     }
     LaunchedEffect(Unit) {
-        status = runCatching { ws.kern.mailStatus() }.getOrElse { error = it.message; null }
+        // Back from a conversation the list already knows the account; the load below refreshes it quietly.
+        if (status == null) status = runCatching { ws.kern.mailStatus() }.getOrElse { error = it.message; null }
     }
     LaunchedEffect(status, view, unreadOnly, tab) {
         val s = status ?: return@LaunchedEffect
@@ -313,8 +328,8 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     // A list read from the top stays at the top when new mail or the package strip arrives above
     // (a keyed list otherwise keeps the old first row in place and hides what's new above it).
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    var pinned by remember { mutableStateOf(true) }
-    var headerShown by remember { mutableStateOf(true) }
+    var pinned by m.pinned
+    var headerShown by m.headerShown
     LaunchedEffect(listState) {
         var lastIndex = 0
         var lastOffset = 0
@@ -374,7 +389,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
         scope.launch {
             try {
                 ws.kern.mailAction(listOf(t.id), "snooze", "until" to at.isoOffset(), *MailAct("snooze", here).extras)
-                val r = snack.host.showSnackbar("Snoozed until " + snoozeLabel(at, h24), actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Short)
+                val r = snack.host.showSnackbar("Snoozed until " + inSentence(snoozeLabel(at, h24)), actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Short)
                 if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) { ws.kern.mailAction(listOf(t.id), "unsnooze"); load() }
                 else if (view == "snoozed") load()
             } catch (e: Exception) { snack.error(e); load() }
@@ -420,18 +435,22 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     fun openDrawer() { scope.launch { drawer.open() } }
     fun closeDrawer() { scope.launch { drawer.close() } }
     androidx.activity.compose.BackHandler(enabled = drawer.isOpen) { closeDrawer() }
-    fun closeSearch() { searching = false; query = ""; scope.launch { load() } }
+    fun closeSearch() { searching = false; query = ""; plainLoaded = false; scope.launch { load() } }
     androidx.activity.compose.BackHandler(enabled = searching && !drawer.isOpen) { closeSearch() }
 
     /** Shows another folder (or Starred, All mail). */
     fun pick(v: String) {
         closeDrawer()
         pinned = true
-        if (searching) { searching = false; query = "" }
+        if (searching) {
+            searching = false; query = ""; plainLoaded = false
+            // Same folder as before the search: nothing else reloads it, so this does.
+            if (v == view) { loading = true; scope.launch { load() } }
+        }
         if (v != view) {
             // Not the last folder's mail under this one's name while it loads.
             threads.clear(); next = null; error = null; loading = true
-            if (v == "inbox") cachedInbox()?.let { threads.addAll(it) }
+            if (v == "inbox" && tab == "all" && !unreadOnly) cachedInbox()?.let { threads.addAll(it) }
             view = v
         }
     }
@@ -453,6 +472,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                 onAsk = { closeDrawer(); nav.go("mail/ai") },
                 onSettings = if (standalone) ({ closeDrawer(); nav.go("mail-settings") }) else null,
                 onOpenKern = if (standalone && app.kern.BuildConfig.MAIL_APP) ({ closeDrawer(); app.kern.ui.openInKern(ctx, "home") }) else null,
+                open = drawer.targetValue == androidx.compose.material3.DrawerValue.Open,
             )
         },
     ) {
@@ -482,7 +502,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                         MailFolderBar(
                             title = title, count = titleCount, onFolders = ::openDrawer,
                             filterable = view !in setOf("snoozed", "sent", "drafts"),
-                            unreadOnly = unreadOnly, onUnreadOnly = { unreadOnly = it },
+                            unreadOnly = unreadOnly, onUnreadOnly = { unreadOnly = it; plainLoaded = false },
                             onAsk = { nav.go("mail/ai") },
                         ) {
                             Box {
@@ -500,7 +520,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                         if (view == "inbox") InboxCategoryChips(tab, tabs) { t ->
                             if (t != tab) {
                                 threads.clear(); next = null; error = null; loading = true
-                                if (t == "all") cachedInbox()?.let { threads.addAll(it) }
+                                if (t == "all" && !unreadOnly) cachedInbox()?.let { threads.addAll(it) }
                                 tab = t
                                 ctx.app.settings.mailTab = t
                             }
@@ -572,12 +592,12 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                 if (next != null) item {
                                     LaunchedEffect(next) { load(more = true) }
                                     Loading(Modifier.height(64.dp))
-                                } else item(key = "end") {
+                                } else if (threads.size >= 20) item(key = "end") { // not under a list that fits on the screen anyway
                                     Text("No more messages", style = MaterialTheme.typography.bodySmall, color = kern.text3,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                         modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp))
                                 }
-                                item { Spacer(Modifier.height(104.dp)) }
+                                item { Spacer(Modifier.height(104.dp).navigationBarsPadding()) } // the last row clears the write button
                             }
                         }
                     }
@@ -585,16 +605,44 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
             }
         }
         if (ready) {
+            // Rises over a snackbar ("Archived · Undo") instead of sitting on top of it.
+            val lift by androidx.compose.animation.core.animateDpAsState(if (snack.host.currentSnackbarData != null) 64.dp else 0.dp, label = "fab")
             FloatingActionButton(
                 onClick = { nav.go("mail/compose") },
                 shape = CircleShape,
                 containerColor = kern.accent, contentColor = kern.onAccent,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 22.dp).size(64.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 18.dp, bottom = 22.dp + lift).size(64.dp),
             ) { Icon(Icons.Outlined.Edit, "Write", Modifier.size(26.dp)) }
         }
         snoozing?.let { t -> SnoozeSheet(h24, onDismiss = { snoozing = null }) { at -> snooze(t, at) } }
     }
     }
+}
+
+/** Reply all only when it would reach more than one person besides you (else it's just Reply). */
+internal fun replyAllHelps(m: MailMessage, mine: Set<String>): Boolean =
+    ((if (m.fromMe) emptyList() else listOf(m.from)) + m.to + m.cc).map { it.addr.trim().lowercase() }
+        .filter { it.isNotEmpty() && it !in mine }.distinct().size > 1
+
+/** What [MailScreen] keeps while a conversation, a reply or Settings sits on top of it. */
+class MailListModel(initialView: String, initialTab: String) : androidx.lifecycle.ViewModel() {
+    val status = mutableStateOf<MailStatus?>(null)
+    val folders = mutableStateOf<List<MailFolder>>(emptyList())
+    val view = mutableStateOf(initialView)
+    val query = mutableStateOf("")
+    val searching = mutableStateOf(false)
+    val unreadOnly = mutableStateOf(false)
+    val tab = mutableStateOf(initialTab)
+    val tabs = mutableStateOf<Map<String, app.kern.data.MailTab>>(emptyMap())
+    val threads = androidx.compose.runtime.mutableStateListOf<MailThread>()
+    val next = mutableStateOf<String?>(null)
+    val loading = mutableStateOf(true)
+    val error = mutableStateOf<String?>(null)
+    val parcels = mutableStateOf<List<app.kern.data.MailPackage>>(emptyList())
+    val pinned = mutableStateOf(true)
+    val headerShown = mutableStateOf(true)
+    /** The rows shown came from the plain Inbox, so they may be cached as it. */
+    val plainLoaded = mutableStateOf(false)
 }
 
 private val ROLE_VIEWS = setOf("inbox", "snoozed", "drafts", "sent", "archive", "junk", "trash")
@@ -965,7 +1013,7 @@ fun MailThreadScreen(ws: Workspace, nav: Nav, id: Long) {
                             verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Outlined.Schedule, null, tint = kern.accent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(10.dp))
-                            Text("Snoozed until " + snoozeLabel(until, h24), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text("Snoozed until " + inSentence(snoozeLabel(until, h24)), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Ledger("Change", color = kern.accent)
                         }
                     }
@@ -998,7 +1046,7 @@ fun MailThreadScreen(ws: Workspace, nav: Nav, id: Long) {
                     }
                 }
                 items(d.messages, key = { it.id }) { m ->
-                    MessageItem(ws, nav, m, mine, h24, expanded = m.id in open) { if (m.id in open) open.remove(m.id) else open.add(m.id) }
+                    MessageItem(ws, nav, m, mine, h24, expanded = m.id in open, last = m.id == d.messages.lastOrNull()?.id) { if (m.id in open) open.remove(m.id) else open.add(m.id) }
                 }
                 item(key = "reply") {
                     val last = d.messages.lastOrNull()
@@ -1010,7 +1058,7 @@ fun MailThreadScreen(ws: Workspace, nav: Nav, id: Long) {
                         }
                     } else if (last != null) Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MailPillButton("Reply", Icons.AutoMirrored.Outlined.Reply, Modifier.weight(1f), primary = true) { nav.go("mail/compose?msg=${last.id}&mode=reply") }
-                        MailPillButton("Reply all", Icons.AutoMirrored.Outlined.ReplyAll, Modifier.weight(1f)) { nav.go("mail/compose?msg=${last.id}&mode=reply_all") }
+                        if (replyAllHelps(last, mine)) MailPillButton("Reply all", Icons.AutoMirrored.Outlined.ReplyAll, Modifier.weight(1f)) { nav.go("mail/compose?msg=${last.id}&mode=reply_all") }
                         MailPillButton("Forward", Icons.AutoMirrored.Outlined.Forward, Modifier.weight(1f)) { nav.go("mail/compose?msg=${last.id}&mode=forward") }
                     }
                 }
@@ -1020,7 +1068,7 @@ fun MailThreadScreen(ws: Workspace, nav: Nav, id: Long) {
     }
     if (snoozing) SnoozeSheet(h24, onDismiss = { snoozing = false }) { at ->
         snoozing = false
-        act("snooze", "Snoozed until " + snoozeLabel(at, h24), "until" to at.isoOffset())
+        act("snooze", "Snoozed until " + inSentence(snoozeLabel(at, h24)), "until" to at.isoOffset())
     }
 }
 
@@ -1081,7 +1129,7 @@ private fun CodeCard(code: String) {
 }
 
 @Composable
-private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<String>, h24: Boolean, expanded: Boolean, onToggle: () -> Unit) {
+private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<String>, h24: Boolean, expanded: Boolean, last: Boolean = false, onToggle: () -> Unit) {
     var body by remember(m.id) { mutableStateOf<MailBody?>(null) }
     var failed by remember(m.id) { mutableStateOf(false) }
     var original by remember(m.id) { mutableStateOf(false) }
@@ -1201,8 +1249,11 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
                     if (files.isNotEmpty()) Attachments(m, files)
                     // What the message's own menu used to hold, in the open: the top bar's menu is the only one.
                     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-                        app.kern.ui.components.TextAction("Reply all") { nav.go("mail/compose?msg=${m.id}&mode=reply_all") }
-                        app.kern.ui.components.TextAction("Forward") { nav.go("mail/compose?msg=${m.id}&mode=forward") }
+                        // The last message's Reply all and Forward are the round buttons under the conversation.
+                        if (!last) {
+                            if (replyAllHelps(m, mine)) app.kern.ui.components.TextAction("Reply all") { nav.go("mail/compose?msg=${m.id}&mode=reply_all") }
+                            app.kern.ui.components.TextAction("Forward") { nav.go("mail/compose?msg=${m.id}&mode=forward") }
+                        }
                         if (b.html != null && (original || b.colors in setOf("adapted", "dark", "light"))) {
                             app.kern.ui.components.TextAction(if (original) "Fit colors to theme" else "Original colors") { original = !original }
                         }
@@ -1727,10 +1778,13 @@ fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: Stri
         }
     }
 
-    fun send() = scope.launch {
+    var noSubject by remember { mutableStateOf(false) }
+    fun send(anyway: Boolean = false) = scope.launch {
         val all = parseAddrs(to) + parseAddrs(cc) + parseAddrs(bcc)
         if (all.isEmpty()) { snack.show("Add someone to send it to."); return@launch }
         badAddr(all)?.let { snack.show("“$it” isn't an email address."); return@launch }
+        // Like Gmail: a message without a subject is usually a slip, so ask once.
+        if (!anyway && subject.isBlank()) { noSubject = true; return@launch }
         busy = true
         try {
             val d = ws.kern.mailSaveDraft(draftId, fields())
@@ -1870,6 +1924,14 @@ fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: Stri
         confirmButton = { androidx.compose.material3.TextButton(onClick = { asking = false; saveAndLeave() }) { Text("Save draft", color = kern.accent) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { asking = false; discardAndLeave() }) { Text("Discard", color = kern.danger) } },
     )
+    if (noSubject) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { noSubject = false },
+        containerColor = kern.surface,
+        title = { Text("Send without a subject?") },
+        text = { Text("It goes out with an empty subject line.", color = kern.text2) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { noSubject = false; send(anyway = true) }) { Text("Send", color = kern.accent) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { noSubject = false }) { Text("Cancel", color = kern.text2) } },
+    )
 }
 
 
@@ -1880,7 +1942,8 @@ private fun ComposeRow(label: String, modifier: Modifier = Modifier, trailing: (
     Column(Modifier.fillMaxWidth()) {
         Row(modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = if (trailing != null) 4.dp else 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = k.text3, modifier = Modifier.width(48.dp))
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = k.text3, maxLines = 1,
+                modifier = Modifier.widthIn(min = 48.dp).padding(end = 8.dp)) // room after "From" at large text sizes
             Box(Modifier.weight(1f).padding(vertical = 8.dp)) { content() }
             trailing?.invoke()
         }

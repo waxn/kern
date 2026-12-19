@@ -32,17 +32,28 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         setContent {
             val theme by app.settings.theme.collectAsState()
+            // The bar icons follow the app's theme, which can differ from the phone's (Settings → Theme).
+            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val dark = when (theme) { "dark" -> true; "light" -> false; else -> systemDark }
+            androidx.compose.runtime.LaunchedEffect(dark) { this@MainActivity.dark = dark; edgeToEdge() }
             KernTheme(theme) {
                 if (BuildConfig.MAIL_APP) MailRoot(ws, launch) else KernRoot(ws, launch)
             }
         }
     }
 
-    /** The system bars' icons follow light/dark; read again when the system theme changes in place (configChanges uiMode). */
-    private fun edgeToEdge() = enableEdgeToEdge(
-        statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-        navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-    )
+    /** Whether the app is showing dark; null until the theme is known (then the system's choice). */
+    private var dark: Boolean? = null
+
+    /** The system bars' icons follow the app's light/dark; read again when the system theme changes in place (configChanges uiMode). */
+    private fun edgeToEdge() {
+        val t = android.graphics.Color.TRANSPARENT
+        // "auto" keeps Android's own scrim behind three-button navigation; only which icons it picks is ours.
+        val style = SystemBarStyle.auto(t, t) { res ->
+            dark ?: ((res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+    }
 
     // Rotation, dark mode, font size and similar are handled in place (android:configChanges), so a
     // half-written reply or page survives them; Compose recomposes with the new configuration.

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AllInbox
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
@@ -139,7 +140,9 @@ internal fun MailSearchBar(
         ) {
             if (searching) {
                 val focus = remember { FocusRequester() }
-                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                // The keyboard comes up for a new search, not when coming back to results.
+                LaunchedEffect(Unit) { if (query.isEmpty()) runCatching { focus.requestFocus() } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) Text("Search mail", color = k.text3, fontSize = 15.sp, maxLines = 1)
@@ -148,7 +151,8 @@ internal fun MailSearchBar(
                             textStyle = TextStyle(color = k.text, fontSize = 15.sp, fontFamily = app.kern.ui.theme.Inter),
                             cursorBrush = SolidColor(k.accent),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                            // Searching puts the keyboard away so the results have the screen.
+                            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); onSearch() }),
                             modifier = Modifier.fillMaxWidth().focusRequester(focus),
                         )
                     }
@@ -220,19 +224,57 @@ internal fun InboxCategoryChips(selected: String, counts: Map<String, MailTab>, 
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         INBOX_CATEGORIES.forEach { (key, label) ->
-            val on = key == selected
-            val n = if (key == "all") 0 else counts[key]?.unread ?: 0
-            Row(
-                Modifier.heightIn(min = 32.dp).clip(CircleShape)
-                    .background(if (on) k.tint(k.accent) else k.surface2)
-                    .clickable { onPick(key) }.padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(label, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (on) k.accent else k.text2, maxLines = 1)
-                if (n > 0) Text(if (n > 99) "99+" else "$n", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                    color = if (on) k.accent else k.text, modifier = Modifier.padding(start = 6.dp))
-            }
+            MailChip(label, key == selected, if (key == "all") 0 else counts[key]?.unread ?: 0) { onPick(key) }
+        }
+    }
+}
+
+/** A round choice chip, big enough for a thumb: the Inbox's tabs, Contacts' lists, Settings' choices.
+ *  [idle] is the unpicked chip's fill (on a card, a shade that differs from the card). */
+@Composable
+internal fun MailChip(label: String, on: Boolean, count: Int = 0, idle: Color = kern.surface2, onClick: () -> Unit) {
+    val k = kern
+    Row(
+        Modifier.heightIn(min = 34.dp).clip(CircleShape)
+            .background(if (on) k.tint(k.accent) else idle)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (on) k.accent else k.text2, maxLines = 1)
+        if (count > 0) Text(if (count > 99) "99+" else "$count", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            color = if (on) k.accent else k.text, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+/** The chip fill that stands out on a [cardColor] card in either theme. */
+@Composable
+internal fun chipOnCard(): Color = if (kern.dark) kern.surface2 else kern.bg
+
+/** A round search field like the Inbox's, for lists inside Mail (Contacts). */
+@Composable
+internal fun MailSearchField(query: String, onQuery: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
+    val k = kern
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    Row(
+        modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(k.surface2).padding(start = 16.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Search, null, tint = k.text3, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text(placeholder, color = k.text3, fontSize = 15.sp, maxLines = 1)
+            BasicTextField(
+                query, onQuery, singleLine = true,
+                textStyle = TextStyle(color = k.text, fontSize = 15.sp, fontFamily = app.kern.ui.theme.Inter),
+                cursorBrush = SolidColor(k.accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) Box(Modifier.size(36.dp).clip(CircleShape).clickable { onQuery("") }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Close, "Clear", tint = k.text3, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -274,14 +316,18 @@ internal fun MailDrawer(
     onAsk: () -> Unit,
     onSettings: (() -> Unit)?,
     onOpenKern: (() -> Unit)?,
+    open: Boolean = true,
 ) {
     val k = kern
+    // Each time it opens it starts at the top, with you and the Inbox in view.
+    val scroll = rememberScrollState()
+    LaunchedEffect(open) { if (!open) scroll.scrollTo(0) }
     ModalDrawerSheet(
         drawerContainerColor = k.bg, drawerContentColor = k.text,
         drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
         modifier = Modifier.width(304.dp),
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        Column(Modifier.verticalScroll(scroll).padding(bottom = 24.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 20.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 RingAvatar(me, 52.dp)
                 Spacer(Modifier.width(14.dp))

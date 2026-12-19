@@ -26,6 +26,26 @@ class MailPartsTest {
         assertEquals("?", initials(MailAddr("", "")))
     }
 
+    @Test fun snoozeLabelReadsInASentence() {
+        assertEquals("tomorrow 8:00 AM", inSentence("Tomorrow 8:00 AM"))
+        assertEquals("today 18:00", inSentence("Today 18:00"))
+        assertEquals("Sat 09:00", inSentence("Sat 09:00"))
+    }
+
+    @Test fun replyAllOnlyWhenItReachesMoreThanOnePerson() {
+        val me = setOf("sam@kern.example")
+        val ada = MailAddr("Ada", "ada@x.org")
+        val sam = MailAddr("Sam", "Sam@Kern.example")
+        val bob = MailAddr("Bob", "bob@x.org")
+        // Ada wrote to me alone: Reply all would only reach Ada.
+        assertEquals(false, replyAllHelps(app.kern.data.MailMessage(1, from = ada, to = listOf(sam)), me))
+        // Ada wrote to me and Bob.
+        assertEquals(true, replyAllHelps(app.kern.data.MailMessage(2, from = ada, to = listOf(sam), cc = listOf(bob)), me))
+        // My own message to Ada alone, even before my addresses are known.
+        assertEquals(false, replyAllHelps(app.kern.data.MailMessage(3, from = sam, to = listOf(ada), fromMe = true), emptySet()))
+        assertEquals(true, replyAllHelps(app.kern.data.MailMessage(4, from = sam, to = listOf(ada, bob), fromMe = true), me))
+    }
+
     @Test fun snoozeChoicesOnAMondayMorning() {
         val now = LocalDateTime.of(2026, 11, 23, 10, 0) // a Monday
         val got = snoozePresets(now).map { it.label to it.at }
