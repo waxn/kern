@@ -124,8 +124,8 @@
 	.label { font-size: 15px; font-weight: 600; }
 	.small { font-size: 12px; }
 	.grow { flex: 1; }
-	.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
-	.seg button { padding: 2px 9px; border-radius: 4px; color: var(--text-2); font-size: 12.5px; }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
+	.seg button { padding: 2px 9px; border-radius: var(--r-full); color: var(--text-2); font-size: 12.5px; }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
 	.wd { padding: 4px 6px; font-size: 11.5px; color: var(--text-3); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
@@ -135,7 +135,7 @@
 	.day.other .num { color: var(--text-3); }
 	.day.over { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 	.dhead { display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 22px; }
-	.num { padding: 0 5px; font-size: 12px; color: var(--text-2); border-radius: 10px; line-height: 20px; }
+	.num { padding: 0 5px; font-size: 12px; color: var(--text-2); border-radius: var(--r-md); line-height: 20px; }
 	.today .num { background: var(--accent); color: var(--on-accent); font-weight: 650; }
 	.add { width: 20px; height: 20px; opacity: 0; margin-right: auto; }
 	.day:hover .add { opacity: 1; }

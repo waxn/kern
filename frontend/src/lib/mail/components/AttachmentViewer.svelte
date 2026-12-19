@@ -109,7 +109,7 @@
   .meta { color: #aaa; font-size: 12px; margin-right: 4px; }
   .warn {
     position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; max-width: 900px; margin: 0 14px 8px;
-    padding: 7px 12px; border-radius: 8px; font-size: 12.5px; background: var(--danger-soft, #fde8e8); color: var(--danger, #b42318);
+    padding: 7px 12px; border-radius: var(--r-sm); font-size: 12.5px; background: var(--danger-soft, #fde8e8); color: var(--danger, #b42318);
   }
   img {
     position: relative; z-index: 1; max-width: calc(100vw - 120px); max-height: calc(100vh - 90px); object-fit: contain;
@@ -117,7 +117,7 @@
   }
   .panel {
     position: relative; z-index: 1; align-self: stretch; justify-self: stretch; min-height: 0; overflow: hidden;
-    width: min(1200px, calc(100vw - 28px)); height: calc(100% - 14px); margin: 0 auto 14px; border-radius: 10px;
+    width: min(1200px, calc(100vw - 28px)); height: calc(100% - 14px); margin: 0 auto 14px; border-radius: var(--r-md);
     background: var(--bg-elev); color: var(--text); box-shadow: 0 20px 60px rgb(0 0 0 / .5);
   }
   .nav {

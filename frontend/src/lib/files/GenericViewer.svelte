@@ -193,5 +193,5 @@
 	.doc .row span { padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.text { margin: 0; padding: 16px 20px; font: 13px/1.55 var(--font-mono); white-space: pre-wrap; word-break: break-word; }
 	.info { max-width: 640px; margin: 40px auto; padding: 0 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
-	.hex { align-self: stretch; margin: 4px 0 8px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font: 11.5px/1.5 var(--font-mono); text-align: left; overflow-x: auto; white-space: pre; }
+	.hex { align-self: stretch; margin: 4px 0 8px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface-2); font: 11.5px/1.5 var(--font-mono); text-align: left; overflow-x: auto; white-space: pre; }
 </style>

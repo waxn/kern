@@ -374,7 +374,7 @@
     background: var(--bg-elev);
     border: var(--card-border);
     border-bottom: 0;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
     box-shadow: var(--shadow-lg);
     animation: rise .2s var(--ease);
     overflow: hidden;
@@ -382,7 +382,7 @@
   .composer.min { height: auto; width: 300px; }
   .composer.docked {
     width: 100%; height: auto; min-height: 300px; border-bottom: var(--card-border);
-    border-radius: var(--radius); box-shadow: var(--shadow); animation: rise .18s var(--ease);
+    border-radius: var(--r-lg); box-shadow: var(--shadow); animation: rise .18s var(--ease);
   }
   .composer.docked .editor-wrap { min-height: 160px; max-height: 60vh; }
   .composer.max:not(.min) {
@@ -425,13 +425,13 @@
   .editor :global(p) { margin: 0 0 .6em; }
   .atts { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px; }
   .att {
-    display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 4px 0 9px; border-radius: 7px;
+    display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 4px 0 9px; border-radius: var(--r-sm);
     background: var(--bg-sunken); border: 1px solid var(--line); font-size: 12.5px; max-width: 100%;
   }
   .att button { border: 0; background: none; cursor: pointer; color: var(--text-3); font-size: 16px; padding: 0 6px; }
-  .error { margin: 0 14px 8px; padding: 7px 10px; border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-size: 13px; }
+  .error { margin: 0 14px 8px; padding: 7px 10px; border-radius: var(--r-sm); background: var(--danger-soft); color: var(--danger); font-size: 13px; }
   .linkbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--line); }
-  .linkbar input { flex: 1; border: 1px solid var(--line-strong); border-radius: 6px; height: 28px; padding: 0 8px; background: var(--bg); }
+  .linkbar input { flex: 1; border: 1px solid var(--line-strong); border-radius: var(--r-sm); height: 28px; padding: 0 8px; background: var(--bg); }
   footer { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); flex: none; }
   .send { height: 36px; padding: 0 18px; }
   .send-archive { height: 36px; }
@@ -440,14 +440,14 @@
   .danger:hover { color: var(--danger); }
   .nudge-wrap { position: relative; }
   .nudge-btn {
-    display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: var(--radius-sm);
+    display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: var(--r-full);
     border: 1px solid transparent; background: none; color: var(--text-2); cursor: pointer; font-size: 11.5px;
   }
   .nudge-btn:hover { background: var(--bg-hover); }
   .nudge-btn.on { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
   .nudge-menu {
     position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 5; min-width: 220px; display: grid; padding: 6px;
-    background: var(--bg-elev); border: var(--card-border); border-radius: var(--radius); box-shadow: var(--shadow-lg);
+    background: var(--bg-elev); border: var(--card-border); border-radius: var(--r-md); box-shadow: var(--shadow-lg);
   }
   .nudge-menu .ledger { padding: 6px 8px; font-size: 9.5px; }
   .nudge-menu button { border: 0; background: none; text-align: left; padding: 7px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; color: var(--text); }

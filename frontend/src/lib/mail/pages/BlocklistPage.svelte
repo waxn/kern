@@ -87,8 +87,8 @@
   h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 4px; }
   .add { display: flex; gap: 8px; margin: 18px 0 10px; }
   .add select { width: 120px; flex: none; }
-  .error { color: var(--danger); background: var(--danger-soft); padding: 8px 10px; border-radius: 8px; font-size: 13px; }
-  ul { list-style: none; margin: 14px 0 0; padding: 0; background: var(--bg-elev); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .error { color: var(--danger); background: var(--danger-soft); padding: 8px 10px; border-radius: var(--r-sm); font-size: 13px; }
+  ul { list-style: none; margin: 14px 0 0; padding: 0; background: var(--bg-elev); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
   li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
   li:last-child { border-bottom: 0; }
   .v { font-weight: 600; flex: 1; min-width: 160px; overflow-wrap: anywhere; }

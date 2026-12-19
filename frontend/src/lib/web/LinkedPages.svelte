@@ -142,7 +142,7 @@
 </section>
 
 <style>
-	.lp { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+	.lp { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-md); }
 	.head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
 	.grow { flex: 1; }
 	select { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 3px 6px; font: inherit; font-size: 12.5px; background: var(--surface); color: var(--text); }
@@ -154,7 +154,7 @@
 	.search { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 0 8px; }
 	.search input { flex: 1; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: 13px; height: 28px; }
 	.tree { display: flex; flex-direction: column; max-height: 420px; overflow: auto; }
-	.row { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
+	.row { display: flex; align-items: center; gap: 2px; border-radius: var(--r-sm); }
 	.row:hover { background: var(--hover); }
 	.row.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 	.tw { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--text-3); }

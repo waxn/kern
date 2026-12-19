@@ -242,7 +242,7 @@
 	.wrap { position: relative; display: flex; height: 100%; }
 	.main { flex: 1; min-width: 0; }
 	.tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 10px 0 16px; }
-	.tile { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; text-align: left; }
+	.tile { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); text-align: left; }
 	.tile:hover { background: var(--hover); }
 	.tile b { font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; }
 	.tile span { font-size: 12px; color: var(--text-3); }
@@ -253,13 +253,13 @@
 	.views button { display: flex; align-items: center; gap: 6px; padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; white-space: nowrap; }
 	.views button:hover { color: var(--text-2); }
 	.views button.on { color: var(--text); border-bottom-color: var(--accent); }
-	.add { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); }
+	.add { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); }
 	.add:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong)); }
 	.add input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 14px; }
 	.tokens { display: flex; gap: 4px; }
 	.filters { display: flex; gap: 6px; margin: 10px 0 4px; flex-wrap: wrap; }
 	.filters .input { width: auto; }
-	.search { display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); flex: 1; min-width: 140px; }
+	.search { display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-full); flex: 1; min-width: 140px; }
 	.search input { flex: 1; border: 0; outline: 0; background: none; }
 	.list { border-top: 1px solid var(--border); }
 	.danger-text { color: var(--danger); }

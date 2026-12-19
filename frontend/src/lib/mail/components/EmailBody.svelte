@@ -174,7 +174,7 @@
   .err { margin: 0 14px 12px 62px; color: var(--danger); font-size: 13px; }
   .images-bar {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-    margin: 0 14px 10px 62px; padding: 7px 8px 7px 12px; border-radius: 8px;
+    margin: 0 14px 10px 62px; padding: 7px 8px 7px 12px; border-radius: var(--r-sm);
     background: var(--bg-sunken); color: var(--text-2); font-size: 12.5px;
   }
   .images-bar span { flex: 1; min-width: 180px; }
@@ -186,13 +186,13 @@
     background: transparent;
   }
   iframe { width: 100%; border: 0; display: block; background: transparent; }
-  .paper.original { background: #fff; border-radius: 8px; padding: 8px 12px; border: 1px solid var(--line); }
+  .paper.original { background: #fff; border-radius: var(--r-sm); padding: 8px 12px; border: 1px solid var(--line); }
   .paper.original iframe { color-scheme: light; }
   /* Nothing to see: no white box. */
   .paper.blank { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; margin: 0; padding: 0; border: 0; }
   .colors {
     position: absolute; top: 6px; right: 6px; z-index: 2; width: 26px; height: 26px; display: grid; place-items: center;
-    border-radius: 7px; border: 1px solid #0000; background: color-mix(in srgb, var(--bg-elev) 85%, transparent);
+    border-radius: var(--r-sm); border: 1px solid #0000; background: color-mix(in srgb, var(--bg-elev) 85%, transparent);
     color: var(--text-3); cursor: pointer; opacity: 0; transition: opacity .15s, color .15s;
   }
   .paper:hover .colors, .colors:focus-visible, .colors[aria-pressed='true'] { opacity: 1; }
@@ -211,7 +211,7 @@
   .quote { color: var(--text-3); border-left: 2px solid var(--line-strong); padding-left: 10px; margin: 4px 0; }
   .dots {
     border: 1px solid var(--line-strong); background: var(--bg-sunken); color: var(--text-2);
-    border-radius: 6px; padding: 0 8px; height: 18px; line-height: 14px; font-size: 11px; cursor: pointer; letter-spacing: .1em;
+    border-radius: var(--r-sm); padding: 0 8px; height: 18px; line-height: 14px; font-size: 11px; cursor: pointer; letter-spacing: .1em;
   }
   .dots:hover { background: var(--bg-hover); }
   .frame-dots { margin: 2px 0 6px; }

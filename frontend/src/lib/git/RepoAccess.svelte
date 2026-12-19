@@ -201,11 +201,11 @@
 	.switch { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 	.sub, .fresh { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px; }
 	.sub > span, .fresh > span { font-size: 12px; }
-	.fresh { border: 1px solid var(--accent); border-radius: 6px; padding: 10px 12px; align-items: flex-start; }
+	.fresh { border: 1px solid var(--accent); border-radius: var(--r-sm); padding: 10px 12px; align-items: flex-start; }
 	.fresh .copy { align-self: stretch; }
 	.copy { display: flex; align-items: center; height: 30px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg); min-width: 0; }
 	.copy input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 0 8px; font: 12px var(--font-mono); color: var(--text-2); }
-	.tokens { list-style: none; margin: 4px 0 8px; padding: 0; border: 1px solid var(--border); border-radius: 6px; }
+	.tokens { list-style: none; margin: 4px 0 8px; padding: 0; border: 1px solid var(--border); border-radius: var(--r-sm); }
 	.tokens li { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--border); }
 	.tokens li:first-child { border-top: 0; }
 	.tokens li.expired .txt b { text-decoration: line-through; color: var(--text-3); }

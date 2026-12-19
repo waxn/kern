@@ -135,20 +135,20 @@
 
 <style>
 	.head { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 8px; }
-	.group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+	.group { border: 1px solid var(--border); border-radius: var(--r-sm); margin-bottom: 8px; }
 	.user { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--border); }
 	.user:first-child { border-top: 0; }
 	.user.off { opacity: 0.6; }
 	.av { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; font-weight: 650; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--surface-2)); }
 	.who { flex: 1; min-width: 0; }
 	.who b { display: flex; align-items: center; gap: 6px; font-weight: 600; }
-	.who b i { font-style: normal; font-weight: 500; font-size: 11px; padding: 0 6px; border-radius: 9px; color: var(--text-3); background: var(--surface-2); display: inline-flex; align-items: center; gap: 3px; }
+	.who b i { font-style: normal; font-weight: 500; font-size: 11px; padding: 0 6px; border-radius: var(--r-md); color: var(--text-3); background: var(--surface-2); display: inline-flex; align-items: center; gap: 3px; }
 	.who b i.adm { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 	.who b i.dis { color: var(--c-orange); background: color-mix(in srgb, var(--c-orange) 14%, transparent); }
 	.who > span { display: block; color: var(--text-3); font-size: 12.5px; }
 	.acts { display: flex; gap: 2px; }
 	.icon-btn.danger:hover { color: var(--danger); }
-	.notice { padding: 12px 14px; margin-bottom: 14px; border: 1px solid color-mix(in srgb, var(--c-orange) 45%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--c-orange) 8%, transparent); }
+	.notice { padding: 12px 14px; margin-bottom: 14px; border: 1px solid color-mix(in srgb, var(--c-orange) 45%, var(--border)); border-radius: var(--r-sm); background: color-mix(in srgb, var(--c-orange) 8%, transparent); }
 	.prow { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 	.prow span { flex: 1; } .prow em { color: var(--text-3); font-style: normal; margin-left: 6px; }
 	.add { padding: 14px; }

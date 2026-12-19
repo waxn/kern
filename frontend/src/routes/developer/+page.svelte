@@ -106,7 +106,7 @@
 	pre { padding: 10px 12px; border-radius: var(--radius); background: var(--surface); font: 12.5px var(--font-mono); overflow-x: auto; }
 	code { font-family: var(--font-mono); font-size: 12.5px; }
 	p code { background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
-	.table { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+	.table { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
 	.row { display: grid; grid-template-columns: 130px minmax(0, 1.3fr) minmax(0, 2fr); gap: 12px; padding: 7px 12px; border-top: 1px solid var(--border); align-items: baseline; }
 	.row:first-child { border-top: 0; }
 	.m { font: 600 11px var(--font-mono); color: var(--accent); }

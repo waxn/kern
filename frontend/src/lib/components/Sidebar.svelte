@@ -238,16 +238,16 @@
 	.nav span { flex: 1; text-align: left; }
 	.intel :global(.sparkle) { transition: transform .35s var(--ease); }
 	.intel:hover :global(.sparkle) { transform: rotate(45deg) scale(1.08); }
-	.badge { font-style: normal; min-width: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; font-weight: 600; text-align: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+	.badge { font-style: normal; min-width: 18px; padding: 0 5px; border-radius: var(--r-md); font-size: 11px; font-weight: 600; text-align: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
 	.split { display: flex; align-items: center; }
 	.split .nav { flex: 1; }
 	.more { width: 22px; height: 22px; margin-left: 2px; }
 	/* Search looks like the field it opens: a recessed box that lights up like the focused field on hover. */
-	.nav.searchbox { height: 30px; margin: 3px 0 5px; padding: 0 9px; color: var(--text-3); background: var(--bg); border: 1px solid var(--border); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.08); transition: border-color 0.12s var(--ease), box-shadow 0.12s var(--ease); }
+	.nav.searchbox { height: 30px; margin: 3px 0 5px; padding: 0 10px 0 11px; border-radius: var(--r-full); color: var(--text-3); background: var(--bg); border: 1px solid var(--border); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.08); transition: border-color 0.12s var(--ease), box-shadow 0.12s var(--ease); }
 	.nav.searchbox:hover { color: var(--text-2); background: var(--bg); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 	.nav.searchbox kbd { opacity: 1; }
 	/* The thing you came to do: filled with the accent, the one coloured row in the sidebar. */
-	.nav.cta { color: var(--on-accent, #17130c); background: var(--accent); font-weight: 600; margin-bottom: 2px; }
+	.nav.cta { padding: 0 10px 0 11px; border-radius: var(--r-full); color: var(--on-accent, #17130c); background: var(--accent); font-weight: 600; margin-bottom: 2px; }
 	.nav.cta:hover { color: var(--on-accent, #17130c); background: color-mix(in srgb, var(--accent) 88%, white); }
 	.nav.cta kbd { color: inherit; opacity: 0.55; }
 	.nav.cta:hover kbd { opacity: 0.8; }

@@ -87,13 +87,13 @@
 	@media (max-width: 760px) { .switcher.aside { display: block; } }
 	.trigger { position: relative; width: 36px; height: 36px; border-radius: 50%; color: var(--text-2); }
 	.trigger.on, .trigger:hover { color: var(--text); background: var(--hover); }
-	.panel { position: absolute; top: calc(100% + 6px); z-index: 60; width: 292px; padding: 10px 10px 12px; border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); outline: none;
+	.panel { position: absolute; top: calc(100% + 6px); z-index: 60; width: 292px; padding: 10px 10px 12px; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); outline: none;
 		animation: pop 0.14s var(--ease, ease-out); }
 	.panel.right { right: 0; transform-origin: top right; }
 	.panel.left { left: 0; transform-origin: top left; }
 	.head { display: flex; align-items: center; gap: 8px; padding: 4px 8px 10px; font-size: 13px; font-weight: 600; color: var(--text-2); }
 	.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
-	.tile { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 12px 4px 10px; border-radius: 14px; color: var(--text); text-decoration: none; font-size: 12.5px; outline: none; }
+	.tile { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 12px 4px 10px; border-radius: var(--r-md); color: var(--text); text-decoration: none; font-size: 12.5px; outline: none; }
 	.tile:hover, .tile:focus-visible { background: var(--hover); }
 	.tile:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 	.tile[aria-current='page'] { background: var(--active); }

@@ -240,9 +240,9 @@
 	.divider { flex: 1; height: 21px; display: flex; align-items: center; cursor: default; }
 	.divider hr { width: 100%; border: 0; border-top: 1px solid var(--border-strong); margin: 0; }
 
-	.refs { flex: none; align-self: flex-start; margin: calc((var(--lh) - 17px) / 2) 0 0 6px; min-width: 18px; height: 17px; padding: 0 5px; border-radius: 9px; font-size: 11px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); user-select: none; }
+	.refs { flex: none; align-self: flex-start; margin: calc((var(--lh) - 17px) / 2) 0 0 6px; min-width: 18px; height: 17px; padding: 0 5px; border-radius: var(--r-md); font-size: 11px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); user-select: none; }
 	.refs:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); }
-	.cards, .taskchip { flex: none; align-self: flex-start; display: inline-flex; align-items: center; gap: 3px; margin: calc((var(--lh) - 18px) / 2) 0 0 6px; height: 18px; padding: 0 6px; border-radius: 9px; font: 600 11px var(--font-sans); user-select: none; }
+	.cards, .taskchip { flex: none; align-self: flex-start; display: inline-flex; align-items: center; gap: 3px; margin: calc((var(--lh) - 18px) / 2) 0 0 6px; height: 18px; padding: 0 6px; border-radius: var(--r-md); font: 600 11px var(--font-sans); user-select: none; }
 	.cards { color: var(--c-purple); background: color-mix(in srgb, var(--c-purple) 15%, transparent); }
 	.cards:hover { background: color-mix(in srgb, var(--c-purple) 28%, transparent); }
 	.taskchip { color: var(--text-2); background: var(--surface-2); font-weight: 500; }

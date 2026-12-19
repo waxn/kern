@@ -148,7 +148,7 @@
 	.set :global(h3) { display: flex; align-items: center; gap: 7px; font-size: 14.5px; margin: 0 0 4px; }
 	.set :global(.muted) { margin: 0; font-size: 13px; color: var(--text-3); }
 	p.muted { margin-bottom: 10px; }
-	.box { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; }
+	.box { border: 1px solid var(--border); border-radius: var(--r-lg); margin-bottom: 10px; }
 	.item { padding: 8px 10px; }
 	.item + .item { border-top: 1px solid var(--border); }
 	.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

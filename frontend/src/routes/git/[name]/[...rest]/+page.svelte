@@ -483,13 +483,13 @@ git push -u origin main</code></pre>
 	.tabs a { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; margin-bottom: -1px; color: var(--text-2); text-decoration: none; border-bottom: 2px solid transparent; font-size: 13.5px; }
 	.tabs a:hover { color: var(--text); }
 	.tabs a.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 550; }
-	.tabs em { font-style: normal; font-size: 11.5px; padding: 0 5px; border-radius: 8px; background: var(--surface-2); color: var(--text-2); font-weight: 500; }
+	.tabs em { font-style: normal; font-size: 11.5px; padding: 0 5px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); font-weight: 500; }
 	.refsel { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 4px 0 8px; margin-bottom: 4px; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text-2); }
 	.refsel select { border: 0; outline: 0; background: none; color: var(--text); font: 13px var(--font-mono); max-width: 200px; }
 	.path { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; font-size: 14px; }
 	.path a { color: var(--accent); text-decoration: none; }
 	.path a:hover { text-decoration: underline; }
-	.box { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); margin-bottom: 14px; }
+	.box { border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); margin-bottom: 14px; }
 	.lastc { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 13px; }
 	.lastc .who { font-weight: 600; white-space: nowrap; }
 	.lastc .subj { color: var(--text-2); text-decoration: none; }
@@ -506,8 +506,8 @@ git push -u origin main</code></pre>
 	.pad { padding: 12px 14px; margin: 0; }
 	.bh { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 550; }
 	.readme .bh { background: var(--surface-2); }
-	.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
-	.seg button { padding: 1px 9px; border-radius: 4px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
+	.seg button { padding: 1px 9px; border-radius: var(--r-full); color: var(--text-2); font-size: 12px; font-weight: 500; }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.code { overflow-x: auto; }
 	.code table { border-collapse: collapse; font: 12.5px/1.6 var(--font-mono); width: 100%; tab-size: 4; }
@@ -529,7 +529,7 @@ git push -u origin main</code></pre>
 	.md :global(a) { color: var(--accent); }
 	.md :global(img) { max-width: 100%; }
 	.md :global(code) { font: 0.88em var(--font-mono); padding: 1.5px 5px; border-radius: 4px; background: var(--code-bg); }
-	.md :global(pre) { padding: 12px 14px; border-radius: 6px; background: var(--code-bg); overflow-x: auto; }
+	.md :global(pre) { padding: 12px 14px; border-radius: var(--r-sm); background: var(--code-bg); overflow-x: auto; }
 	.md :global(pre code) { padding: 0; background: none; font-size: 12.5px; line-height: 1.55; }
 	.md :global(blockquote) { margin: 0 0 12px; padding: 0 14px; border-left: 3px solid var(--border-strong); color: var(--text-2); }
 	.md :global(table) { border-collapse: collapse; margin: 0 0 12px; }
@@ -569,9 +569,9 @@ git push -u origin main</code></pre>
 	.bn:hover { text-decoration: underline; }
 	.bs { max-width: 420px; }
 	.sm-pad { width: 88px; }
-	.setup { padding: 18px 22px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+	.setup { padding: 18px 22px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
 	.setup h3 { margin: 0 0 4px; font-size: 15px; }
 	.setup p { margin: 14px 0 6px; font-size: 13px; }
-	.setup pre { margin: 0 0 6px; padding: 10px 14px; border-radius: 6px; background: var(--code-bg); font: 12.5px/1.6 var(--font-mono); overflow-x: auto; }
+	.setup pre { margin: 0 0 6px; padding: 10px 14px; border-radius: var(--r-sm); background: var(--code-bg); font: 12.5px/1.6 var(--font-mono); overflow-x: auto; }
 	@media (max-width: 700px) { .bs, .sm-pad { display: none; } }
 </style>

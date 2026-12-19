@@ -446,14 +446,14 @@
   .taskrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .taskrow .ledger { width: 64px; }
   .taskrow .date { width: 150px; }
-  .seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); flex-wrap: wrap; }
-  .seg button { padding: 3px 10px; border-radius: 4px; color: var(--text-2); border: 0; background: none; cursor: pointer; font-size: 12.5px; }
+  .seg { display: flex; padding: 2px; border-radius: var(--r-lg); background: var(--surface-2); flex-wrap: wrap; }
+  .seg button { padding: 3px 10px; border-radius: var(--r-full); color: var(--text-2); border: 0; background: none; cursor: pointer; font-size: 12.5px; }
   .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
   .backdrop { position: fixed; inset: 0; background: rgb(10 10 20 / .36); z-index: 200; animation: fade-in .15s; }
   .dialog {
     position: fixed; z-index: 201; left: 50%; top: 12vh; transform: translateX(-50%);
     width: min(440px, calc(100vw - 24px)); max-height: 76vh; overflow: auto;
-    background: var(--bg-elev); border: var(--card-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
+    background: var(--bg-elev); border: var(--card-border); border-radius: var(--r-lg); box-shadow: var(--shadow-lg);
     padding: 20px 22px; animation: rise .18s var(--ease);
   }
   .dialog.wide { width: min(780px, calc(100vw - 24px)); }
@@ -463,7 +463,7 @@
   p { margin: 6px 0 12px; }
   fieldset { border: 0; padding: 0; margin: 8px 0 4px; display: grid; gap: 6px; }
   legend { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
-  .opt { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+  .opt { display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--r-md); cursor: pointer; }
   .opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
   .opt { border-radius: var(--radius-sm); }
   .opt.disabled { opacity: .7; cursor: default; }
@@ -471,11 +471,11 @@
   .opt b { overflow-wrap: anywhere; }
   .hint { display: block; font-size: 12px; color: var(--text-2); margin-top: 3px; }
   footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-  .error { color: var(--danger); background: var(--danger-soft); padding: 7px 10px; border-radius: 8px; font-size: 13px; }
+  .error { color: var(--danger); background: var(--danger-soft); padding: 7px 10px; border-radius: var(--r-sm); font-size: 13px; }
   .pick { list-style: none; margin: 10px 0 0; padding: 0; max-height: 320px; overflow: auto; }
   .pick button, .pick .check {
     display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; background: none;
-    border-radius: 7px; cursor: pointer; text-align: left; font-size: 13.5px; color: var(--text);
+    border-radius: var(--r-sm); cursor: pointer; text-align: left; font-size: 13.5px; color: var(--text);
   }
   .pick button:hover, .pick .check:hover { background: var(--bg-hover); }
   .pick .check input { accent-color: var(--accent); }
@@ -518,6 +518,6 @@
   .parsed { font-size: 12px; color: var(--accent-ink); white-space: nowrap; }
   .parsed.bad { color: var(--text-3); }
   @media (max-width: 640px) {
-    .dialog { top: auto; bottom: 0; transform: translateX(-50%); width: 100vw; border-radius: 16px 16px 0 0; max-height: 88vh; }
+    .dialog { top: auto; bottom: 0; transform: translateX(-50%); width: 100vw; border-radius: var(--r-lg) var(--r-lg) 0 0; max-height: 88vh; }
   }
 </style>

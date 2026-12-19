@@ -101,7 +101,7 @@
 	.set { margin-bottom: 28px; }
 	.set :global(h3) { display: flex; align-items: center; gap: 7px; font-size: 14.5px; margin: 0 0 4px; }
 	.muted { margin: 0 0 10px; font-size: 13px; }
-	.box { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; }
+	.box { border: 1px solid var(--border); border-radius: var(--r-lg); margin-bottom: 10px; }
 	.row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; }
 	.row + .row { border-top: 1px solid var(--border); }
 	.info { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 13px; }

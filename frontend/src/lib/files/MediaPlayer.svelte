@@ -383,7 +383,7 @@
 
 	.stage { position: relative; }
 	.full .stage { flex: 1; min-height: 0; margin: 0 auto 20px; width: min(1200px, calc(100% - 40px)); display: flex; flex-direction: column; justify-content: center; }
-	.full.video .stage { background: #000; border-radius: 8px; overflow: hidden; }
+	.full.video .stage { background: #000; border-radius: var(--r-sm); overflow: hidden; }
 	.full.video .stage:fullscreen { width: 100%; margin: 0; border-radius: 0; }
 	video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
 	.full video { position: absolute; inset: 0; }
@@ -395,7 +395,7 @@
 	.stage.idle .controls { opacity: 0; pointer-events: none; }
 	.row { display: flex; align-items: center; gap: 2px; }
 	.grow { flex: 1; }
-	.cbtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 34px; min-width: 34px; padding: 0 6px; border-radius: 6px; color: inherit; opacity: 0.9; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+	.cbtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 34px; min-width: 34px; padding: 0 6px; border-radius: var(--r-sm); color: inherit; opacity: 0.9; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 	.cbtn:hover { opacity: 1; background: rgba(255, 255, 255, 0.12); }
 	.cbtn.on { color: var(--accent); }
 	.cbtn.play { width: 40px; }
@@ -423,7 +423,7 @@
 	.tip { position: absolute; bottom: 100%; transform: translateX(-50%); margin-bottom: 6px; padding: 2px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.8); color: #fff; font-size: 11.5px; font-variant-numeric: tabular-nums; pointer-events: none; white-space: nowrap; }
 
 	/* audio, full view */
-	.full.audio .stage { width: min(620px, calc(100% - 40px)); flex: none; margin: auto; padding: 22px 22px 10px; border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+	.full.audio .stage { width: min(620px, calc(100% - 40px)); flex: none; margin: auto; padding: 22px 22px 10px; border-radius: var(--r-lg); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 	.full.audio .controls { color: var(--text); padding: 4px 0 0; }
 	.full.audio .cbtn:hover { background: var(--hover); }
 	.full.audio .rail { background: color-mix(in srgb, var(--text) 16%, transparent); }
@@ -447,14 +447,14 @@
 	@keyframes spin { to { transform: rotate(360deg); } }
 
 	/* mini dock */
-	.dock.mini { position: fixed; right: 16px; bottom: 16px; z-index: 945; width: 340px; max-width: calc(100vw - 32px); border-radius: 10px; overflow: hidden; background: var(--surface); box-shadow: var(--shadow); animation: pop 0.14s var(--ease); }
+	.dock.mini { position: fixed; right: 16px; bottom: 16px; z-index: 945; width: 340px; max-width: calc(100vw - 32px); border-radius: var(--r-md); overflow: hidden; background: var(--surface); box-shadow: var(--shadow); animation: pop 0.14s var(--ease); }
 	.mini.video video { aspect-ratio: 16 / 9; height: auto; cursor: pointer; }
 	.minictl { display: flex; align-items: center; gap: 2px; padding: 6px 6px 10px 8px; color: var(--text); position: relative; }
 	.mini.video .minictl { position: absolute; left: 0; right: 0; bottom: 0; justify-content: flex-end; color: #fff; padding-top: 26px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); opacity: 0; transition: opacity 0.15s; }
 	.mini.video:hover .minictl, .mini.video:focus-within .minictl { opacity: 1; }
 	.mini .cbtn { height: 30px; min-width: 30px; }
 	.mini.audio .cbtn:hover { background: var(--hover); }
-	.mini-art { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 9px; color: #fff; background: radial-gradient(circle at 30% 25%, var(--c1), var(--c2)); }
+	.mini-art { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: var(--r-md); color: #fff; background: radial-gradient(circle at 30% 25%, var(--c1), var(--c2)); }
 	.mini-name { flex: 1; display: flex; flex-direction: column; align-items: flex-start; padding: 0 6px; font-weight: 550; font-size: 13px; text-align: left; }
 	.mini-name span { font-weight: 400; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 	.mini-seek { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 0; }

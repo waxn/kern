@@ -193,7 +193,7 @@
 	.titlebar { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 	.grow { flex: 1; }
 	.btn.on { background: var(--active); color: var(--text); }
-	.panel { padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); margin-bottom: 14px; }
+	.panel { padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); margin-bottom: 14px; }
 	.ptext { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; font-size: 13px; }
 	.prow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 	.prow .input { width: 200px; }
@@ -207,7 +207,7 @@
 	.hint code { font: 11.5px var(--font-mono); color: var(--text-2); }
 	.search { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; margin-bottom: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); }
 	.search input { flex: 1; border: 0; outline: 0; background: none; }
-	.list { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+	.list { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
 	.repo { display: flex; gap: 16px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--border); cursor: pointer; transition: background 0.1s; }
 	.repo:first-child { border-top: 0; }
 	.repo:hover { background: var(--hover); }

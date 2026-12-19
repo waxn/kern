@@ -126,18 +126,18 @@
   .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
   .kinds { display: flex; flex-wrap: wrap; gap: 4px; }
   .kinds button {
-    border: 1px solid var(--line); background: transparent; color: var(--text-2); border-radius: 999px;
+    border: 1px solid var(--line); background: transparent; color: var(--text-2); border-radius: var(--r-full);
     padding: 4px 11px; font-size: 12.5px; cursor: pointer;
   }
   .kinds button:hover { background: var(--bg-hover); }
   .kinds button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
   .search { flex: 1; min-width: 200px; display: flex; align-items: center; gap: 6px; color: var(--text-3); }
   .search input { flex: 1; }
-  ul { list-style: none; margin: 0; padding: 0; background: var(--bg-elev); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  ul { list-style: none; margin: 0; padding: 0; background: var(--bg-elev); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
   li { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
   li:last-child { border-bottom: 0; }
   .thumb {
-    flex: none; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; display: grid; place-items: center;
+    flex: none; width: 44px; height: 44px; border-radius: var(--r-sm); overflow: hidden; display: grid; place-items: center;
     background: var(--bg-sunken); color: var(--text-3); border: 0; padding: 0;
   }
   button.thumb { cursor: zoom-in; }

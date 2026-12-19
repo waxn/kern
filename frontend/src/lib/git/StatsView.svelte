@@ -113,17 +113,17 @@
 
 <style>
 	.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
-	.tile { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+	.tile { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); }
 	.tile .k { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
 	.tile b { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 	.tile .faint { font-size: 12px; min-height: 1.3em; }
-	.card { padding: 14px 16px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); margin-bottom: 14px; min-width: 0; }
+	.card { padding: 14px 16px 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); margin-bottom: 14px; min-width: 0; }
 	h3 { margin: 0 0 12px; font-size: 13px; font-weight: 600; }
 	.h3row { display: flex; align-items: baseline; justify-content: space-between; }
 	.btn.sm { height: 22px; padding: 0 7px; font-size: 12px; }
 	.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
 	.two .card { margin-bottom: 14px; }
-	.langbar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; margin-bottom: 12px; }
+	.langbar { display: flex; gap: 2px; height: 10px; border-radius: var(--r-sm); overflow: hidden; margin-bottom: 12px; }
 	.langbar div { min-width: 3px; }
 	.langbar div:hover { filter: brightness(1.15); }
 	.legend { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px 14px; font-size: 13px; }

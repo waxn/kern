@@ -392,7 +392,7 @@
   }
   .back {
     display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 8px; margin-right: 4px;
-    border-radius: 999px; color: var(--text-2); font-size: 13.5px; font-weight: 550; cursor: pointer; flex: none;
+    border-radius: var(--r-full); color: var(--text-2); font-size: 13.5px; font-weight: 550; cursor: pointer; flex: none;
   }
   .back:hover { background: var(--bg-hover); color: var(--text); }
   .pager { display: flex; align-items: center; gap: 0; flex: none; color: var(--text-3); font-size: 12.5px; }
@@ -459,7 +459,7 @@
   .reply-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 4px 0; }
   .pill {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 118px; height: 38px; padding: 0 20px;
-    border-radius: 999px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    border-radius: var(--r-full); font-size: 13.5px; font-weight: 600; cursor: pointer;
     background: var(--pane-sunken); color: var(--text); transition: filter .12s, background .12s;
   }
   .pill:hover { background: color-mix(in srgb, var(--text) 10%, var(--pane)); }

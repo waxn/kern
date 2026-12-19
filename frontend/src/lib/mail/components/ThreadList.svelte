@@ -552,9 +552,9 @@
     border-bottom: 1px solid var(--line);
   }
   .head .titles { margin-left: 6px; }
-  .seg { display: inline-flex; background: var(--bg-sunken); border-radius: var(--radius-sm); padding: 2px; flex: none; }
+  .seg { display: inline-flex; background: var(--bg-sunken); border-radius: var(--r-full); padding: 2px; flex: none; }
   .seg.off { visibility: hidden; }
-  .seg button { border: 0; background: none; padding: 3px 9px; border-radius: calc(var(--radius-sm) - 1px); cursor: pointer; font-size: 12px; color: var(--text-2); }
+  .seg button { border: 0; background: none; padding: 3px 10px; border-radius: var(--r-full); cursor: pointer; font-size: 12px; color: var(--text-2); }
   .seg button.on { background: var(--bg-elev); color: var(--text); box-shadow: var(--shadow-sm); font-weight: 600; }
   .titles { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; }
   h2 { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.2; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 60%; }
@@ -586,13 +586,13 @@
     h2 { max-width: none; flex: 0 1 auto; }
   }
   .filters { display: flex; gap: 4px; padding: 8px var(--mail-pad) 8px 16px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); flex: none; }
-  .filters button { flex: none; padding: 3px 12px; border-radius: 999px; color: var(--text-2); font-size: 12.5px; border: 1px solid var(--line); white-space: nowrap; }
+  .filters button { flex: none; padding: 3px 12px; border-radius: var(--r-full); color: var(--text-2); font-size: 12.5px; border: 1px solid var(--line); white-space: nowrap; }
   .tabs button { padding: 5px 14px; font-size: 13px; border-color: transparent; }
   .tabs .n { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--accent); }
   .filters button:hover { background: var(--bg-hover); color: var(--text); }
   .filters button.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
   .parcels { display: flex; gap: 6px; padding: 8px var(--mail-pad) 8px 16px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
-  .parcel { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 24px; padding: 0 10px; border-radius: 12px;
+  .parcel { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 24px; padding: 0 10px; border-radius: var(--r-full);
     background: var(--bg-sunken); color: var(--text-2) !important; text-decoration: none; font-size: 12px; }
   .parcel:hover { background: var(--bg-hover); color: var(--text) !important; }
   .parcel :global(svg) { flex: none; color: var(--text-3); }
@@ -685,7 +685,7 @@
   .unread .subject { color: var(--text); font-weight: 600; }
   .otp {
     pointer-events: auto; position: relative; z-index: 1; flex: none; display: inline-flex; align-items: center; gap: 4px;
-    margin: -2px 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--pane);
+    margin: -2px 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: var(--r-full); background: var(--pane);
     color: var(--text); font: 600 12px var(--mono); letter-spacing: .06em; cursor: pointer;
   }
   .otp:hover { border-color: var(--accent); color: var(--accent-ink); }
@@ -736,7 +736,7 @@
   .state.error { color: var(--danger); }
   .stamp {
     display: inline-block; margin: 6px 0 18px; padding: 8px 18px; font-size: 30px; color: var(--accent);
-    border: 3px double var(--accent); border-radius: 6px; transform: rotate(-9deg); animation: stamp .5s var(--ease) both;
+    border: 3px double var(--accent); border-radius: var(--r-sm); transform: rotate(-9deg); animation: stamp .5s var(--ease) both;
     text-transform: uppercase; letter-spacing: .06em;
   }
   .sentinel { height: 60px; display: grid; place-items: center; }
@@ -748,7 +748,7 @@
   .selscrim { position: fixed; inset: 0; z-index: 40; }
   .menu {
     position: absolute; top: calc(100% + 4px); left: 0; z-index: 41; min-width: 140px; display: grid; padding: 4px;
-    background: var(--bg-elev); border: var(--card-border); border-radius: var(--radius); box-shadow: var(--shadow-lg); animation: rise .12s var(--ease);
+    background: var(--bg-elev); border: var(--card-border); border-radius: var(--r-md); box-shadow: var(--shadow-lg); animation: rise .12s var(--ease);
   }
   .menu button { border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: var(--radius-sm); cursor: pointer; color: var(--text); font-size: 13px; }
   .menu button:hover { background: var(--bg-hover); }

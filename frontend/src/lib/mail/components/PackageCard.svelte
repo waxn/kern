@@ -72,20 +72,20 @@
     position: relative;
     background: var(--pane);
     border: 1px solid var(--line);
-    border-radius: var(--radius-lg, 12px);
+    border-radius: var(--r-lg);
     padding: 14px 16px 12px;
     display: grid;
     gap: 12px;
   }
   .pkg.ok { --tone: var(--ok); }
   .pkg.warn { --tone: var(--warn); }
-  .pkg.compact { padding: 10px 12px 8px; gap: 8px; border-radius: var(--radius, 10px); }
+  .pkg.compact { padding: 10px 12px 8px; gap: 8px; border-radius: var(--r-lg); }
   .top { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
   .ico {
-    flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+    flex: none; width: 34px; height: 34px; border-radius: var(--r-md); display: grid; place-items: center;
     background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tone);
   }
-  .compact .ico { width: 28px; height: 28px; border-radius: 8px; }
+  .compact .ico { width: 28px; height: 28px; border-radius: var(--r-sm); }
   .what { flex: 1; min-width: 0; }
   .who { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sep { margin: 0 6px; opacity: .6; }
@@ -93,7 +93,7 @@
   .compact .when { font-size: 16px; }
   .subj { font-size: 12.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status {
-    flex: none; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+    flex: none; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: var(--r-full);
     color: var(--tone); background: color-mix(in srgb, var(--tone) 12%, transparent);
   }
   .track { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }

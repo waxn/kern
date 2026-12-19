@@ -283,24 +283,24 @@
 </div>
 
 <style>
-	.intel { position: fixed; right: 20px; bottom: 20px; z-index: 900; width: 420px; height: min(600px, calc(100vh - 80px)); display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; }
+	.intel { position: fixed; right: 20px; bottom: 20px; z-index: 900; width: 420px; height: min(600px, calc(100vh - 80px)); display: flex; flex-direction: column; border-radius: var(--r-lg); overflow: hidden; }
 	header { flex: none; display: flex; align-items: center; gap: 4px; height: 42px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); }
 	.brand { display: flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
-	.scope { flex: 1; margin: 0 4px; padding: 1px 8px; border-radius: 9px; font-size: 12px; color: var(--text-2); background: var(--hover); width: fit-content; max-width: max-content; }
+	.scope { flex: 1; margin: 0 4px; padding: 1px 8px; border-radius: var(--r-md); font-size: 12px; color: var(--text-2); background: var(--hover); width: fit-content; max-width: max-content; }
 	header :global(.icon-btn) { width: 26px; height: 26px; }
 	header .icon-btn:first-of-type { margin-left: auto; }
 	.scroll { flex: 1; overflow-y: auto; padding: 14px; }
 	.hello p { margin: 4px 0 14px; line-height: 1.5; }
 	.ideas { display: flex; flex-wrap: wrap; gap: 6px; }
-	.idea { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border-radius: 14px; border: 1px solid var(--border-strong); color: var(--text-2); font-size: 12.5px; transition: border-color .15s var(--ease), color .15s var(--ease); }
+	.idea { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border-radius: var(--r-lg); border: 1px solid var(--border-strong); color: var(--text-2); font-size: 12.5px; transition: border-color .15s var(--ease), color .15s var(--ease); }
 	.idea:hover:not(:disabled) { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); }
 	.idea:disabled { opacity: 0.45; cursor: default; }
-	.composer { flex: none; display: flex; flex-direction: column; gap: 2px; margin: 0 10px; padding: 6px 6px 5px 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg); }
+	.composer { flex: none; display: flex; flex-direction: column; gap: 2px; margin: 0 10px; padding: 6px 6px 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg); }
 	.comp-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
 	.grow { flex: 1; }
 	.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }
 	textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.5; padding: 3px 0; max-height: 160px; }
-	.send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: var(--on-accent); }
+	.send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); }
 	.send:disabled { opacity: 0.35; cursor: default; }
 	.foot { flex: none; margin: 6px 12px 8px; font-size: 11px; text-align: center; }
 	@media (max-width: 560px) {

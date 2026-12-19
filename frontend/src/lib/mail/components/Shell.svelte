@@ -350,7 +350,7 @@
   .topbar :global(.corner) { margin-right: 4px; }
   .searchpill {
     flex: 0 1 720px; min-width: 0; display: flex; align-items: center; gap: 10px;
-    height: 40px; padding: 0 10px 0 16px; border-radius: 999px; cursor: text; text-align: left;
+    height: 40px; padding: 0 10px 0 16px; border-radius: var(--r-full); cursor: text; text-align: left;
     background: var(--pane-sunken); color: var(--text-3); border: 1px solid transparent;
     transition: background .12s, border-color .12s, box-shadow .12s;
   }
@@ -358,7 +358,7 @@
   .searchpill .ph { flex: 1; font-size: 14px; }
   .searchpill .kbd { background: transparent; }
   .grow { flex: 1; }
-  .topbar .icon-btn { width: 36px; height: 36px; border-radius: 999px; color: var(--text-2); }
+  .topbar .icon-btn { width: 36px; height: 36px; border-radius: var(--r-full); color: var(--text-2); }
   .topbar a.icon-btn { display: inline-grid; place-items: center; }
   .topbar .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
   .panel {
@@ -403,7 +403,7 @@
   .status-pill {
     position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 45;
     display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px);
-    padding: 7px 14px; border-radius: 999px; font-size: 12.5px; color: var(--text-2);
+    padding: 7px 14px; border-radius: var(--r-full); font-size: 12.5px; color: var(--text-2);
     background: var(--bg-elev); border: 1px solid var(--line-strong); box-shadow: var(--shadow-lg);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; animation: rise .2s var(--ease);
   }
@@ -438,7 +438,7 @@
     bottom: max(18px, env(safe-area-inset-bottom));
     width: 56px;
     height: 56px;
-    border-radius: 18px;
+    border-radius: var(--r-lg);
     border: var(--cta-border);
     background: var(--cta-bg);
     color: var(--cta-text);

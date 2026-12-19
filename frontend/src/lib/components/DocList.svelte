@@ -24,7 +24,7 @@
 </div>
 
 <style>
-	.list { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+	.list { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
 	.row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px 0 12px; border-top: 1px solid var(--border); }
 	.row:first-child { border-top: 0; }
 	.row:hover { background: var(--hover); }

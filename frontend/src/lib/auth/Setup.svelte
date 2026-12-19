@@ -326,7 +326,7 @@
 	.meter[data-s='4'] i { background: var(--c-green); }
 	.section { margin: 14px 0 7px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
 	.choices { display: flex; flex-direction: column; gap: 6px; }
-	.choice { display: flex; align-items: flex-start; gap: 11px; padding: 10px 12px; text-align: left; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--text-2); transition: border-color 0.12s, background 0.12s; }
+	.choice { display: flex; align-items: flex-start; gap: 11px; padding: 10px 12px; text-align: left; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text-2); transition: border-color 0.12s, background 0.12s; }
 	.choice:hover { background: var(--surface-2); }
 	.choice.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); color: var(--text); }
 	.choice > :global(svg) { margin-top: 2px; flex: none; }
@@ -334,15 +334,15 @@
 	.choice b, .row b { font-weight: 600; color: var(--text); }
 	.radio { flex: none; width: 15px; height: 15px; margin-top: 3px; border-radius: 50%; border: 1.5px solid var(--border-strong); }
 	.choice.on .radio { border: 4.5px solid var(--accent); }
-	.row { display: flex; align-items: flex-start; gap: 11px; padding: 11px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--text-2); margin-bottom: 4px; }
+	.row { display: flex; align-items: flex-start; gap: 11px; padding: 11px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text-2); margin-bottom: 4px; }
 	.row > :global(svg) { margin-top: 2px; flex: none; }
-	.summary dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 16px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+	.summary dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 16px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); }
 	.summary dt { color: var(--text-3); }
 	.summary dd { margin: 0; color: var(--text); font-weight: 550; }
 	.note { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 12px; color: var(--text-3); }
 	.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 16px; }
 	@media (max-width: 560px) { .modes { grid-template-columns: 1fr; } }
-	.drop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px 14px; margin-bottom: 12px; border: 1.5px dashed var(--border-strong); border-radius: 10px; background: var(--bg); color: var(--text-3); cursor: pointer; text-align: center; transition: border-color 0.12s, background 0.12s; }
+	.drop { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px 14px; margin-bottom: 12px; border: 1.5px dashed var(--border-strong); border-radius: var(--r-md); background: var(--bg); color: var(--text-3); cursor: pointer; text-align: center; transition: border-color 0.12s, background 0.12s; }
 	.drop:hover, .drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--bg)); }
 	.drop.has { border-style: solid; color: var(--accent); }
 	.drop b { color: var(--text); font-weight: 600; word-break: break-all; }

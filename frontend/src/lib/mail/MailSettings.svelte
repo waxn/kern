@@ -504,7 +504,7 @@
 {/if}
 
 <style>
-  .group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+  .group { border: 1px solid var(--border); border-radius: var(--r-sm); margin-bottom: 8px; }
   .item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
   .item.col { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
   .item:first-child { border-top: 0; }
@@ -518,8 +518,8 @@
   .wide { width: min(280px, 100%); }
   .port { width: 76px; }
   .sel { width: 110px; }
-  .seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); flex-wrap: wrap; }
-  .seg button { padding: 3px 11px; border-radius: 4px; color: var(--text-2); }
+  .seg { display: flex; padding: 2px; border-radius: var(--r-lg); background: var(--surface-2); flex-wrap: wrap; }
+  .seg button { padding: 3px 11px; border-radius: var(--r-full); color: var(--text-2); }
   .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
   .providers { display: flex; flex-wrap: wrap; gap: 6px; }
   .prov { padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text-2); }

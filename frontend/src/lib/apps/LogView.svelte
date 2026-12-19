@@ -165,7 +165,7 @@
 </div>
 
 <style>
-	.log { position: relative; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; }
+	.log { position: relative; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); overflow: hidden; }
 	.bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
 	.find { display: flex; align-items: center; gap: 5px; color: var(--text-3); }
 	.find input { width: 160px; border: 0; outline: 0; background: none; font-size: 12.5px; color: var(--text); }
@@ -183,5 +183,5 @@
 	.mok span { color: var(--c-green); font-weight: 600; }
 	.mc span { color: var(--c-blue); }
 	.none { margin: 0; padding: 16px; color: var(--text-3); font-family: var(--font-sans); font-size: 13px; }
-	.jump { position: absolute; right: 14px; bottom: 12px; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; border-radius: 13px; background: var(--surface-2); border: 1px solid var(--border-strong); font-size: 12px; box-shadow: var(--shadow); }
+	.jump { position: absolute; right: 14px; bottom: 12px; display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border-strong); font-size: 12px; box-shadow: var(--shadow); }
 </style>

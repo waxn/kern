@@ -111,7 +111,7 @@
 {/if}
 
 <style>
-	.group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+	.group { border: 1px solid var(--border); border-radius: var(--r-sm); margin-bottom: 8px; }
 	.item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 	.item:first-child { border-top: 0; }
 	.item > div:first-child { flex: 1; min-width: 220px; }
@@ -121,8 +121,8 @@
 	.item.col { flex-direction: column; align-items: stretch; }
 	.addresses :global(.choices) { margin-top: 8px; }
 	.wide { width: min(260px, 100%); }
-	.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
-	.seg button { padding: 3px 11px; border-radius: 4px; color: var(--text-2); }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
+	.seg button { padding: 3px 11px; border-radius: var(--r-full); color: var(--text-2); }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
 </style>

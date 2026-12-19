@@ -204,7 +204,7 @@
 	.back { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); text-decoration: none; font-size: 12.5px; margin-bottom: 12px; }
 	.back:hover { color: var(--text); }
 	header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-	.tile { flex: none; width: 48px; height: 48px; border-radius: 13px; display: grid; place-items: center; font-size: 26px; background: color-mix(in srgb, var(--app, var(--part-apps)) 16%, var(--surface-2)); }
+	.tile { flex: none; width: 48px; height: 48px; border-radius: var(--r-md); display: grid; place-items: center; font-size: 26px; background: color-mix(in srgb, var(--app, var(--part-apps)) 16%, var(--surface-2)); }
 	.title { flex: 1; min-width: 240px; }
 	.nm { display: flex; align-items: center; gap: 12px; }
 	.nm h1 { margin: 0; }
@@ -212,7 +212,7 @@
 	.sub span, .sub a { display: inline-flex; align-items: center; gap: 4px; }
 	.path { font-family: var(--font-mono); color: var(--text-2); text-decoration: none; }
 	.path:hover { color: var(--accent); }
-	.state { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 12px; background: var(--surface-2); color: var(--text-2); }
+	.state { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: var(--r-full); font-size: 12px; background: var(--surface-2); color: var(--text-2); }
 	.state i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
 	.state.ok { color: var(--c-green); background: color-mix(in srgb, var(--c-green) 13%, transparent); }
 	.state.ok i { background: var(--c-green); }
@@ -222,7 +222,7 @@
 	.state.bad i { background: var(--danger); }
 	@keyframes pulse { 50% { opacity: 0.35; } }
 	.actions { display: flex; gap: 6px; align-items: center; }
-	.banner { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--c-yellow) 10%, var(--surface)); font-size: 13px; color: var(--text-2); }
+	.banner { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; padding: 12px 14px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--c-yellow) 10%, var(--surface)); font-size: 13px; color: var(--text-2); }
 	.banner.bad { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
 	.banner :global(svg) { flex: none; margin-top: 2px; color: var(--danger); }
 	.banner b { color: var(--text); }
@@ -233,7 +233,7 @@
 	.tabs button:hover { color: var(--text); }
 	.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
 	.tabs button :global(svg) { color: var(--accent); }
-	.preview { display: flex; flex-direction: column; height: calc(100dvh - 230px); min-height: 420px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); }
+	.preview { display: flex; flex-direction: column; height: calc(100dvh - 230px); min-height: 420px; border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); }
 	.pbar { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-bottom: 1px solid var(--border); }
 	.url { flex: 1; font-size: 12px; color: var(--text-3); text-align: center; }
 	.mono { font-family: var(--font-mono); }

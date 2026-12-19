@@ -269,7 +269,7 @@
 <style>
 	/* Masonry: CSS columns, 1 to 3 wide depending on the width the page gives us. */
 	.settings { column-width: 330px; column-count: 3; column-gap: 12px; max-width: 100%; min-width: 0; }
-	section { display: block; break-inside: avoid; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); min-width: 0; }
+	section { display: block; break-inside: avoid; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); min-width: 0; }
 	section > * + * { margin-top: 10px; }
 	section.wide { column-span: all; }
 	section.danger { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 5%, var(--surface)); }
@@ -289,7 +289,7 @@
 	.field em { font-style: normal; font-weight: 400; color: var(--text-3); }
 	.field > em { font-size: 12px; }
 	.field .input { width: 100%; }
-	.emoji { width: 40px; height: 34px; border-radius: 8px; border: 1px solid var(--border-strong); font-size: 18px; background: var(--bg); }
+	.emoji { width: 40px; height: 34px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); font-size: 18px; background: var(--bg); }
 	.emoji:hover { background: var(--hover); }
 	.mono { font-family: var(--font-mono); font-size: 12.5px; }
 	.slug { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 3px 0 8px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--bg); font-weight: 400; min-width: 0; }
@@ -299,7 +299,7 @@
 	.slug input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); }
 	.btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
 	.access { display: grid; grid-template-columns: 1fr; gap: 6px; }
-	.opt { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: center; text-align: left; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; color: var(--text-2); }
+	.opt { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: center; text-align: left; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--r-sm); font-size: 12px; color: var(--text-2); }
 	.opt :global(svg) { grid-row: span 2; color: var(--text-3); }
 	.opt b { font-size: 13px; color: var(--text); font-weight: 600; }
 	.opt:hover { background: var(--hover); }

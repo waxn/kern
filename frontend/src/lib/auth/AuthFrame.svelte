@@ -25,7 +25,7 @@
 	main { position: relative; width: min(392px, 100%); display: flex; flex-direction: column; gap: 18px; }
 	main.wide { width: min(560px, 100%); }
 	.brand { display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 18px; font-weight: 650; letter-spacing: -0.015em; text-decoration: none; color: var(--text); }
-	.card { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; padding: 26px 26px 24px; box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent), 0 18px 48px -24px rgba(0, 0, 0, 0.5); }
+	.card { background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-lg); padding: 26px 26px 24px; box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent), 0 18px 48px -24px rgba(0, 0, 0, 0.5); }
 	.foot { margin: 0; text-align: center; font-size: 12px; color: var(--text-3); }
 	@media (max-width: 480px) { .card { padding: 20px 16px; } }
 </style>

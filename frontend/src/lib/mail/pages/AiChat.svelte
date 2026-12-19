@@ -372,7 +372,7 @@
   .hello h1 { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 6px; }
   .hello p { margin: 0 auto 24px; max-width: 480px; line-height: 1.55; }
   .ideas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: left; }
-  .idea { padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text-2); line-height: 1.4; font-size: 13.5px; text-align: left;
+  .idea { padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); color: var(--text-2); line-height: 1.4; font-size: 13.5px; text-align: left;
     transition: border-color .15s var(--ease), color .15s var(--ease), background .15s var(--ease); }
   .idea:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 
@@ -380,7 +380,7 @@
   .msg.user { display: flex; justify-content: flex-end; }
   .bubble { max-width: 85%; padding: 8px 13px; border-radius: 14px 14px 4px 14px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
   .msg.bot { display: flex; gap: 12px; align-items: flex-start; }
-  .avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); }
+  .avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface); }
   .avatar.busy :global(.sparkle) { animation: star-breathe 1.6s ease-in-out infinite; transform-origin: center; }
   @keyframes star-breathe { 0%, 100% { transform: scale(0.78); opacity: 0.65; } 50% { transform: scale(1.08); opacity: 1; } }
   .reply { flex: 1; min-width: 0; padding-top: 3px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
@@ -406,15 +406,15 @@
   .prose :global(li) { margin: 2px 0; }
   .prose :global(h4) { margin: 10px 0 4px; font-size: 14.5px; }
   .prose :global(code) { padding: 1px 5px; border-radius: 4px; background: var(--code-bg); font-size: 12.5px; }
-  .prose :global(pre) { margin: 0 0 8px; padding: 10px 12px; border-radius: 8px; background: var(--code-bg); overflow-x: auto; font: 12.5px/1.5 var(--font-mono); }
+  .prose :global(pre) { margin: 0 0 8px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--code-bg); overflow-x: auto; font: 12.5px/1.5 var(--font-mono); }
   .prose :global(pre code) { background: none; padding: 0; color: inherit; }
-  .prose :global(.table-wrap) { margin: 4px 0 10px; overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+  .prose :global(.table-wrap) { margin: 4px 0 10px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-sm); }
   .prose :global(table) { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.45; }
   .prose :global(th), .prose :global(td) { padding: 7px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
   .prose :global(th) { font-weight: 600; background: var(--surface-2, var(--hover)); white-space: nowrap; }
 
   .sources { display: flex; flex-wrap: wrap; gap: 4px 6px; }
-  .src { max-width: 260px; padding: 1px 8px; border-radius: 9px; font-size: 11.5px; color: var(--text-2); text-decoration: none; background: var(--hover); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .src { max-width: 260px; padding: 1px 8px; border-radius: var(--r-md); font-size: 11.5px; color: var(--text-2); text-decoration: none; background: var(--hover); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .src:hover { color: var(--text); background: var(--active); }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
   .meta .model { font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; }
@@ -423,17 +423,17 @@
 
   .composer-wrap { flex: none; padding: 8px 24px 14px; }
   .error { max-width: 760px; margin: 0 auto 8px; font-size: 13px; color: var(--danger); }
-  .composer { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 6px 14px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface);
+  .composer { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 6px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface);
     transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
   .composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
   textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; line-height: 1.5; padding: 4px 0; max-height: 220px; }
   .comp-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .hint { font-size: 12px; }
   .pick { font: inherit; font-size: 12px; color: var(--text-2); background: var(--surface); border: 1px solid var(--border);
-          border-radius: 6px; padding: 2px 6px; max-width: 60%; min-width: 0; text-overflow: ellipsis; cursor: pointer; }
+          border-radius: var(--r-sm); padding: 2px 6px; max-width: 60%; min-width: 0; text-overflow: ellipsis; cursor: pointer; }
   .pick:hover { background: var(--hover); }
   .grow { flex: 1; }
-  .send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: var(--on-accent); transition: filter .12s, opacity .12s; }
+  .send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); transition: filter .12s, opacity .12s; }
   .send:hover:not(:disabled) { filter: brightness(1.08); }
   .send:disabled { opacity: 0.35; cursor: default; }
   .note { max-width: 760px; margin: 6px auto 0; font-size: 11.5px; text-align: center; }

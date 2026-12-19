@@ -283,24 +283,24 @@
   }
   .menu button, .menu a {
     display: flex; align-items: center; gap: 10px; border: 0; background: none; text-align: left;
-    padding: 7px 10px; border-radius: 7px; cursor: pointer; color: var(--text); font-size: 13px; text-decoration: none;
+    padding: 7px 10px; border-radius: var(--r-sm); cursor: pointer; color: var(--text); font-size: 13px; text-decoration: none;
   }
   .menu button:hover, .menu a:hover { background: var(--bg-hover); }
   .details {
     display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0 14px 10px 62px;
-    padding: 10px 12px; background: var(--bg-sunken); border-radius: 8px; font-size: 12.5px;
+    padding: 10px 12px; background: var(--bg-sunken); border-radius: var(--r-sm); font-size: 12.5px;
   }
   .details dt { color: var(--text-3); }
   .details dd { margin: 0; overflow-wrap: anywhere; }
   .note {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-    margin: 0 14px 10px 62px; padding: 8px 12px; border-radius: 8px; font-size: 13px;
+    margin: 0 14px 10px 62px; padding: 8px 12px; border-radius: var(--r-sm); font-size: 13px;
     background: var(--bg-sunken); color: var(--text-2);
   }
   .note.warn { background: var(--warn-soft); color: var(--warn); }
   .otp {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    margin: 0 14px 12px 62px; padding: 10px 12px 10px 14px; border-radius: 10px;
+    margin: 0 14px 12px 62px; padding: 10px 12px 10px 14px; border-radius: var(--r-md);
     background: var(--bg-sunken); border: 1px solid var(--line);
   }
   .otp-text { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
@@ -308,7 +308,7 @@
   .otp-code { font: 600 20px var(--mono); letter-spacing: .14em; color: var(--text); user-select: all; }
   .files { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 14px 12px 62px; }
   .file {
-    display: flex; align-items: center; width: 240px; border: 1px solid var(--line); border-radius: 10px;
+    display: flex; align-items: center; width: 240px; border: 1px solid var(--line); border-radius: var(--r-md);
     background: var(--pane); color: var(--text);
   }
   .file:hover { border-color: var(--line-strong); background: var(--bg-hover); }
@@ -318,7 +318,7 @@
   }
   .can .fmain { cursor: zoom-in; }
   .file img, .file .ext {
-    grid-row: span 2; width: 40px; height: 40px; border-radius: 6px; object-fit: cover; background: var(--bg-sunken);
+    grid-row: span 2; width: 40px; height: 40px; border-radius: var(--r-sm); object-fit: cover; background: var(--bg-sunken);
     display: grid; place-items: center; font: 600 10px var(--mono); color: var(--text-2); letter-spacing: .03em;
   }
   .ext.play { color: var(--accent-ink); }

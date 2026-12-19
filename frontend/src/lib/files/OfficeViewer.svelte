@@ -98,7 +98,7 @@
 	.tabs button { padding: 3px 12px; border-radius: var(--radius-sm); color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
 	.tabs button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.deck { flex: 1; overflow: auto; padding: 18px; display: grid; gap: 14px; align-content: start; background: var(--surface-2); }
-	.slide { position: relative; max-width: 760px; width: 100%; margin: 0 auto; padding: 26px 30px; border-radius: 8px; background: #fff; color: #1d1d1b; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16); }
+	.slide { position: relative; max-width: 760px; width: 100%; margin: 0 auto; padding: 26px 30px; border-radius: var(--r-sm); background: #fff; color: #1d1d1b; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16); }
 	.slide h3 { margin: 0 0 10px; font-size: 20px; line-height: 1.25; }
 	.slide p { margin: 4px 0; line-height: 1.5; }
 	.num { position: absolute; top: 8px; right: 12px; font-size: 11.5px; color: #8a8a85; }

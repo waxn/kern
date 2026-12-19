@@ -60,7 +60,7 @@
 
 <style>
 	.files { display: flex; flex-direction: column; gap: 12px; }
-	.file { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+	.file { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; background: var(--surface); }
 	header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 5px 10px 5px 6px; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 13px; }
 	.path { font: 12.5px var(--font-mono); color: var(--text); text-align: left; }
 	.path:not(:disabled):hover { color: var(--accent); }

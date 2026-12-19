@@ -193,5 +193,5 @@
 	.th img { width: 100%; height: 100%; object-fit: cover; }
 	.bt { flex: 0 1 auto; }
 	.bm .faint { flex: 1; font-size: 12.5px; }
-	.new { font-style: normal; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 8px; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+	.new { font-style: normal; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: var(--r-sm); color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
 </style>

@@ -33,11 +33,11 @@
 	--shadow-sm: none;
 	--shadow-lg: var(--shadow);
 	--card-border: 1px solid var(--border);
-	--radius-lg: 12px;
+	--radius-lg: var(--r-md);
 	/* The panel tokens (--pane…) live in app.css; Files and Calendar share them. */
 	/* An open message: a soft tinted card on the panel. */
 	--msg-bg: color-mix(in srgb, var(--text) 3%, var(--pane));
-	--msg-radius: 14px;
+	--msg-radius: var(--r-lg);
 	--display: var(--font-sans);
 	--display-style: normal;
 	--display-weight: 650;
@@ -88,7 +88,7 @@
 .mail-app .input { height: 32px; width: 100%; padding: 0 10px; background: var(--bg); color: var(--text); }
 .mail-app textarea.input { height: auto; padding: 8px 10px; line-height: 1.5; }
 .mail-app .chip {
-	border-radius: 10px; font-size: 11.5px; height: 19px;
+	border-radius: var(--r-md); font-size: 11.5px; height: 19px;
 	color: var(--chip, var(--text-2));
 	background: color-mix(in srgb, var(--chip, var(--text-2)) var(--tint), transparent);
 }

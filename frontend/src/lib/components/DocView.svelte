@@ -358,7 +358,7 @@
 	.head { position: relative; padding-top: 44px; }
 	.head.has-cover { padding-top: 14px; }
 	.head.has-cover.has-icon { padding-top: 0; }
-	.icon { display: block; font-size: 54px; line-height: 1; margin: 0 0 6px -4px; padding: 4px; border-radius: 8px; }
+	.icon { display: block; font-size: 54px; line-height: 1; margin: 0 0 6px -4px; padding: 4px; border-radius: var(--r-sm); }
 	.has-cover .icon { margin-top: -34px; position: relative; }
 	.icon:hover { background: var(--hover); }
 	.adders { display: flex; gap: 2px; margin-left: -8px; height: 28px; opacity: 0; transition: opacity 0.12s; }

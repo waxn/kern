@@ -257,11 +257,11 @@
 	.mono { font-family: var(--font-mono); }
 	.tagline { display: flex; align-items: center; gap: 6px; margin: 0; }
 	.nh { display: flex; align-items: center; }
-	.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
-	.seg button { padding: 1px 9px; border-radius: 4px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
+	.seg button { padding: 1px 9px; border-radius: var(--r-full); color: var(--text-2); font-size: 12px; font-weight: 500; }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.prev { min-height: 120px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
-	.drop { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; border: 1px dashed var(--border-strong); border-radius: 8px; color: var(--text-2); font-size: 13px; cursor: pointer; text-align: center; }
+	.drop { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; border: 1px dashed var(--border-strong); border-radius: var(--r-sm); color: var(--text-2); font-size: 13px; cursor: pointer; text-align: center; }
 	.drop:hover, .drop.over { border-color: var(--accent); background: var(--hover); }
 	.files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 	.files li { display: flex; align-items: center; gap: 8px; }
@@ -281,7 +281,7 @@
 	.md :global(p) { margin: 0 0 10px; }
 	.md :global(a) { color: var(--accent); }
 	.md :global(code) { font: 0.88em var(--font-mono); padding: 1.5px 5px; border-radius: 4px; background: var(--code-bg); }
-	.md :global(pre) { padding: 10px 12px; border-radius: 6px; background: var(--code-bg); overflow-x: auto; }
+	.md :global(pre) { padding: 10px 12px; border-radius: var(--r-sm); background: var(--code-bg); overflow-x: auto; }
 	.md :global(pre code) { padding: 0; background: none; }
 	.md :global(ul), .md :global(ol) { padding-left: 22px; margin: 0 0 10px; }
 	.md :global(h1), .md :global(h2), .md :global(h3) { font-size: 1.05em; margin: 12px 0 6px; }

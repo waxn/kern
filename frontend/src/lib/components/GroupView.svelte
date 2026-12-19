@@ -223,14 +223,14 @@
 	.group { margin-bottom: 4px; }
 	.stats { margin: 2px 0 18px; font-size: 13px; }
 	.create { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
-	.tile { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2); font-weight: 520;
+	.tile { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 12px; border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2); font-weight: 520;
 		transition: border-color .15s var(--ease), color .15s var(--ease), background .15s var(--ease); }
 	.tile:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
 	.tile :global(svg) { color: var(--accent); }
 
 	.grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
 	.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-	.card { border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--surface) 55%, transparent); padding: 10px 12px; min-width: 0; }
+	.card { border: 1px solid var(--border); border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface) 55%, transparent); padding: 10px 12px; min-width: 0; }
 	.card.db { padding: 4px 14px 6px; }
 	.card.db :global(.dbv.inline) { margin: 6px 0 4px; }
 	.card.blank { display: flex; gap: 14px; padding: 18px; color: var(--text-2); border-style: dashed; }
@@ -242,7 +242,7 @@
 	.pad { margin: 4px 0; font-size: 13px; line-height: 1.5; }
 	.hint { text-align: left; }
 	.hint:hover { color: var(--text-2); }
-	.quick { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; margin-bottom: 8px; border-radius: 8px; background: var(--hover); }
+	.quick { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; margin-bottom: 8px; border-radius: var(--r-sm); background: var(--hover); }
 	.bare { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 13px; }
 	.agenda { display: flex; flex-direction: column; }
 	.day { margin: 8px 0 2px; font-size: 12px; font-weight: 600; color: var(--text-2); }

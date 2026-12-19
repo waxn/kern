@@ -163,22 +163,22 @@
 	.tiny { font-size: 11.5px; }
 	p { margin: 4px 0; }
 	.timeline { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
-	li { position: relative; padding: 6px 8px; border-radius: 8px; }
+	li { position: relative; padding: 6px 8px; border-radius: var(--r-sm); }
 	li.current { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 	.dot { position: absolute; left: -21px; top: 13px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--text-3); }
 	.dot.change { border-color: var(--accent); background: var(--accent); }
 	.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 	.when { display: flex; align-items: baseline; gap: 8px; color: inherit; font: inherit; font-size: 13.5px; text-align: left; padding: 0; }
 	.when:not(:disabled):hover b { text-decoration: underline; }
-	.tag { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: var(--surface-2); color: var(--text-2); }
+	.tag { font-size: 11px; padding: 1px 6px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); }
 	.tag.change { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 	.sub { margin-top: 2px; color: var(--text-2); }
 	.sub.down { color: var(--c-green, #2e8b57); }
 	.sub.up { color: var(--c-red, #c0392b); }
-	.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; border-radius: 6px; color: var(--text-2); }
+	.icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; border-radius: var(--r-sm); color: var(--text-2); }
 	.icon-btn:hover, .icon-btn.on { color: var(--text); background: var(--hover); }
 	.more { margin: 6px 0 0 14px; }
-	.diff { margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
+	.diff { margin-top: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); overflow: hidden; }
 	.diff > .small { padding: 8px 10px; }
 	.dhead { padding: 6px 10px; border-bottom: 1px solid var(--border); }
 	.dhead .add { color: var(--c-green, #2e8b57); font-weight: 600; }

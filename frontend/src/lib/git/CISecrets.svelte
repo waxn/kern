@@ -87,7 +87,7 @@
 	.set { margin-bottom: 28px; }
 	.set :global(h3) { display: flex; align-items: center; gap: 7px; font-size: 14.5px; margin: 0 0 4px; }
 	.set :global(.muted) { margin: 0 0 10px; font-size: 13px; }
-	.box { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; }
+	.box { border: 1px solid var(--border); border-radius: var(--r-lg); margin-bottom: 10px; }
 	.row { display: flex; align-items: center; gap: 12px; padding: 7px 10px; flex-wrap: wrap; }
 	.row + .row { border-top: 1px solid var(--border); }
 	.pat { font-size: 13px; }

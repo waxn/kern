@@ -101,7 +101,7 @@
 
 <style>
 	.board { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 10px; align-items: flex-start; font-family: var(--font-sans); font-size: 13.5px; }
-	.col { flex: none; width: 260px; display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 8px; background: color-mix(in srgb, var(--surface-2) 60%, transparent); transition: background 0.12s; }
+	.col { flex: none; width: 260px; display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--surface-2) 60%, transparent); transition: background 0.12s; }
 	.col.over { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 	.col.folded { width: 42px; align-items: center; gap: 8px; padding: 8px 0; cursor: pointer; }
 	.vert { writing-mode: vertical-rl; height: auto; padding: 7px 0; }

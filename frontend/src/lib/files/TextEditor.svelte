@@ -264,8 +264,8 @@
 <style>
 	.ed { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 	.tools { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); flex: none; }
-	.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
-	.seg button { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 4px; color: var(--text-2); font-size: 12.5px; }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
+	.seg button { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-full); color: var(--text-2); font-size: 12.5px; }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.status { font-size: 12.5px; margin-left: 4px; }
 	.unsaved { color: var(--accent); }
@@ -299,7 +299,7 @@
 	.md :global(:first-child) { margin-top: 0; }
 	.md :global(a) { color: var(--accent); }
 	.md :global(code) { font: 0.88em var(--font-mono); background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
-	.md :global(pre) { background: var(--code-bg); padding: 12px 14px; border-radius: 6px; overflow: auto; }
+	.md :global(pre) { background: var(--code-bg); padding: 12px 14px; border-radius: var(--r-sm); overflow: auto; }
 	.md :global(pre code) { background: none; padding: 0; }
 	.md :global(blockquote) { margin: 0.8em 0; padding: 0 0 0 14px; border-left: 3px solid var(--border-strong); color: var(--text-2); }
 	.md :global(table) { border-collapse: collapse; margin: 0.8em 0; }

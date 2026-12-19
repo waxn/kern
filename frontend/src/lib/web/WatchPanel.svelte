@@ -106,7 +106,7 @@
 </div>
 
 <style>
-	.box { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+	.box { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); }
 	.watch.on { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 	.toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13.5px; color: var(--text); }
 	.check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
@@ -114,13 +114,13 @@
 	select { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 4px 6px; font: inherit; font-size: 13px; background: var(--surface); color: var(--text); flex: 1; min-width: 0; }
 	.small { font-size: 12.5px; }
 	p { margin: 0; }
-	.warn { padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--c-orange, #d9822b) 15%, transparent); }
+	.warn { padding: 6px 8px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--c-orange, #d9822b) 15%, transparent); }
 	.price { display: flex; align-items: baseline; gap: 10px; }
 	.price b { font-size: 20px; font-variant-numeric: tabular-nums; }
 	.price span { display: inline-flex; align-items: center; gap: 3px; font-size: 12.5px; }
 	.down { color: var(--c-green, #2e8b57); }
 	.up { color: var(--c-red, #c0392b); }
-	.change { padding: 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); }
+	.change { padding: 8px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--border); }
 	.change.fresh { border-color: var(--accent); }
 	ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
 	.snips li { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }

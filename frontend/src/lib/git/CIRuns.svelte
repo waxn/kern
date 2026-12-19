@@ -365,7 +365,7 @@
 	.sel select { border: 0; outline: 0; background: none; color: var(--text); font: 13px var(--font-mono); max-width: 200px; }
 	.hint { margin: 0 0 12px; font-size: 13px; color: var(--text-2); }
 	.hint.bad, .jnote.bad { color: var(--c-red); }
-	.box { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); margin-bottom: 14px; }
+	.box { border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); margin-bottom: 14px; }
 	.run { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-top: 1px solid var(--border); color: var(--text); text-decoration: none; }
 	.run:first-child { border-top: 0; }
 	.run:hover { background: var(--hover); }
@@ -388,7 +388,7 @@
 	.rtitle h2 { margin: 0 0 2px; font-size: 16px; font-weight: 650; overflow-wrap: anywhere; }
 	.rtitle .faint { font-size: 12.5px; }
 	.rmeta { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-	.errbox { margin: 10px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--code-bg); color: var(--c-red); font: 12.5px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+	.errbox { margin: 10px 0 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--code-bg); color: var(--c-red); font: 12.5px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 	.cols { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 14px; align-items: start; }
 	.jobs { display: flex; flex-direction: column; margin: 0; }
 	.job { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); text-align: left; font-size: 13px; color: var(--text-2); }
@@ -397,7 +397,7 @@
 	.job.on { background: var(--surface-2); color: var(--text); font-weight: 550; box-shadow: inset 2px 0 0 var(--accent); }
 	.jnote { margin: 0 0 6px; font-size: 12.5px; color: var(--text-2); }
 	.logwrap { position: relative; }
-	.log { height: min(62vh, 640px); min-height: 220px; overflow: auto; padding: 8px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); font: 12.5px/1.55 var(--font-mono); }
+	.log { height: min(62vh, 640px); min-height: 220px; overflow: auto; padding: 8px 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--code-bg); font: 12.5px/1.55 var(--font-mono); }
 	.ln { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 14px; min-height: 1.55em; }
 	.ln:hover { background: var(--hover); }
 	.ln.step { margin-top: 8px; padding-top: 3px; padding-bottom: 3px; font-weight: 650; color: var(--c-blue); border-top: 1px solid var(--border); }

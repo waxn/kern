@@ -105,7 +105,7 @@
 <style>
 	.overlay { position: fixed; inset: 0; z-index: 940; display: flex; flex-direction: column; background: rgba(0, 0, 0, 0.85); animation: fade 0.12s; }
 	.overlay.sheet { background: rgba(0, 0, 0, 0.55); padding: 18px; }
-	.panel { flex: 1; min-height: 0; display: flex; flex-direction: column; max-width: 1400px; width: 100%; margin: 0 auto; background: var(--bg); color: var(--text); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); animation: pop 0.14s var(--ease); }
+	.panel { flex: 1; min-height: 0; display: flex; flex-direction: column; max-width: 1400px; width: 100%; margin: 0 auto; background: var(--bg); color: var(--text); border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow); animation: pop 0.14s var(--ease); }
 	.head { display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); flex: none; }
 	.name { font-weight: 550; }
 	.size { font-size: 12px; white-space: nowrap; }
@@ -113,7 +113,7 @@
 	.body { flex: 1; min-height: 0; position: relative; }
 	.layer { position: absolute; inset: 0; }
 	.layer.hidden { display: none; }
-	.seg { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; margin-right: 4px; }
+	.seg { display: flex; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; margin-right: 4px; }
 	.seg button { border: 0; background: transparent; color: var(--text-2, inherit); padding: 3px 10px; font-size: 12.5px; cursor: pointer; }
 	.seg button + button { border-left: 1px solid var(--border); }
 	.seg button.on { background: var(--text); color: var(--bg); }

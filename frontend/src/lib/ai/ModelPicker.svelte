@@ -68,12 +68,12 @@
 
 <style>
 	.picker { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
-	.trigger { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; height: 26px; padding: 0 7px; border: 0; border-radius: 7px; background: none; color: var(--text-3); font-size: 12.5px; transition: background .12s, color .12s; }
+	.trigger { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; height: 26px; padding: 0 7px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text-3); font-size: 12.5px; transition: background .12s, color .12s; }
 	.trigger:hover:not(:disabled), .trigger[aria-expanded='true'] { background: var(--hover); color: var(--text-2); }
 	.trigger:disabled { opacity: 0.5; cursor: default; }
 	.name { min-width: 0; }
 	.menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30; width: min(300px, calc(100vw - 32px)); max-height: 340px; overflow-y: auto; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
-	.opt { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 8px; border: 0; border-radius: 7px; background: none; text-align: left; color: var(--text-2); }
+	.opt { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 8px; border: 0; border-radius: var(--r-sm); background: none; text-align: left; color: var(--text-2); }
 	.opt:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 	.opt[aria-selected='true'] { color: var(--text); }
 	.opt:disabled { opacity: 0.5; cursor: default; }

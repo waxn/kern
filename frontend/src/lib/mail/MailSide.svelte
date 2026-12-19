@@ -49,14 +49,14 @@
 <style>
   .mail-side { height: 100%; display: flex; flex-direction: column; background: var(--bg-side); user-select: none; font-size: 13.5px; }
   .top { padding: 2px 8px 6px; flex: none; }
-  .nav { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 12px; border-radius: 8px; color: var(--text-2); text-decoration: none; }
+  .nav { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 12px; border-radius: var(--r-sm); color: var(--text-2); text-decoration: none; }
   .nav:hover { background: var(--hover); color: var(--text); }
   .nav.active { background: var(--active); color: var(--text); }
   .nav span { flex: 1; text-align: left; }
   /* The one big button: Compose, a filled pill in the accent. */
   .compose {
     display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; height: 42px; margin: 4px 0 10px;
-    border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: 14px; cursor: pointer;
+    border-radius: var(--r-full); background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: 14px; cursor: pointer;
     box-shadow: 0 1px 2px rgb(0 0 0 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.18);
     transition: filter 0.12s var(--ease), box-shadow 0.12s var(--ease), transform 0.12s var(--ease);
   }

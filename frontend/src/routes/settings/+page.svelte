@@ -530,10 +530,10 @@
 	.tabs button { padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; white-space: nowrap; }
 	.tabs button:hover { color: var(--text-2); }
 	.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
-	.group { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin-bottom: 8px; }
+	.group { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); margin-bottom: 8px; }
 	/* Tiled cards: each .item in a .grid is one card; .full cards span the row. auto-fit collapses empty tracks, so a lone card fills the width. */
 	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: start; margin-bottom: 8px; }
-	.grid > .item, .grid > .item:first-child { flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+	.grid > .item, .grid > .item:first-child { flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
 	.grid > .item > div:first-child { flex: none; width: 100%; min-width: 0; }
 	.grid > .item.col { align-items: stretch; }
 	.grid > .item.tight { flex-direction: row; align-items: center; justify-content: space-between; padding: 9px 14px; }
@@ -546,13 +546,16 @@
 	.item > div:first-child { flex: 1; min-width: 220px; }
 	.item b { display: block; font-weight: 550; }
 	.item span { color: var(--text-3); font-size: 12.5px; }
-	.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
-	.seg button { padding: 3px 11px; border-radius: 4px; color: var(--text-2); }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
+	.seg button { padding: 3px 11px; border-radius: var(--r-full); color: var(--text-2); }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.accents { display: flex; align-items: center; gap: 7px; }
 	.sw { width: 20px; height: 20px; border-radius: 50%; }
 	.sw.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--text-2); }
-	input[type='color'] { width: 26px; height: 24px; padding: 0; border: 1px solid var(--border-strong); border-radius: 4px; background: none; }
+	input[type='color'] { width: 22px; height: 22px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: none; overflow: hidden; cursor: pointer; }
+	input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
+	input[type='color']::-webkit-color-swatch { border: 0; border-radius: 50%; }
+	input[type='color']::-moz-color-swatch { border: 0; border-radius: 50%; }
 	.num { width: 90px; text-align: right; }
 	.ret { display: flex; align-items: center; gap: 8px; }
 	input[type='range'], .item input[type='checkbox'], .checks input { accent-color: var(--accent); }
@@ -563,7 +566,7 @@
 	.checks label { display: flex; align-items: center; gap: 5px; color: var(--text-2); }
 	.favs { display: flex; flex-wrap: wrap; gap: 6px; }
 	.favs .chip button { display: grid; color: inherit; opacity: 0.6; }
-	.keybtn { min-width: 120px; padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); font: 12.5px var(--font-mono); color: var(--text-2); background: var(--bg); }
+	.keybtn { min-width: 120px; padding: 3px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-full); font: 12.5px var(--font-mono); color: var(--text-2); background: var(--bg); }
 	.keybtn:hover { border-color: var(--accent); }
 	.keybtn.capturing { border-color: var(--accent); color: var(--accent); }
 	.keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
@@ -578,7 +581,7 @@
 	.aihead b { display: block; }
 	.aihead span { color: var(--text-3); font-size: 12.5px; }
 	.providers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-	.prov { padding: 5px 11px; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text-2); }
+	.prov { padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-full); color: var(--text-2); }
 	.prov:hover { background: var(--hover); }
 	.prov.on { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 	.wide { width: min(320px, 100%); }

@@ -129,7 +129,7 @@
 <style>
 	.overlay { position: fixed; inset: 0; z-index: 90; display: grid; place-items: start center; padding-top: 12vh; background: rgb(0 0 0 / 0.42); }
 	form { display: grid; gap: 12px; }
-	.dialog { width: min(480px, calc(100vw - 24px)); max-height: 82vh; overflow-y: auto; padding: 16px 18px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow); }
+	.dialog { width: min(480px, calc(100vw - 24px)); max-height: 82vh; overflow-y: auto; padding: 16px 18px 14px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow); }
 	header { display: flex; align-items: center; justify-content: space-between; }
 	h2 { margin: 0; font-size: 15px; font-weight: 650; }
 	.title { font: inherit; font-size: 18px; font-weight: 600; padding: 4px 0 8px; border: 0; border-bottom: 1px solid var(--border-strong); outline: 0; background: none; color: var(--text); }

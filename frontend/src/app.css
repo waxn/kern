@@ -5,8 +5,19 @@
 	--font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
 	--font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
 	--font-editor: var(--font-sans);
-	--radius: 6px;
-	--radius-sm: 4px;
+	/* One shape per role (Material 3's shape scale, 4 / 8 / 12 / 16 / full):
+	   - things you press, search fields and chips: full (pills; icon buttons are circles)
+	   - text fields, rows, tiles and anything inside a card: 8px (--radius)
+	   - menus and popovers: 12px; cards and panes: 16px
+	   - text-level marks (code, kbd, highlights): 2-4px
+	   A corner inside another keeps the gap even: inner radius = outer radius - padding. */
+	--r-xs: 4px;
+	--r-sm: 8px;
+	--r-md: 12px;
+	--r-lg: 16px;
+	--r-full: 999px;
+	--radius: var(--r-sm);
+	--radius-sm: 6px;
 	--row-h: 28px;
 	--block-gap: 1px;
 	--editor-size: 15.5px;
@@ -117,9 +128,9 @@ a { color: inherit; }
 /* ---------- primitives ---------- */
 .btn {
 	display: inline-flex; align-items: center; gap: 6px;
-	height: 28px; padding: 0 10px; border-radius: var(--radius);
+	height: 28px; padding: 0 12px; border-radius: var(--r-full);
 	border: 1px solid var(--border-strong); background: var(--surface);
-	color: var(--text); white-space: nowrap;
+	color: var(--text); white-space: nowrap; text-decoration: none;
 	transition: background 0.12s var(--ease), border-color 0.12s var(--ease);
 }
 .btn:hover { background: var(--surface-2); }
@@ -132,7 +143,7 @@ a { color: inherit; }
 
 .icon-btn {
 	display: inline-grid; place-items: center; flex: none;
-	width: 26px; height: 26px; border-radius: var(--radius-sm); color: var(--text-2);
+	width: 26px; height: 26px; border-radius: 50%; color: var(--text-2);
 	transition: background 0.12s var(--ease), color 0.12s var(--ease);
 }
 .icon-btn:hover, .icon-btn.on { background: var(--hover); color: var(--text); }
@@ -147,15 +158,17 @@ textarea.input { height: auto; padding: 6px 8px; resize: vertical; }
 select.input { padding-right: 4px; }
 
 .popover {
-	background: var(--surface); border-radius: 8px; box-shadow: var(--shadow);
+	background: var(--surface); border-radius: var(--r-md); box-shadow: var(--shadow);
 	animation: pop 0.11s var(--ease);
 }
+/* A dialog is a card on a scrim, so it takes the card corner, not the menu one. */
+.dialog.popover { border-radius: var(--r-lg); }
 @keyframes pop { from { opacity: 0; transform: translateY(-3px) scale(0.985); } }
 @keyframes fade { from { opacity: 0; } }
 
 .menu-item {
 	display: flex; align-items: center; gap: 8px; width: 100%;
-	min-height: 28px; padding: 3px 8px; border-radius: var(--radius-sm);
+	min-height: 28px; padding: 3px 8px; border-radius: var(--r-sm);
 	text-align: left; color: var(--text);
 }
 .menu-item:hover, .menu-item.active { background: var(--hover); }
@@ -175,7 +188,7 @@ kbd {
 
 .chip {
 	display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px;
-	border-radius: 10px; font-size: 12px; white-space: nowrap;
+	border-radius: var(--r-full); font-size: 12px; white-space: nowrap;
 	color: var(--chip, var(--text-2));
 	background: color-mix(in srgb, var(--chip, var(--text-2)) var(--tint), transparent);
 }
@@ -190,7 +203,7 @@ kbd {
 .page h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 4px; }
 .page .lede { color: var(--text-2); margin: 0 0 22px; }
 .section-title { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); margin: 22px 0 6px; }
-.empty { padding: 28px 16px; text-align: center; color: var(--text-2); border: 1px dashed var(--border-strong); border-radius: 8px; }
+.empty { padding: 28px 16px; text-align: center; color: var(--text-2); border: 1px dashed var(--border-strong); border-radius: var(--r-md); }
 .empty b { display: block; color: var(--text); font-weight: 550; margin-bottom: 2px; }
 
 /* ---------- rich text (rendered from stored HTML, hence global) ---------- */

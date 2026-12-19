@@ -62,7 +62,7 @@
 </form>
 
 <style>
-	.group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+	.group { border: 1px solid var(--border); border-radius: var(--r-sm); margin-bottom: 8px; }
 	.item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 	.item:first-child { border-top: 0; }
 	.item > div:first-child { flex: 1; min-width: 200px; }

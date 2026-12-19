@@ -169,7 +169,7 @@
 	.tag { flex: none; font-size: 10.5px; letter-spacing: 0.02em; text-transform: uppercase; color: var(--text-3); }
 	.live .tag { color: color-mix(in srgb, var(--accent) 80%, var(--text-3)); }
 	.grow { flex: 1; }
-	.act { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border-radius: 5px; color: var(--text-3); font-size: 12px; text-decoration: none; opacity: 0; transition: opacity .12s var(--ease); }
+	.act { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border-radius: var(--r-sm); color: var(--text-3); font-size: 12px; text-decoration: none; opacity: 0; transition: opacity .12s var(--ease); }
 	.act.icon { padding: 0 4px; }
 	.range:hover .act, .range:focus-within .act, .range:not(.live) .act { opacity: 1; }
 	.act:hover { background: var(--hover); color: var(--text); }
@@ -178,7 +178,7 @@
 	.pad { padding: 8px 12px; font-size: 13px; }
 	.note { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--text-2); font-size: 13px; }
 	.lost { display: flex; align-items: center; gap: 12px; padding: 10px 12px; font-family: var(--font-sans); }
-	.art { position: relative; flex: none; width: 76px; height: 60px; border-radius: 8px; overflow: hidden; background: var(--bg); }
+	.art { position: relative; flex: none; width: 76px; height: 60px; border-radius: var(--r-sm); overflow: hidden; background: var(--bg); }
 	.why { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13px; }
 	.btns { display: flex; gap: 6px; margin-top: 5px; }
 	.btns .btn { height: 26px; padding: 0 10px; font-size: 12.5px; }

@@ -231,7 +231,7 @@
 	.items { display: flex; flex-direction: column; gap: 6px; }
 	.item {
 		display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left;
-		padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+		padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-sm);
 		transition: background 0.12s var(--ease), border-color 0.12s var(--ease);
 	}
 	.item:hover { background: var(--hover); }
@@ -246,8 +246,8 @@
 
 	section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 	.top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-	.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
-	.seg button { padding: 3px 12px; border-radius: 4px; color: var(--text-2); }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
+	.seg button { padding: 3px 12px; border-radius: var(--r-full); color: var(--text-2); }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 
 	.title {
@@ -272,7 +272,7 @@
 		font-size: 14.5px; line-height: 1.65;
 	}
 	.prev {
-		min-height: 360px; padding: 18px 26px; border: 1px solid var(--border); border-radius: 8px;
+		min-height: 360px; padding: 18px 26px; border: 1px solid var(--border); border-radius: var(--r-sm);
 		background: var(--surface); font-size: 15.5px; line-height: 1.7;
 	}
 	.prev :global(h2), .prev :global(h3), .prev :global(h4), .prev :global(h5), .prev :global(h6) {
@@ -288,12 +288,12 @@
 	.prev :global(li + li) { margin-top: 0.25em; }
 	.prev :global(blockquote) { padding: 0.1em 0 0.1em 1em; border-left: 3px solid var(--accent); color: var(--text-2); }
 	.prev :global(pre) {
-		padding: 12px 14px; overflow-x: auto; border: 1px solid var(--border); border-radius: 6px;
+		padding: 12px 14px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-sm);
 		background: var(--surface-2); font: 13px/1.55 var(--font-mono);
 	}
 	.prev :global(pre code) { padding: 0; border-radius: 0; background: none; color: var(--text); font: inherit; }
 	.prev :global(hr) { border: 0; border-top: 1px solid var(--border-strong); }
-	.prev :global(img) { display: block; max-width: 100%; height: auto; border-radius: 6px; }
+	.prev :global(img) { display: block; max-width: 100%; height: auto; border-radius: var(--r-sm); }
 	.prev :global(s) { color: var(--text-2); }
 
 	.actionbar {

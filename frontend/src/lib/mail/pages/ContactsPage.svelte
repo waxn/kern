@@ -424,17 +424,17 @@
   .small { font-size: 12.5px; }
   .grow { flex: 1; min-width: 0; }
   .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .card { background: var(--bg-elev); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 16px; }
+  .card { background: var(--bg-elev); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px 18px; margin-top: 16px; }
   .link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: none; }
   .link:hover { text-decoration: underline; }
-  .chip { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--bg-hover); color: var(--text-2); }
-  .error { color: var(--danger); background: var(--danger-soft); padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+  .chip { font-size: 11.5px; padding: 2px 8px; border-radius: var(--r-full); background: var(--bg-hover); color: var(--text-2); }
+  .error { color: var(--danger); background: var(--danger-soft); padding: 8px 10px; border-radius: var(--r-sm); font-size: 13px; }
   .foot { display: flex; align-items: center; gap: 6px; margin-top: 14px; }
 
   /* list */
   .add-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   @media (max-width: 560px) { .add-grid { grid-template-columns: 1fr; } }
-  .searchbox { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding: 0 14px; height: 42px; border-radius: 999px;
+  .searchbox { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding: 0 14px; height: 42px; border-radius: var(--r-full);
     background: var(--bg-hover); color: var(--text-2); }
   .searchbox:focus-within { background: var(--bg-elev); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
   .searchbox input { flex: 1; border: 0; background: none; outline: none; color: var(--text); font: inherit; font-size: 14px; }
@@ -446,7 +446,7 @@
   .suggest-head p { margin: -6px 0 6px; }
   .suggest ul { list-style: none; margin: 0; padding: 0; }
   .suggest li { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
-  .who { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; border: 0; background: none; padding: 4px; border-radius: 8px; text-align: left; cursor: pointer; color: var(--text); }
+  .who { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; border: 0; background: none; padding: 4px; border-radius: var(--r-sm); text-align: left; cursor: pointer; color: var(--text); }
   .who:hover { background: var(--bg-hover); }
   .who .grow, .cell-main .grow { display: grid; }
   .who .grow > *, .cell-main .grow > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -457,7 +457,7 @@
   .thead { padding: 6px 12px; font-size: 12px; color: var(--text-3); border-bottom: 1px solid var(--line); }
   .thead span:first-child { padding-left: 46px; }
   .group { padding: 14px 12px 4px; font-size: 12px; font-weight: 600; color: var(--accent); letter-spacing: 0.04em; }
-  .tr { padding: 0 12px; border-radius: 8px; min-height: 50px; }
+  .tr { padding: 0 12px; border-radius: var(--r-sm); min-height: 50px; }
   .tr:hover { background: var(--bg-hover); }
   .cell-main { display: flex; align-items: center; gap: 12px; min-width: 0; border: 0; background: none; padding: 8px 0; text-align: left; cursor: pointer; color: var(--text); }
   .cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
@@ -503,7 +503,7 @@
   .facts li.faint > :not(:first-child) { color: var(--accent); }
   .notes { white-space: pre-wrap; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; }
   .convos { list-style: none; margin: 8px -10px 0; padding: 0; }
-  .convo { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; color: var(--text); }
+  .convo { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-sm); background: none; text-align: left; cursor: pointer; color: var(--text); }
   .convo:hover { background: var(--bg-hover); }
   .convo .grow { display: grid; }
   .convo .grow > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

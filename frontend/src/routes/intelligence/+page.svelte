@@ -303,25 +303,25 @@
 	.scroll { flex: 1; overflow-y: auto; }
 
 	.hello { max-width: 620px; margin: 0 auto; padding: 12vh 24px 24px; text-align: center; }
-	.mark { display: inline-grid; place-items: center; width: 76px; height: 76px; border-radius: 22px; margin-bottom: 14px;
+	.mark { display: inline-grid; place-items: center; width: 76px; height: 76px; border-radius: 20px; margin-bottom: 14px;
 		background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%); }
 	.mark :global(.sparkle) { animation: breathe 4s var(--ease) infinite; }
 	@keyframes breathe { 50% { transform: rotate(45deg) scale(1.06); } }
 	.hello h1 { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 6px; }
 	.hello p { margin: 0 auto 24px; max-width: 480px; line-height: 1.55; }
 	.ideas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: left; }
-	.idea { padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text-2); line-height: 1.4; transition: border-color .15s var(--ease), color .15s var(--ease), background .15s var(--ease); }
+	.idea { padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface); color: var(--text-2); line-height: 1.4; transition: border-color .15s var(--ease), color .15s var(--ease), background .15s var(--ease); }
 	.idea:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 
 	.thread-wrap { max-width: 760px; margin: 0 auto; padding: 24px 24px 12px; }
 
 	.composer-wrap { padding: 8px 24px 14px; }
-	.composer { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 6px 14px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
+	.composer { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 6px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface); transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
 	.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
 	textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; line-height: 1.5; padding: 4px 0; max-height: 220px; }
 	.comp-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
 	.grow { flex: 1; }
-	.send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: var(--on-accent); transition: filter .12s, opacity .12s; }
+	.send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on-accent); transition: filter .12s, opacity .12s; }
 	.send:hover:not(:disabled) { filter: brightness(1.08); }
 	.send:disabled { opacity: 0.35; cursor: default; }
 	.note { max-width: 760px; margin: 6px auto 0; font-size: 11.5px; text-align: center; }

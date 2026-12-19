@@ -245,7 +245,7 @@
 	.bar { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 46px; border-bottom: 1px solid var(--border); }
 	.bar input { flex: 1; border: 0; outline: 0; background: none; font-size: 15px; }
 	.kinds { display: flex; gap: 2px; padding: 6px 8px 0; }
-	.kinds button { display: flex; gap: 6px; padding: 3px 9px; border-radius: 12px; color: var(--text-2); font-size: 12.5px; }
+	.kinds button { display: flex; gap: 6px; padding: 3px 9px; border-radius: var(--r-md); color: var(--text-2); font-size: 12.5px; }
 	.kinds button:hover { background: var(--hover); }
 	.kinds button.on { background: var(--active); color: var(--text); }
 	.kinds span { color: var(--text-3); }

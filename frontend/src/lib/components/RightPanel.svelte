@@ -171,7 +171,7 @@
 	.sec:last-child { border-bottom: 0; }
 	h3 { display: flex; align-items: center; gap: 6px; margin: 0 4px 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
 	h3 .sm { margin-left: auto; width: 18px; height: 18px; }
-	.count { padding: 0 5px; border-radius: 8px; background: var(--active); color: var(--text-2); letter-spacing: 0; }
+	.count { padding: 0 5px; border-radius: var(--r-sm); background: var(--active); color: var(--text-2); letter-spacing: 0; }
 	.toc { display: block; width: 100%; padding: 3px 6px; border-radius: var(--radius-sm); text-align: left; color: var(--text-2); }
 	.toc:hover { background: var(--hover); color: var(--text); }
 	a.toc { text-decoration: none; }

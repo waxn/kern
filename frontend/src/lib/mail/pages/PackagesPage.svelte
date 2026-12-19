@@ -71,7 +71,7 @@
   .grid { display: grid; gap: 10px; }
   .empty { text-align: center; padding: 50px 20px; max-width: 460px; margin: 0 auto; }
   .empty .big {
-    display: inline-grid; place-items: center; width: 64px; height: 64px; border-radius: 18px;
+    display: inline-grid; place-items: center; width: 64px; height: 64px; border-radius: var(--r-lg);
     background: var(--bg-sunken); color: var(--text-3); margin-bottom: 10px;
   }
   .empty p { margin: 6px 0; line-height: 1.5; }

@@ -606,13 +606,13 @@
 	.main { flex: 1; min-height: 0; display: flex; }
 	.side { width: 190px; flex: none; border-right: 1px solid var(--border); background: var(--bg-side); display: flex; flex-direction: column; min-height: 0; }
 	.thumbs { flex: 1; overflow: auto; padding: 12px 0; display: flex; flex-direction: column; align-items: center; gap: 12px; }
-	.th { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px; border-radius: 6px; color: var(--text-3); font-size: 11.5px; }
+	.th { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px; border-radius: var(--r-sm); color: var(--text-3); font-size: 11.5px; }
 	.th canvas { width: 120px; background: #fff; border-radius: 2px; box-shadow: 0 0 0 1px var(--border-strong); }
 	.th:hover { background: var(--hover); }
 	.th.on canvas { box-shadow: 0 0 0 2px var(--accent); }
 	.th.on span { color: var(--accent); font-weight: 600; }
 	.notes { flex: 1; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
-	.nitem { display: flex; gap: 8px; text-align: left; padding: 6px; border-radius: 6px; }
+	.nitem { display: flex; gap: 8px; text-align: left; padding: 6px; border-radius: var(--r-sm); }
 	.nitem:hover, .nitem.on { background: var(--hover); }
 	.nitem .bar { width: 3px; flex: none; border-radius: 2px; background: var(--hl); }
 	.nbody { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }

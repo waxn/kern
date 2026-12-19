@@ -377,7 +377,7 @@
 	.filepick { max-width: min(420px, 100%); font-family: var(--font-mono); font-size: 12.5px; }
 	.grow { flex: 1; }
 	.mono { font-family: var(--font-mono); }
-	.main { display: grid; grid-template-columns: 220px minmax(0, 1fr); height: calc(100dvh - 300px); min-height: 360px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+	.main { display: grid; grid-template-columns: 220px minmax(0, 1fr); height: calc(100dvh - 300px); min-height: 360px; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
 	aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--surface); }
 	.side-head { padding: 8px 10px; font-size: 12px; border-bottom: 1px solid var(--border); }
 	.tlist { flex: 1; overflow-y: auto; padding: 4px 0; }
@@ -391,7 +391,7 @@
 	.fhead { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; min-height: 41px; }
 	.tag { padding: 1px 6px; border-radius: 4px; font-size: 11px; background: var(--surface-2); color: var(--text-2); }
 	.schema-wrap { position: relative; }
-	.pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: 240px; max-width: min(380px, 80vw); max-height: 320px; overflow: auto; padding: 8px 0; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); box-shadow: var(--shadow); }
+	.pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: 240px; max-width: min(380px, 80vw); max-height: 320px; overflow: auto; padding: 8px 0; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface-2); box-shadow: var(--shadow); }
 	.pop-head { padding: 0 12px 6px; font-weight: 600; font-size: 12.5px; border-bottom: 1px solid var(--border); }
 	.schema { width: 100%; border-collapse: collapse; font-size: 12px; }
 	.schema td { padding: 3px 12px; }
@@ -423,14 +423,14 @@
 	.pad { padding: 12px; margin: 0; }
 	.err { margin: 0; color: var(--danger); font: 12.5px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 	.note { margin: 0; font-size: 12.5px; }
-	.sqlbox { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+	.sqlbox { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
 	.sqltoggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 12px; font-size: 13px; text-align: left; background: var(--surface); color: var(--text-2); }
 	.sqltoggle:hover { background: var(--hover); }
 	.sqltoggle b { color: var(--text); font-weight: 550; }
 	.sqlbody { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--border); }
 	.sqlbody textarea { width: 100%; font-size: 12.5px; line-height: 1.5; resize: vertical; white-space: pre; overflow: auto; }
 	.sqlacts { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
-	.sqlbody .gridwrap { max-height: 360px; border: 1px solid var(--border); border-radius: 6px; flex: none; }
+	.sqlbody .gridwrap { max-height: 360px; border: 1px solid var(--border); border-radius: var(--r-sm); flex: none; }
 	.empty :global(svg) { color: var(--text-3); margin-bottom: 6px; }
 	.empty code { font: 12px var(--font-mono); }
 	.first { margin-top: 12px; }

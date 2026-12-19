@@ -296,7 +296,7 @@
     gap: 8px;
     height: 32px;
     padding: 0 12px;
-    border-radius: 8px;
+    border-radius: var(--r-sm);
     color: var(--text-2);
     text-decoration: none;
     font-size: 13.5px;
@@ -323,7 +323,7 @@
     background: var(--c); clip-path: polygon(0 0, 70% 0, 100% 50%, 70% 100%, 0 100%);
   }
   .section { display: flex; align-items: center; justify-content: space-between; margin: 12px 4px 2px 2px; }
-  .fold { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px 0 4px; border-radius: 6px; cursor: pointer; }
+  .fold { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px 0 4px; border-radius: var(--r-sm); cursor: pointer; }
   .fold:hover { background: var(--bg-hover); }
   .fold:hover .ledger { color: var(--text-2); }
   .chev { display: grid; place-items: center; color: var(--text-3); transition: transform .15s var(--ease); }

@@ -186,7 +186,7 @@
 {/if}
 
 <style>
-	.files { display: grid; grid-template-columns: 230px 1fr; height: calc(100dvh - 230px); min-height: 380px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+	.files { display: grid; grid-template-columns: 230px 1fr; height: calc(100dvh - 230px); min-height: 380px; border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
 	aside { display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--surface); min-height: 0; }
 	.side-head { display: flex; align-items: center; gap: 2px; padding: 6px 6px 6px 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
 	.grow { flex: 1; }

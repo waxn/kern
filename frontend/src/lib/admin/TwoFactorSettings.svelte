@@ -160,7 +160,7 @@
 </div>
 
 <style>
-	.group { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+	.group { border: 1px solid var(--border); border-radius: var(--r-sm); margin-bottom: 8px; }
 	.item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 	.item.col { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
 	.item:first-child { border-top: 0; }
@@ -172,9 +172,9 @@
 	.wide { width: min(260px, 100%); }
 	.code { width: 110px; letter-spacing: 0.08em; }
 	.scan { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
-	.qr { background: #fff; border-radius: 8px; padding: 6px; }
+	.qr { background: #fff; border-radius: var(--r-sm); padding: 6px; }
 	.manual { display: grid; gap: 6px; }
-	.secret { font: 13px var(--font-mono); background: var(--code-bg); padding: 6px 8px; border-radius: 6px; word-break: break-all; user-select: all; }
+	.secret { font: 13px var(--font-mono); background: var(--code-bg); padding: 6px 8px; border-radius: var(--r-sm); word-break: break-all; user-select: all; }
 	.codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px 18px; margin: 4px 0; padding-left: 22px; }
 	.codes code { font: 13px var(--font-mono); user-select: all; }
 </style>

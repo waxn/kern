@@ -142,7 +142,7 @@
 <style>
 	.head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 	.head p { flex: 1; margin: 0; font-size: 13px; }
-	.list { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+	.list { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
 	.dep { border-top: 1px solid var(--border); }
 	.dep:first-child { border-top: 0; }
 	.row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; text-align: left; color: var(--text-2); }
@@ -162,7 +162,7 @@
 	.acts { display: flex; gap: 6px; flex-wrap: wrap; }
 	.acts:empty { display: none; }
 	.phases { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; margin: 0; padding: 0; list-style: none; }
-	.chip { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; margin-right: 14px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font-size: 12px; color: var(--text-2); }
+	.chip { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; margin-right: 14px; border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--surface); font-size: 12px; color: var(--text-2); }
 	.chip:not(:last-child)::after { content: ''; position: absolute; left: 100%; top: 50%; width: 14px; height: 1px; background: var(--border-strong); }
 	.chip .pt { font-variant-numeric: tabular-nums; color: var(--text-3); }
 	.chip.ok { color: var(--c-green); border-color: color-mix(in srgb, var(--c-green) 40%, var(--border)); background: color-mix(in srgb, var(--c-green) 9%, transparent); }

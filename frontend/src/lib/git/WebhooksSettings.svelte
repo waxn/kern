@@ -263,7 +263,7 @@
 	.set :global(h3) { display: flex; align-items: center; gap: 7px; font-size: 14.5px; margin: 0 0 4px; }
 	.set :global(.muted) { margin: 0; font-size: 13px; color: var(--text-3); }
 	p.muted { margin-bottom: 10px; }
-	.box { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; }
+	.box { border: 1px solid var(--border); border-radius: var(--r-lg); margin-bottom: 10px; }
 	.item { padding: 8px 10px; }
 	.item + .item { border-top: 1px solid var(--border); }
 	.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -279,7 +279,7 @@
 	.drow { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
 	.dhead { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; text-align: left; padding: 3px 0; font-size: 13px; }
 	.dhead :global(.open) { transform: rotate(90deg); }
-	.pill { font-size: 11.5px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border-strong); }
+	.pill { font-size: 11.5px; padding: 0 6px; border-radius: var(--r-md); border: 1px solid var(--border-strong); }
 	.pill.ok { color: var(--text-2); }
 	.pill.fail { color: var(--danger); border-color: var(--danger); }
 	.detail { padding: 0 0 8px 20px; }

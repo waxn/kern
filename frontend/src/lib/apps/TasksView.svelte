@@ -185,7 +185,7 @@
 
 <style>
 	.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-	.card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
+	.card { min-width: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); overflow: hidden; }
 	.card.wide { grid-column: 1 / -1; }
 	.card header { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
 	.card header :global(svg) { color: var(--text-3); flex: none; }
@@ -224,7 +224,7 @@
 	.queue { border-top: 1px solid var(--border); padding-bottom: 6px; }
 	.qh { display: flex; align-items: center; gap: 5px; padding: 8px 12px 2px; font-size: 11.5px; }
 	.none { margin: 0; padding: 14px 12px; color: var(--text-3); font-size: 13px; }
-	.banner { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 12px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--text-2); }
+	.banner { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 12px; padding: 9px 12px; border-radius: var(--r-sm); border: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--text-2); }
 	.banner.bad { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
 	.banner :global(svg) { flex: none; margin-top: 2px; color: var(--c-yellow); }
 	.banner.bad :global(svg) { color: var(--danger); }
