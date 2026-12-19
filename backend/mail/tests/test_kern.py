@@ -138,6 +138,31 @@ def test_account_password_is_write_only(api, monkeypatch):
     assert api.put("/api/mail/account", {"smtp_security": "none"}).status_code == 400
 
 
+def test_stored_password_never_follows_a_changed_server(api, monkeypatch):
+    """A hijacked session must not be able to send the saved password to a server it controls."""
+    monkeypatch.setattr(hosts, "check", lambda h, p: None)
+    tried = []
+    from mail.api import views_account
+    monkeypatch.setattr(views_account, "_try_connect", lambda a, pw: tried.append((a.imap_host, pw)))
+    assert api.put("/api/mail/account", {"address": "me@example.com", "imap_host": "imap.example.com",
+                                         "smtp_host": "smtp.example.com", "password": "hunter2-mail"}).status_code == 200
+    # Testing the saved settings uses the saved password.
+    assert api.post("/api/mail/account/test", {}).status_code == 200 and tried[-1] == ("imap.example.com", "hunter2-mail")
+    for change in ({"imap_host": "evil.example.net"}, {"smtp_host": "evil.example.net"}, {"imap_port": 143},
+                   {"smtp_port": 25}, {"smtp_security": "starttls"}, {"login": "other"}, {"tls_verify": False},
+                   {"address": "other@example.com"}):
+        r = api.post("/api/mail/account/test", change)
+        assert r.status_code == 400 and "password again" in r.json()["detail"], change
+        r = api.put("/api/mail/account", change)
+        assert r.status_code == 400 and "password again" in r.json()["detail"], change
+    assert len(tried) == 1
+    a = MailAccount.objects.get(pk=1)
+    assert (a.imap_host, a.smtp_host, a.tls_verify) == ("imap.example.com", "smtp.example.com", True)
+    # Typing the password again is fine; harmless fields need nothing.
+    assert api.put("/api/mail/account", {"imap_host": "imap2.example.com", "password": "new-pw"}).status_code == 200
+    assert api.put("/api/mail/account", {"from_name": "Me", "server_saves_sent": False}).status_code == 200
+
+
 def test_private_mail_hosts_refused(api):
     r = api.put("/api/mail/account", {"address": "me@example.com", "imap_host": "127.0.0.1",
                                       "smtp_host": "127.0.0.1", "password": "x"})

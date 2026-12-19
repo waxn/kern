@@ -43,6 +43,21 @@ def test_password_is_encrypted_and_never_returned(api, monkeypatch):
     assert "app-password-123" not in str(api.get("/api/mail/identities").json())
 
 
+def test_stored_password_never_follows_a_changed_server(api, monkeypatch):
+    """Repointing a saved Gmail identity at another server needs the password typed again."""
+    monkeypatch.setattr(identities.hosts, "check", lambda h, p: None)
+    i = _gmail(api, smtpHost="smtp.gmail.com", password="app-password-123")
+    url = f"/api/mail/identities/{i['id']}"
+    for change in ({"smtpHost": "smtp.evil.example"}, {"smtpPort": 587}, {"smtpSecurity": "starttls"},
+                   {"login": "attacker"}, {"tlsVerify": False}, {"address": "other@gmail.com"}):
+        r = api.patch(url, change)
+        assert r.status_code == 400 and "password again" in r.json()["detail"], change
+    row = MailIdentity.objects.get(pk=i["id"])
+    assert (row.smtp_host, row.smtp_port, row.tls_verify, row.address) == ("smtp.gmail.com", 465, True, GMAIL)
+    assert api.patch(url, {"name": "New Name"}).status_code == 200
+    assert api.patch(url, {"smtpPort": 587, "smtpSecurity": "starttls", "password": "app-password-123"}).status_code == 200
+
+
 def test_send_as_goes_out_from_that_address(loaded, api, server):
     _gmail(api)
     d = api.post("/api/drafts", {"to": [{"addr": "friend@example.org"}], "subject": "Hi", "bodyHtml": "<p>hey</p>",

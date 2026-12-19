@@ -3,7 +3,9 @@
 SECURITY (read carefully): the password is write-only. It's encrypted with
 kern/secretbox.py and never sent back to the browser; responses only say
 whether one is stored. Hosts are checked by mail/hosts.py. Connecting needs
-two-factor sign-in (mail/api/guard.py).
+two-factor sign-in (mail/api/guard.py). The stored password only goes to the servers
+it was entered for: testing or saving with a different host, port, security, login or certificate
+check needs it typed again (``_destination``), so a hijacked session can't send it elsewhere.
 """
 from __future__ import annotations
 
@@ -61,6 +63,21 @@ def _clean(data: dict, base: MailAccount) -> MailAccount:
             validate_recipients([{"addr": x, "name": ""} for x in al])
         a.aliases = al
     return a
+
+
+def _destination(a: MailAccount) -> tuple:
+    """Everything that decides where the stored password is sent and how it's protected on the way."""
+    return (a.imap_host, a.imap_port, a.smtp_host, a.smtp_port, a.smtp_security,
+            (a.login or a.address).lower(), a.tls_verify)
+
+
+def _stored_password_for(a: MailAccount, base: MailAccount) -> str:
+    """The saved password, only when ``a`` still points where it was entered for."""
+    if not base.password_enc:
+        return ""
+    if _destination(a) != _destination(base):
+        raise ApiError("Enter the password again: a saved password only goes to the servers it was entered for.")
+    return account.password()
 
 
 def status_json(a: MailAccount | None) -> dict:
@@ -121,7 +138,7 @@ def account_test(request):
     data = body(request)
     base = account.get() or MailAccount(pk=1)
     a = _clean(data, base)
-    pw = str(data.get("password") or "") or (account.password() if base.password_enc else "")
+    pw = str(data.get("password") or "") or _stored_password_for(a, base)
     if not (a.address and a.imap_host and a.smtp_host and pw):
         raise ApiError("Fill in the address, both servers and the password first.")
     try:
@@ -161,6 +178,8 @@ def account_detail(request):
         raise ApiError("Fill in the address and both servers.")
     if not pw and not base.password_enc:
         raise ApiError("Enter the password for this mail account.")
+    if not pw:
+        _stored_password_for(a, base)  # refuses a changed destination
     try:
         hosts.check(a.imap_host, a.imap_port)
         hosts.check(a.smtp_host, a.smtp_port)

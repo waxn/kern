@@ -24,6 +24,11 @@
 		-Server
 	}
 
+	# Served over HTTPS (KERN_HTTPS=1): browsers that have been here once refuse plain HTTP for a
+	# year, so nobody on the network can downgrade a visit and read the password or session cookie.
+	@https expression `"{$KERN_HTTPS:0}" == "1"`
+	header @https Strict-Transport-Security "max-age=31536000"
+
 	# The backend is told the visitor's address (see the global options above), always as one
 	# value it can trust: it limits sign-in attempts per address.
 	handle /api/* {

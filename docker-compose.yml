@@ -106,7 +106,7 @@ services:
       KERN_APPS_BUILD_TIMEOUT: ${KERN_APPS_BUILD_TIMEOUT:-900}            # seconds a build step may take
       KERN_APPS_START_TIMEOUT: ${KERN_APPS_START_TIMEOUT:-60}             # seconds a new release has to start answering
       KERN_APPS_CONCURRENT_DEPLOYS: ${KERN_APPS_CONCURRENT_DEPLOYS:-2}    # builds at the same time
-      KERN_APPS_ISOLATION: ${KERN_APPS_ISOLATION:-auto}                   # auto | require | off (docs/apps.md)
+      KERN_APPS_ISOLATION: ${KERN_APPS_ISOLATION:-require}                # require | auto | off (docs/apps.md)
       KERN_APPS_UID_BASE: ${KERN_APPS_UID_BASE:-20000}                    # first user id given to apps
     volumes:
       - kern_data:/data
@@ -185,6 +185,8 @@ services:
     environment:
       # Behind another reverse proxy: its address(es), SPACE separated (README, "Behind a reverse proxy").
       KERN_TRUSTED_PROXIES: ${KERN_TRUSTED_PROXIES:-}
+      # 1 = served over HTTPS: also sends Strict-Transport-Security (frontend/Caddyfile).
+      KERN_HTTPS: ${KERN_HTTPS:-0}
     ports:
       # The first visit shows the setup wizard. Change the port or restrict the address in .env.
       - "${KERN_BIND:-0.0.0.0}:${KERN_PORT:-8420}:80"

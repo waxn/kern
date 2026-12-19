@@ -20,7 +20,19 @@ export default defineConfig({
 	plugins: [
 		sveltekit({
 			// Single-page app: every route falls back to index.html.
-			adapter: adapter({ fallback: 'index.html' })
+			adapter: adapter({ fallback: 'index.html' }),
+			// SECURITY: Kern's pages may only run Kern's own scripts. SvelteKit hashes its one inline
+			// bootstrap script into a <meta> policy; nothing else inline (no onclick=, no injected
+			// <script>) runs, so an HTML-injection bug can't become account takeover. Apps are served
+			// by the apps service with their own headers and are not covered by this.
+			csp: {
+				mode: 'hash',
+				directives: {
+					'script-src': ['self', 'wasm-unsafe-eval'],
+					'object-src': ['none'],
+					'base-uri': ['self']
+				}
+			}
 		})
 	],
 	server: { proxy },

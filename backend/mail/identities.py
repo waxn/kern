@@ -13,7 +13,10 @@ An identity without its own SMTP server is sent through the account's server (an
 provider already lets you send as).
 
 SECURITY: passwords are encrypted like the account's (kern/secretbox.py) and never sent to the
-browser; SMTP hosts must be public (mail/hosts.py), checked when saved and at every send.
+browser; SMTP hosts must be public (mail/hosts.py), checked when saved and at every send. A stored
+password only ever goes to the server it was entered for: changing the host, port, security, login
+or certificate check needs the password typed again (``destination``), so a hijacked session can't
+point a saved Gmail identity at its own server and collect the password.
 """
 
 from __future__ import annotations
@@ -78,10 +81,16 @@ def find(address: str) -> MailIdentity | None:
     return MailIdentity.objects.filter(address__iexact=address.strip()).first()
 
 
+def destination(i: MailIdentity) -> tuple:
+    """Everything that decides where the stored password is sent and how it's protected on the way."""
+    return (i.smtp_host, i.smtp_port, i.smtp_security, (i.login or i.address).lower(), i.tls_verify)
+
+
 def save(data: dict, ident: MailIdentity | None = None) -> MailIdentity:
     from .account import cfg
 
     i = ident or MailIdentity()
+    before = destination(i) if ident is not None and i.password_enc else None
     if "address" in data or ident is None:
         addr = re.sub(r"\s", "", str(data.get("address") or ""))
         if not ADDR.fullmatch(addr) or len(addr) > 320:
@@ -113,6 +122,9 @@ def save(data: dict, ident: MailIdentity | None = None) -> MailIdentity:
         i.tls_verify = bool(data["tlsVerify"])
     if data.get("password"):
         i.password_enc = secretbox.encrypt(str(data["password"]))
+    elif before is not None and destination(i) != before:
+        raise IdentityError("Enter the password again: a saved password only goes to the server it was "
+                            "entered for.")
     if i.smtp_host:
         try:
             hosts.check(i.smtp_host, i.smtp_port)

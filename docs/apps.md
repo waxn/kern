@@ -196,7 +196,7 @@ Apps share Kern's address, so they share its origin in the browser. Kern limits 
 | `KERN_APPS_CONCURRENT_DEPLOYS` | `2` | Deployments built at the same time. |
 | `KERN_APPS_MAX_PROCS` | `512` | Processes the user of one app may run (only with per-app users). `0`: no limit. |
 | `KERN_APPS_MAX_FILES` | `4096` | Files one app process may have open. `0`: no limit. |
-| `KERN_APPS_ISOLATION` | `auto` | `require`: refuse to start without per-app users; `off`: never switch users. |
+| `KERN_APPS_ISOLATION` | `require` | `require`: refuse to start without per-app users (the default in `docker-compose.yml`, so an app can never run as Kern itself and read its key file); `auto`: per-app users when possible, else apps run as Kern; `off`: never switch users. |
 | `KERN_APPS_PORT`, `KERN_APPS_CONTROL_PORT` | `8100`, `8101` | The gateway and the backend's control port. |
 | `KERN_APPS_CONTROL` | `http://127.0.0.1:8101` | Where the backend reaches the apps service (`http://apps:8101` in Docker). |
 
