@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -208,49 +211,58 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
 
     @Composable
     fun row(title: String, sub: String, on: Boolean, set: (Boolean) -> Unit) {
-        Row(Modifier.fillMaxWidth().clickable { set(!on) }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable { set(!on) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge)
                 Text(sub, style = MaterialTheme.typography.bodySmall, color = k.text3)
             }
+            Spacer(Modifier.width(12.dp))
             Switch(on, set, colors = SwitchDefaults.colors(checkedTrackColor = k.accent, checkedThumbColor = k.onAccent))
         }
+    }
+    /** A section: its name in small capitals, then its rows on one rounded card. */
+    @Composable
+    fun group(label: String, content: @Composable () -> Unit) {
+        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = k.text3,
+            modifier = Modifier.padding(start = 28.dp, top = 20.dp, bottom = 8.dp))
+        Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(app.kern.ui.screens.cardColor(k))) { content() }
     }
 
     Column(Modifier.fillMaxSize().background(k.bg).statusBarsPadding().navigationBarsPadding()) {
         KTopBar("Settings", onBack = { nav.back() })
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("NOTIFICATIONS", style = MaterialTheme.typography.labelSmall, color = k.text3, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp))
-            row("Instant notifications", "New mail shows up within seconds. Keeps one connection to your Kern server open; Android shows a quiet notice for it, which you can hide.", push) {
-                push = it; s.mailPush = it; MailPushService.sync(ctx)
-                // Notifications blocked (the one-time prompt was declined): only Android's settings can allow them now.
-                if (it && !Notifications.allowed(ctx)) runCatching {
-                    ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+            group("Notifications") {
+                row("Instant notifications", "New mail shows up within seconds. Keeps one connection to your Kern server open; Android shows a quiet notice for it, which you can hide.", push) {
+                    push = it; s.mailPush = it; MailPushService.sync(ctx)
+                    // Notifications blocked (the one-time prompt was declined): only Android's settings can allow them now.
+                    if (it && !Notifications.allowed(ctx)) runCatching {
+                        ctx.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                    }
+                }
+                row("Show sender and subject", "On the lock screen notifications only ever say “New mail”.", details) { details = it; s.mailShowDetails = it }
+                row("Only Primary mail", "Promotions, Social, Updates and Forums won’t notify you. Turn off to be told about everything in the Inbox.", primaryOnly) {
+                    primaryOnly = it; s.mailPrimaryOnly = it; s.mailUnread = null
                 }
             }
-            row("Show sender and subject", "On the lock screen notifications only ever say “New mail”.", details) { details = it; s.mailShowDetails = it }
-            row("Only Primary mail", "Promotions, Social, Updates and Forums won’t notify you. Turn off to be told about everything in the Inbox.", primaryOnly) {
-                primaryOnly = it; s.mailPrimaryOnly = it; s.mailUnread = null
-            }
-            Text("READING", style = MaterialTheme.typography.labelSmall, color = k.text3, modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp))
-            row("Dark emails", "In the dark theme, show emails as light text on dark. Each email can switch back to its original colors.", dark) { dark = it; s.mailDarkEmails = it }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Theme", style = MaterialTheme.typography.bodyLarge)
-                    Text(when (theme) { "dark" -> "Dark"; "light" -> "Light"; else -> "System" }, style = MaterialTheme.typography.bodySmall, color = k.text3)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("system" to "Auto", "light" to "Light", "dark" to "Dark").forEach { (v, label) ->
-                        app.kern.ui.components.Pill(label, if (theme == v) k.accent else k.text2, onClick = { s.setTheme(v) })
+            group("Reading") {
+                row("Dark emails", "In the dark theme, show emails as light text on dark. Each email can switch back to its original colors.", dark) { dark = it; s.mailDarkEmails = it }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Theme", style = MaterialTheme.typography.bodyLarge)
+                        Text(when (theme) { "dark" -> "Dark"; "light" -> "Light"; else -> "System" }, style = MaterialTheme.typography.bodySmall, color = k.text3)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("system" to "Auto", "light" to "Light", "dark" to "Dark").forEach { (v, label) ->
+                            app.kern.ui.components.Pill(label, if (theme == v) k.accent else k.text2, onClick = { s.setTheme(v) })
+                        }
                     }
                 }
             }
-            Text("SWIPING A CONVERSATION", style = MaterialTheme.typography.labelSmall, color = k.text3, modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp))
             val swR by s.swipeRight.collectAsState()
             val swL by s.swipeLeft.collectAsState()
             @Composable
             fun swipePicker(title: String, current: String, set: (String) -> Unit) {
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text(title, style = MaterialTheme.typography.bodyLarge)
                     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                         app.kern.ui.screens.SWIPE_CHOICES.forEach { (v, label) ->
@@ -259,19 +271,22 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
                     }
                 }
             }
-            swipePicker("Swipe right", swR) { s.setSwipeRight(it) }
-            swipePicker("Swipe left", swL) { s.setSwipeLeft(it) }
-            Text("ACCOUNT", style = MaterialTheme.typography.labelSmall, color = k.text3, modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp))
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Text((user as? Session.SignedIn)?.user?.username ?: "", style = MaterialTheme.typography.bodyLarge)
-                Text(ws.kern.api.base, style = MaterialTheme.typography.bodySmall, color = k.text3)
-                Spacer(Modifier.height(4.dp))
-                Text("Folders, filters, signatures, templates and blocked senders are in Kern's web settings (Settings → Mail).",
-                    style = MaterialTheme.typography.bodySmall, color = k.text3)
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KButton("Open Kern") { openInKern(ctx, "home") }
-                    KButton("Sign out") { ws.logout() }
+            group("Swiping a conversation") {
+                swipePicker("Swipe right", swR) { s.setSwipeRight(it) }
+                swipePicker("Swipe left", swL) { s.setSwipeLeft(it) }
+            }
+            group("Account") {
+                Column(Modifier.padding(16.dp)) {
+                    Text((user as? Session.SignedIn)?.user?.username ?: "", style = MaterialTheme.typography.bodyLarge)
+                    Text(ws.kern.api.base, style = MaterialTheme.typography.bodySmall, color = k.text3)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Folders, filters, signatures, templates and blocked senders are in Kern's web settings (Settings → Mail).",
+                        style = MaterialTheme.typography.bodySmall, color = k.text3)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KButton("Open Kern") { openInKern(ctx, "home") }
+                        KButton("Sign out") { ws.logout() }
+                    }
                 }
             }
             Text("${if (BuildConfig.MAIL_APP) "Kern Mail" else "Kern"} ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",

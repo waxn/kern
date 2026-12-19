@@ -305,7 +305,12 @@ internal class SwipeAction(val label: String, val icon: ImageVector, val color: 
  * Snooze opening its choices) slides back in.
  */
 @Composable
-internal fun SwipeRow(right: SwipeAction?, left: SwipeAction?, modifier: Modifier = Modifier, scrolling: () -> Boolean = { false }, content: @Composable () -> Unit) {
+internal fun SwipeRow(
+    right: SwipeAction?, left: SwipeAction?, modifier: Modifier = Modifier, scrolling: () -> Boolean = { false },
+    /** What the row sits on as it moves: the page, or a card's colour. */
+    background: Color = kern.bg,
+    content: @Composable () -> Unit,
+) {
     val k = kern
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -439,7 +444,7 @@ internal fun SwipeRow(right: SwipeAction?, left: SwipeAction?, modifier: Modifie
                 }
             }
         }
-        Box(Modifier.offset { IntOffset(dx.roundToInt(), 0) }.background(k.bg)) { content() }
+        Box(Modifier.offset { IntOffset(dx.roundToInt(), 0) }.background(background)) { content() }
     }
 }
 

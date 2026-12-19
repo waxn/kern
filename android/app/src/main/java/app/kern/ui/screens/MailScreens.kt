@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.Shield
 import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.async
@@ -161,51 +162,6 @@ import java.time.ZonedDateTime
 // Mail in the Android app: the inbox and folders, a conversation, and writing.
 // Setting up the account (and two-factor sign-in, which mail needs) happens in
 // Kern's web app: Settings → Account and Settings → Mail.
-
-private val ROLE_ORDER = listOf("inbox", "starred", "snoozed", "drafts", "sent", "archive", "all", "junk", "trash")
-
-/** A folder chip in the Gmail style: 36dp tall, 14sp, filled when selected, outlined otherwise. */
-@Composable
-private fun FolderChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val k = kern
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
-    Box(
-        Modifier.heightIn(min = 36.dp).clip(shape)
-            .background(if (selected) k.tint(k.accent) else androidx.compose.ui.graphics.Color.Transparent)
-            .border(1.dp, if (selected) k.accent.copy(alpha = 0.5f) else k.border, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) k.accent else k.text2, maxLines = 1)
-    }
-}
-
-private val INBOX_TABS = listOf("all" to "All", "primary" to "Primary", "promotions" to "Promotions",
-    "social" to "Social", "updates" to "Updates", "forums" to "Forums")
-
-/** Gmail's Inbox tabs: Primary, Promotions, Social, Updates, Forums (plus All), each with its unread count. */
-@Composable
-private fun InboxTabs(selected: String, counts: Map<String, app.kern.data.MailTab>, onPick: (String) -> Unit) {
-    val k = kern
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
-        INBOX_TABS.forEach { (key, label) ->
-            val on = key == selected
-            val n = if (key == "all") 0 else counts[key]?.unread ?: 0
-            Column(Modifier.clickable { onPick(key) }.padding(horizontal = 14.dp).heightIn(min = 44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(Modifier.heightIn(min = 41.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (on) k.accent else k.text2, maxLines = 1)
-                    if (n > 0) Text(if (n > 99) "99+" else "$n", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = k.accent,
-                        modifier = Modifier.padding(start = 6.dp))
-                }
-                Box(Modifier.height(3.dp).fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                    .background(if (on) k.accent else androidx.compose.ui.graphics.Color.Transparent))
-            }
-        }
-    }
-}
 
 /** Shown instead of mail when something is missing. Null when mail can be used. */
 @Composable
@@ -455,34 +411,65 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
         "all" -> "All mail"
         else -> folders.firstOrNull { it.role == view || "f${it.id}" == view }?.displayName ?: "Inbox"
     }
+    // The number beside the folder's name: unread mail there (the Inbox's, a folder of your own's, Junk's).
+    val titleCount = if (view == "starred" || view == "all") 0 else folders.firstOrNull { it.role == view || "f${it.id}" == view }
+        ?.takeIf { view == "inbox" || view == "junk" || view.startsWith("f") }?.unread ?: 0
+    val user by ws.session.collectAsState()
+    val face = MailAddr(name = (user as? app.kern.ui.Session.SignedIn)?.user?.username.orEmpty(), addr = me)
+    val drawer = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
+    fun openDrawer() { scope.launch { drawer.open() } }
+    fun closeDrawer() { scope.launch { drawer.close() } }
+    androidx.activity.compose.BackHandler(enabled = drawer.isOpen) { closeDrawer() }
+    fun closeSearch() { searching = false; query = ""; scope.launch { load() } }
+    androidx.activity.compose.BackHandler(enabled = searching && !drawer.isOpen) { closeSearch() }
 
+    /** Shows another folder (or Starred, All mail). */
+    fun pick(v: String) {
+        closeDrawer()
+        pinned = true
+        if (searching) { searching = false; query = "" }
+        if (v != view) {
+            // Not the last folder's mail under this one's name while it loads.
+            threads.clear(); next = null; error = null; loading = true
+            if (v == "inbox") cachedInbox()?.let { threads.addAll(it) }
+            view = v
+        }
+    }
+    val ready = status?.let { it.twoFactor.sessionVerified && it.connected } == true
+    val card = cardColor(kern)
+
+    // Folders live in a side drawer that slides in from the menu button (or the folder's name); it
+    // only follows the finger once open, so a right swipe on a conversation still archives it.
+    androidx.compose.material3.ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = drawer.isOpen,
+        scrimColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f),
+        drawerContent = {
+            MailDrawer(
+                me = face, folders = folders, view = view, parcels = parcels.size,
+                onPick = ::pick,
+                onPackages = { closeDrawer(); nav.go("mail/packages") },
+                onContacts = { closeDrawer(); nav.go("mail/contacts") },
+                onAsk = { closeDrawer(); nav.go("mail/ai") },
+                onSettings = if (standalone) ({ closeDrawer(); nav.go("mail-settings") }) else null,
+                onOpenKern = if (standalone && app.kern.BuildConfig.MAIL_APP) ({ closeDrawer(); app.kern.ui.openInKern(ctx, "home") }) else null,
+            )
+        },
+    ) {
     Box(Modifier.fillMaxSize().background(kern.bg)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // Reading down the list folds the bar, folders and tabs away; reading back up (or the top) brings them back.
+            // Reading down the list folds the search field, folder line and tabs away; reading back up (or the top) brings them back.
             androidx.compose.animation.AnimatedVisibility(headerShown || searching) { Column {
-            if (searching) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    KField(query, { query = it }, "Search mail", modifier = Modifier.weight(1f),
-                        keyboard = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                        actions = androidx.compose.foundation.text.KeyboardActions(onSearch = { scope.launch { loading = true; load() } }))
-                    IconButton(onClick = { searching = false; query = ""; scope.launch { load() } }) { Icon(Icons.Outlined.Close, "Close search") }
-                }
-            } else {
-                // The web's subtitle: how much is unread in the Inbox, how many are snoozed.
-                val inboxUnread = folders.firstOrNull { it.role == "inbox" }?.unread
-                val subtitle = when {
-                    view == "inbox" && inboxUnread != null -> if (inboxUnread > 0) "%,d unread".format(inboxUnread) else "all read"
-                    view == "snoozed" && !loading -> "${threads.size} snoozed"
-                    else -> me.ifBlank { null }
-                }
-                KTopBar(title, onBack = if (standalone) null else ({ nav.back() }), subtitle = subtitle) {
-                    if (view !in setOf("snoozed", "sent", "drafts")) {
-                        Segmented(listOf("All", "Unread"), if (unreadOnly) 1 else 0, Modifier.padding(end = 4.dp)) { unreadOnly = it == 1 }
-                    }
-                    IconButton(onClick = { searching = true }) { Icon(Icons.Outlined.Search, "Search", tint = kern.text2) }
-                    if (standalone) IconButton(onClick = { nav.go("mail-settings") }) { Icon(Icons.Outlined.Settings, "Settings", tint = kern.text2) }
-                }
-            }
+                MailSearchBar(
+                    searching = searching, query = query, onQuery = { query = it },
+                    onOpenSearch = { searching = true },
+                    onSearch = { scope.launch { loading = true; load() } },
+                    onCloseSearch = ::closeSearch,
+                    onMenu = if (standalone) ({ openDrawer() }) else null,
+                    onBack = if (standalone) null else ({ nav.back() }),
+                    me = face,
+                    onAvatar = { if (standalone) nav.go("mail-settings") else openDrawer() },
+                )
             } }
             val s = status
             when {
@@ -491,40 +478,33 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                 MailGate(ws, s) -> {}
                 else -> {
                     androidx.compose.animation.AnimatedVisibility(headerShown && !searching) { Column {
-                    if (!searching) {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val chips = ROLE_ORDER.mapNotNull { r ->
-                                when (r) {
-                                    "starred" -> "starred" to "Starred"
-                                    "all" -> "all" to "All mail"
-                                    else -> folders.firstOrNull { it.role == r }?.let { f -> r to (f.displayName + if (f.unread > 0 && r == "inbox") " ${f.unread}" else "") }
+                        var more by remember { mutableStateOf(false) }
+                        MailFolderBar(
+                            title = title, count = titleCount, onFolders = ::openDrawer,
+                            filterable = view !in setOf("snoozed", "sent", "drafts"),
+                            unreadOnly = unreadOnly, onUnreadOnly = { unreadOnly = it },
+                            onAsk = { nav.go("mail/ai") },
+                        ) {
+                            Box {
+                                IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = kern.text2) }
+                                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                    DropdownMenuItem(text = { Text("Packages" + if (parcels.isNotEmpty()) " (${parcels.size})" else "") },
+                                        leadingIcon = { Icon(Icons.Outlined.LocalShipping, null) }, onClick = { more = false; nav.go("mail/packages") })
+                                    DropdownMenuItem(text = { Text("Contacts") }, leadingIcon = { Icon(Icons.Outlined.ContactPage, null) },
+                                        onClick = { more = false; nav.go("mail/contacts") })
+                                    if (standalone) DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                                        onClick = { more = false; nav.go("mail-settings") })
                                 }
-                            } + folders.filter { it.role.isBlank() }.map { "f${it.id}" to it.displayName }
-                            chips.forEach { (v, label) ->
-                                FolderChip(label, v == view, onClick = {
-                                    pinned = true
-                                    if (v != view) {
-                                        // Not the last folder's mail under this one's name while it loads.
-                                        threads.clear(); next = null; error = null; loading = true
-                                        if (v == "inbox") cachedInbox()?.let { threads.addAll(it) }
-                                        view = v
-                                    }
-                                })
                             }
-                            FolderChip("Packages" + if (parcels.isNotEmpty()) " ${parcels.size}" else "", false, onClick = { nav.go("mail/packages") })
-                            FolderChip("Contacts", false, onClick = { nav.go("mail/contacts") })
-                            FolderChip("Ask AI", false, onClick = { nav.go("mail/ai") })
                         }
-                    }
-                    if (!searching && view == "inbox") InboxTabs(tab, tabs) { t ->
-                        if (t != tab) {
-                            threads.clear(); next = null; error = null; loading = true
-                            if (t == "all") cachedInbox()?.let { threads.addAll(it) }
-                            tab = t
-                            ctx.app.settings.mailTab = t
+                        if (view == "inbox") InboxCategoryChips(tab, tabs) { t ->
+                            if (t != tab) {
+                                threads.clear(); next = null; error = null; loading = true
+                                if (t == "all") cachedInbox()?.let { threads.addAll(it) }
+                                tab = t
+                                ctx.app.settings.mailTab = t
+                            }
                         }
-                    }
                     } }
                     PullToRefreshBox(
                         isRefreshing = refreshing,
@@ -551,21 +531,21 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                     ParcelStrip(parcels) { p -> nav.go(p.threadId?.let { "mail/thread/$it" } ?: "mail/packages") }
                                 }
                                 // Like the web: headings by day, except for Snoozed (sorted by wake-up time).
+                                // Each day's conversations are one stack of cards, round at its top and bottom.
                                 val grouped = view != "snoozed"
                                 val today = LocalDate.now()
-                                var lastGroup: String? = null
+                                val rows = threads.toList()
+                                val groups = rows.map { if (grouped) timeGroup(it.lastDate, today) else "" }
                                 val seenGroups = HashSet<String>()
-                                for (t in threads.toList()) {
-                                    if (grouped) {
-                                        val g = timeGroup(t.lastDate, today)
-                                        if (g != lastGroup) {
-                                            lastGroup = g
-                                            val k = if (seenGroups.add(g)) "g:$g" else "g:$g:${t.id}"
-                                            stickyHeader(key = k, contentType = "group") {
-                                                Column(Modifier.fillMaxWidth().background(kern.bg)) {
-                                                    Ledger(g, Modifier.padding(start = 24.dp, end = 16.dp, top = 12.dp, bottom = 5.dp))
-                                                    HorizontalDivider(color = kern.border)
-                                                }
+                                rows.forEachIndexed { i, t ->
+                                    val g = groups[i]
+                                    val first = i == 0 || groups[i - 1] != g
+                                    val last = i == rows.lastIndex || groups[i + 1] != g
+                                    if (grouped && first) {
+                                        val k = if (seenGroups.add(g)) "g:$g" else "g:$g:${t.id}"
+                                        stickyHeader(key = k, contentType = "group") {
+                                            Box(Modifier.fillMaxWidth().background(kern.bg)) {
+                                                Ledger(g, Modifier.padding(start = 28.dp, end = 16.dp, top = 14.dp, bottom = 8.dp))
                                             }
                                         }
                                     }
@@ -573,8 +553,11 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                         SwipeRow(
                                             right = swipeAction(swipeRightChoice, t, view, ::rowAction),
                                             left = swipeAction(swipeLeftChoice, t, view, ::rowAction),
-                                            modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null), // the row folds itself away
+                                            modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null) // the row folds itself away
+                                                .padding(start = 12.dp, end = 12.dp, top = if (first) 0.dp else 3.dp)
+                                                .clip(cardShape(first, last)),
                                             scrolling = { listState.isScrollInProgress },
+                                            background = card,
                                         ) {
                                             ThreadRow(t, me, h24, view,
                                                 onStar = { star(t) },
@@ -589,22 +572,28 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                 if (next != null) item {
                                     LaunchedEffect(next) { load(more = true) }
                                     Loading(Modifier.height(64.dp))
+                                } else item(key = "end") {
+                                    Text("No more messages", style = MaterialTheme.typography.bodySmall, color = kern.text3,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp))
                                 }
-                                item { Spacer(Modifier.height(88.dp)) }
+                                item { Spacer(Modifier.height(104.dp)) }
                             }
                         }
                     }
                 }
             }
         }
-        if (status?.let { it.twoFactor.sessionVerified && it.connected } == true) {
+        if (ready) {
             FloatingActionButton(
                 onClick = { nav.go("mail/compose") },
+                shape = CircleShape,
                 containerColor = kern.accent, contentColor = kern.onAccent,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp),
-            ) { Icon(Icons.Outlined.Edit, "Write") }
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 22.dp).size(64.dp),
+            ) { Icon(Icons.Outlined.Edit, "Write", Modifier.size(26.dp)) }
         }
         snoozing?.let { t -> SnoozeSheet(h24, onDismiss = { snoozing = null }) { at -> snooze(t, at) } }
+    }
     }
 }
 
@@ -766,95 +755,87 @@ private fun ThreadRow(
 ) {
     val k = kern
     val unread = t.unread > 0
-    Column(Modifier.fillMaxWidth()) {
-        Box {
-            Row(
-                Modifier.fillMaxWidth()
-                    .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                    .padding(start = 24.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            androidx.compose.ui.text.buildAnnotatedString {
-                                append(who(t, me))
-                                if (t.count > 1) {
-                                    pushStyle(androidx.compose.ui.text.SpanStyle(color = k.text3, fontWeight = FontWeight.Normal, fontSize = 12.sp))
-                                    append("  ${t.count}")
-                                    pop()
-                                }
-                            },
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.5.sp, lineHeight = 19.sp,
-                            color = if (unread) k.text else k.text2,
-                            fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (t.risk == "high" || t.risk == "medium") {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Outlined.GppMaybe, if (t.risk == "high") "High phishing risk" else "Medium phishing risk",
-                                tint = if (t.risk == "high") k.danger else k.orange, modifier = Modifier.size(15.dp))
-                        }
-                        if (t.hasAttachments) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Outlined.AttachFile, "Has attachments", tint = k.text3, modifier = Modifier.size(14.dp))
-                        }
-                        if (t.muted) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Outlined.NotificationsOff, "Muted", tint = k.text3, modifier = Modifier.size(14.dp))
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        if (t.snoozeUntil != null) {
-                            Icon(Icons.Outlined.Schedule, "Snoozed", tint = k.accent, modifier = Modifier.size(12.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text(snoozeLabel(t.snoozeUntil, h24), fontSize = 11.5.sp, lineHeight = 15.sp, color = k.accent, maxLines = 1)
-                        } else {
-                            Text(mailDate(t.lastDate, h24), fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1,
-                                color = if (unread) k.accent else k.text3, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal)
-                        }
-                    }
-                    Spacer(Modifier.height(3.dp))
-                    // Subject and preview on one line, the subject taking at most 72% (the web's line2).
-                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val cap = maxWidth * 0.72f
-                        Row {
-                            Text(t.subject.ifBlank { "(no subject)" }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp,
-                                color = if (unread) k.text else k.text2, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
-                                modifier = Modifier.widthIn(max = cap))
-                            val preview = if (t.hit.isNotBlank()) hitText(t.hit, k.text) else androidx.compose.ui.text.AnnotatedString(t.snippet)
-                            if (preview.isNotBlank()) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(preview, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 19.sp, color = k.text3, modifier = Modifier.weight(1f))
+    // A card: their picture, then who, when (and a dot while unread); the subject; the preview with a star at its end.
+    Box {
+        Row(
+            Modifier.fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MailAvatar(threadFace(t, me), size = 42.dp, modifier = Modifier.padding(bottom = 6.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            append(who(t, me))
+                            if (t.count > 1) {
+                                pushStyle(androidx.compose.ui.text.SpanStyle(color = k.text3, fontWeight = FontWeight.Normal, fontSize = 12.sp))
+                                append("  ${t.count}")
+                                pop()
                             }
-                            t.code?.let { code -> CodeChip(code) }
-                        }
+                        },
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, lineHeight = 20.sp,
+                        color = if (unread) k.text else k.text2,
+                        fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (t.risk == "high" || t.risk == "medium") {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Outlined.GppMaybe, if (t.risk == "high") "High phishing risk" else "Medium phishing risk",
+                            tint = if (t.risk == "high") k.danger else k.orange, modifier = Modifier.size(15.dp))
                     }
+                    if (t.hasAttachments) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Outlined.AttachFile, "Has attachments", tint = k.text3, modifier = Modifier.size(14.dp))
+                    }
+                    if (t.muted) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Outlined.NotificationsOff, "Muted", tint = k.text3, modifier = Modifier.size(14.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (t.snoozeUntil != null) {
+                        Icon(Icons.Outlined.Schedule, "Snoozed", tint = k.accent, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text(snoozeLabel(t.snoozeUntil, h24), fontSize = 12.sp, lineHeight = 15.sp, color = k.accent, maxLines = 1)
+                    } else {
+                        Text(mailDate(t.lastDate, h24), fontSize = 12.5.sp, lineHeight = 15.sp, maxLines = 1,
+                            color = if (unread) k.accent else k.text3, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                    if (unread) Box(Modifier.padding(start = 6.dp).size(7.dp).clip(CircleShape).background(k.accent).semantics { contentDescription = "Unread" })
                 }
-                Box(Modifier.padding(start = 2.dp).size(36.dp).clip(CircleShape).clickable(onClick = onStar), contentAlignment = Alignment.Center) {
-                    Icon(if (t.starred) Icons.Filled.Star else Icons.Outlined.StarBorder, if (t.starred) "Unstar" else "Star",
-                        tint = if (t.starred) k.yellow else k.text3.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
-                }
-            }
-            // The unread dot sits in the left margin, like the web.
-            Box(Modifier.padding(start = 10.dp, top = 17.dp).size(6.dp).clip(CircleShape).background(if (unread) k.accent else androidx.compose.ui.graphics.Color.Transparent))
-            DropdownMenu(expanded = menu, onDismissRequest = onMenuClose, offset = androidx.compose.ui.unit.DpOffset(24.dp, 0.dp)) {
-                DropdownMenuItem(text = { Text(if (unread) "Mark read" else "Mark unread") }, leadingIcon = { Icon(Icons.Outlined.MarkEmailUnread, null) },
-                    onClick = { onMenu(if (unread) "read" else "unread") })
-                DropdownMenuItem(text = { Text(if (t.starred) "Unstar" else "Star") }, leadingIcon = { Icon(Icons.Outlined.StarBorder, null) }, onClick = { onMenu("star") })
-                if (view != "drafts" && view != "sent") {
-                    DropdownMenuItem(text = { Text("Snooze…") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null) }, onClick = { onMenu("snooze") })
-                }
-                if (view == "archive" || view == "trash") {
-                    DropdownMenuItem(text = { Text("Move to Inbox") }, leadingIcon = { Icon(Icons.Outlined.Inbox, null) }, onClick = { onMenu("inbox") })
-                } else {
-                    DropdownMenuItem(text = { Text("Archive") }, leadingIcon = { Icon(Icons.Outlined.Archive, null) }, onClick = { onMenu("archive") })
-                }
-                if (view != "trash") {
-                    DropdownMenuItem(text = { Text("Move to Trash") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = { onMenu("trash") })
+                Text(t.subject.ifBlank { "(no subject)" }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.5.sp, lineHeight = 19.sp,
+                    color = if (unread) k.text else k.text2, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.padding(top = 1.dp, end = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val preview = if (t.hit.isNotBlank()) hitText(t.hit, k.text) else androidx.compose.ui.text.AnnotatedString(t.snippet)
+                    Text(preview, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.5.sp, lineHeight = 18.sp, color = k.text3,
+                        modifier = Modifier.weight(1f))
+                    t.code?.let { code -> CodeChip(code) }
+                    Box(Modifier.padding(start = 4.dp).size(34.dp).clip(CircleShape).clickable(onClick = onStar), contentAlignment = Alignment.Center) {
+                        Icon(if (t.starred) Icons.Filled.Star else Icons.Outlined.StarBorder, if (t.starred) "Unstar" else "Star",
+                            tint = if (t.starred) k.yellow else k.text3, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }
-        HorizontalDivider(color = k.border)
+        DropdownMenu(expanded = menu, onDismissRequest = onMenuClose, offset = androidx.compose.ui.unit.DpOffset(24.dp, 0.dp)) {
+            DropdownMenuItem(text = { Text(if (unread) "Mark read" else "Mark unread") }, leadingIcon = { Icon(Icons.Outlined.MarkEmailUnread, null) },
+                onClick = { onMenu(if (unread) "read" else "unread") })
+            DropdownMenuItem(text = { Text(if (t.starred) "Unstar" else "Star") }, leadingIcon = { Icon(Icons.Outlined.StarBorder, null) }, onClick = { onMenu("star") })
+            if (view != "drafts" && view != "sent") {
+                DropdownMenuItem(text = { Text("Snooze…") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null) }, onClick = { onMenu("snooze") })
+            }
+            if (view == "archive" || view == "trash") {
+                DropdownMenuItem(text = { Text("Move to Inbox") }, leadingIcon = { Icon(Icons.Outlined.Inbox, null) }, onClick = { onMenu("inbox") })
+            } else {
+                DropdownMenuItem(text = { Text("Archive") }, leadingIcon = { Icon(Icons.Outlined.Archive, null) }, onClick = { onMenu("archive") })
+            }
+            if (view != "trash") {
+                DropdownMenuItem(text = { Text("Move to Trash") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = { onMenu("trash") })
+            }
+        }
     }
 }
 
@@ -929,9 +910,6 @@ fun MailThreadScreen(ws: Workspace, nav: Nav, id: Long) {
                 IconButton(onClick = { ask() }, enabled = !asking) { Icon(sparkleIcon, "Ask Intelligence about this email", tint = sparkleIcon.tintOr(kern.accent)) }
                 IconButton(onClick = { act("archive", "Archived") }) { Icon(Icons.Outlined.Archive, "Archive", tint = kern.text2) }
                 IconButton(onClick = { act("trash", "Moved to Trash") }) { Icon(Icons.Outlined.Delete, "Trash", tint = kern.text2) }
-                IconButton(onClick = { act(if (t.starred) "unstar" else "star", if (t.starred) "Unstarred" else "Starred") }) {
-                    Icon(if (t.starred) Icons.Filled.Star else Icons.Outlined.StarBorder, if (t.starred) "Unstar" else "Star", tint = if (t.starred) kern.yellow else kern.text2)
-                }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = kern.text2) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -965,10 +943,18 @@ fun MailThreadScreen(ws: Workspace, nav: Nav, id: Long) {
             d == null -> ErrorState(error!!) { scope.launch { error = null; load() } }
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 item(key = "subject") {
-                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp)) {
-                        Text(d.thread.subject.ifBlank { "(no subject)" }, fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight(650), color = kern.text)
-                        val summary = threadSummary(d.messages, h24)
-                        if (summary.isNotBlank()) Text(summary, fontSize = 12.sp, color = kern.text3, modifier = Modifier.padding(top = 6.dp))
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 16.dp), verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f).padding(top = 2.dp)) {
+                            Text(d.thread.subject.ifBlank { "(no subject)" }, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight(650),
+                                letterSpacing = (-0.3).sp, color = kern.text)
+                            val summary = threadSummary(d.messages, h24)
+                            if (summary.isNotBlank()) Text(summary, fontSize = 12.5.sp, color = kern.text3, modifier = Modifier.padding(top = 8.dp))
+                        }
+                        val st = d.thread.starred
+                        IconButton(onClick = { act(if (st) "unstar" else "star", if (st) "Unstarred" else "Starred") }) {
+                            Icon(if (st) Icons.Filled.Star else Icons.Outlined.StarBorder, if (st) "Unstar" else "Star", tint = if (st) kern.yellow else kern.text2,
+                                modifier = Modifier.size(26.dp))
+                        }
                     }
                 }
                 d.thread.snoozeUntil?.let { until ->
@@ -1011,23 +997,21 @@ fun MailThreadScreen(ws: Workspace, nav: Nav, id: Long) {
                             style = MaterialTheme.typography.bodyMedium, color = if (task.done) kern.text3 else kern.text)
                     }
                 }
-                item(key = "top-line") { HorizontalDivider(color = kern.border) }
                 items(d.messages, key = { it.id }) { m ->
                     MessageItem(ws, nav, m, mine, h24, expanded = m.id in open) { if (m.id in open) open.remove(m.id) else open.add(m.id) }
-                    HorizontalDivider(color = kern.border)
                 }
                 item(key = "reply") {
                     val last = d.messages.lastOrNull()
                     if (last != null && last.isDraft) Row(Modifier.fillMaxWidth().padding(16.dp)) {
-                        KButton("Edit draft", Modifier.weight(1f), primary = true, icon = Icons.Outlined.Edit) {
+                        MailPillButton("Edit draft", Icons.Outlined.Edit, Modifier.weight(1f), primary = true) {
                             scope.launch {
                                 try { nav.go("mail/compose?draft=${ws.kern.mailDraftOf(last.id).id}") } catch (e: Exception) { snack.error(e) }
                             }
                         }
                     } else if (last != null) Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KButton("Reply", Modifier.weight(1f), icon = Icons.AutoMirrored.Outlined.Reply) { nav.go("mail/compose?msg=${last.id}&mode=reply") }
-                        KButton("Reply all", Modifier.weight(1f), icon = Icons.AutoMirrored.Outlined.ReplyAll) { nav.go("mail/compose?msg=${last.id}&mode=reply_all") }
-                        KButton("Forward", Modifier.weight(1f), icon = Icons.AutoMirrored.Outlined.Forward) { nav.go("mail/compose?msg=${last.id}&mode=forward") }
+                        MailPillButton("Reply", Icons.AutoMirrored.Outlined.Reply, Modifier.weight(1f), primary = true) { nav.go("mail/compose?msg=${last.id}&mode=reply") }
+                        MailPillButton("Reply all", Icons.AutoMirrored.Outlined.ReplyAll, Modifier.weight(1f)) { nav.go("mail/compose?msg=${last.id}&mode=reply_all") }
+                        MailPillButton("Forward", Icons.AutoMirrored.Outlined.Forward, Modifier.weight(1f)) { nav.go("mail/compose?msg=${last.id}&mode=forward") }
                     }
                 }
                 item { Spacer(Modifier.height(32.dp).navigationBarsPadding()) }
@@ -1121,10 +1105,12 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
     val toLine = "to " + (m.to + m.cc).joinToString(", ") { person(it) }.ifBlank { "undisclosed recipients" }
 
     Column(Modifier.fillMaxWidth()) {
+        // Who sent it, on a rounded card; the email itself reads below it at full width.
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onToggle)
-                .padding(start = 16.dp, end = if (expanded) 4.dp else 16.dp, top = 12.dp, bottom = if (expanded) 6.dp else 12.dp),
-            verticalAlignment = Alignment.Top,
+            Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = if (expanded) 10.dp else 4.dp).fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp)).background(cardColor(k)).clickable(onClick = onToggle)
+                .padding(start = 14.dp, end = if (expanded) 4.dp else 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = if (expanded) Alignment.Top else Alignment.CenterVertically,
         ) {
             // Tapping the picture opens their contact.
             val scope = rememberCoroutineScope()
@@ -1795,25 +1781,24 @@ fun MailComposeScreen(ws: Workspace, nav: Nav, message: Long? = null, mode: Stri
     }
 
     Column(Modifier.fillMaxSize().background(k.bg).statusBarsPadding().imePadding()) {
-        KTopBar(when (m) { "reply", "reply_all" -> "Reply"; "forward" -> "Forward"; else -> if (onServer) "Draft" else "New message" }, onBack = { leave() }) {
-            // A solid amber Send, Kern's primary button, rather than a bare outline icon.
-            androidx.compose.material3.Surface(
-                onClick = { send() }, enabled = ready && !busy, shape = RoundedCornerShape(10.dp),
-                color = k.accent.copy(alpha = if (ready) 1f else 0.5f), contentColor = k.onAccent,
-                modifier = Modifier.padding(end = 2.dp).height(36.dp),
-            ) {
-                Row(Modifier.padding(start = 12.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = k.onAccent)
-                    else Icon(Icons.AutoMirrored.Filled.Send, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text(if (busy) "Sending" else "Send", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                }
-            }
+        KTopBar(when (m) { "reply", "reply_all" -> "Reply"; "forward" -> "Forward"; else -> "New message" }, onBack = { leave() },
+            subtitle = if (onServer) "Draft" else null) {
             Box {
-                IconButton(onClick = { menu = true }, enabled = ready && !busy) { Icon(Icons.Outlined.MoreVert, "More") }
+                IconButton(onClick = { menu = true }, enabled = ready && !busy) { Icon(Icons.Outlined.MoreVert, "More", tint = k.text2) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = k.surface) {
                     DropdownMenuItem(text = { Text("Save draft") }, onClick = { menu = false; saveAndLeave() })
                     DropdownMenuItem(text = { Text(if (onServer) "Discard changes" else "Discard", color = k.danger) }, onClick = { menu = false; discardAndLeave() })
+                }
+            }
+            // Send: a round accent button at the end of the bar.
+            androidx.compose.material3.Surface(
+                onClick = { send() }, enabled = ready && !busy, shape = CircleShape,
+                color = k.accent.copy(alpha = if (ready) 1f else 0.5f), contentColor = k.onAccent,
+                modifier = Modifier.padding(start = 2.dp, end = 8.dp).size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = k.onAccent)
+                    else Icon(Icons.AutoMirrored.Filled.Send, "Send", Modifier.padding(start = 2.dp).size(20.dp))
                 }
             }
         }

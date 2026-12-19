@@ -63,7 +63,10 @@ Kern is usually self-hosted on a home network; use HTTPS when it is exposed.
 
 - **Sign in / sign up** (approval-pending and setup-needed servers are handled; the first-run
   setup wizard stays in the browser), with the two-factor code step when it's on.
-- **Mail** (More → Mail): the web app's list (day headings, All | Unread, stars; swipe right to
+- **Mail** (More → Mail): a round "Search mail" field with your picture beside it, the folder's name
+  and unread count under it (tap it, or the menu button in Kern Mail, for a side drawer with every
+  folder, Packages, Contacts and Intelligence), and conversations as rounded cards grouped by day
+  (a funnel for unread only, stars; swipe right to
   archive, left to snooze with the web's choices, long-press for more), search, full-width
   conversations (email HTML in a WebView with JavaScript and file access off that loads only
   pictures from your Kern server: inline images, and remote ones through its image proxy after
@@ -74,7 +77,7 @@ Kern is usually self-hosted on a home network; use HTTPS when it is exposed.
   drafts open again from Drafts.
   A "New mail" notification (never the sender or subject), a Mail card on Home, and tasks made
   from an email open it. Connecting the account and two-factor setup are in the web app.
-- **Contacts** (the Contacts chip in Mail), like Google Contacts: the people you chose, with
+- **Contacts** (in Mail's drawer or its ⋮ menu), like Google Contacts: the people you chose, with
   everyone else under Other contacts and the people you write to most offered as suggestions (Add
   or Not now). Frequent, Starred and Removed, with search; add, star, name, phone, company, job
   title, note, remove and restore; upload a picture; call; their recent conversations; Write.
