@@ -2,17 +2,40 @@
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import Toggle from '#lib/auth/Toggle.svelte';
+	import AddressesForm from './AddressesForm.svelte';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 
-	interface Cfg { site_name: string; landing_enabled: boolean; signup_mode: 'closed' | 'approval' | 'open'; allow_git: boolean; allow_mail: boolean; allow_local_mail: boolean; allow_local_git_remotes: boolean; allow_local_ai: boolean; apps_access: 'off' | 'admins' | 'everyone' }
+	interface Cfg { site_name: string; landing_enabled: boolean; signup_mode: 'closed' | 'approval' | 'open'; allow_git: boolean; allow_mail: boolean; allow_local_mail: boolean; allow_local_git_remotes: boolean; allow_local_ai: boolean; apps_access: 'off' | 'admins' | 'everyone'; addresses: Partial<Record<Part, string>> }
+	type Part = 'home' | 'notes' | 'mail' | 'apps';
 	let cfg = $state<Cfg | null>(null);
 	let name = $state('');
+	let addrs = $state<Partial<Record<Part, string>>>({});
+	let separate = $state(false);
+	const addrsChanged = $derived(!!cfg && JSON.stringify(separate ? norm(addrs) : {}) !== JSON.stringify(norm(cfg.addresses ?? {})));
+	function norm(a: Partial<Record<Part, string>>) {
+		return Object.fromEntries((['home', 'notes', 'mail', 'apps'] as const).filter((k) => (a[k] ?? '').trim()).map((k) => [k, a[k]!.trim().replace(/\/+$/, '')]));
+	}
+	async function saveAddresses() {
+		const next = separate ? norm(addrs) : {};
+		const msg = Object.keys(next).length
+			? `Switch to separate addresses? You then sign in on ${next.home}, and notes, mail and apps open on their own addresses. Make sure your proxy or tunnel already sends each address to its port.`
+			: 'Go back to one address for everything? Open Kern on its home port afterwards.';
+		if (!confirm(msg)) return;
+		await save({ addresses: next });
+		if (cfg) {
+			addrs = { ...(cfg.addresses ?? {}) };
+			separate = !!cfg.addresses?.home;
+		}
+		location.reload();
+	}
 
 	onMount(async () => {
 		try {
 			cfg = await api.get<Cfg>('/admin/site');
 			name = cfg.site_name;
+			addrs = { ...(cfg.addresses ?? {}) };
+			separate = !!cfg.addresses?.home;
 		} catch (e) {
 			ui.error(e);
 		}
@@ -52,7 +75,7 @@
 			<Toggle checked={cfg.allow_git} label="Git hosting" onchange={(v) => save({ allow_git: v })} />
 		</div>
 		<div class="item">
-			<div><b>Apps</b><span>Who may create apps: programs that run on this server, each at its own address (<code>/&lt;name&gt;/</code>). An app runs code on the server and in the browser of whoever opens it, on Kern's own address, so it can act as that person: give this only to people you trust. Needs the <code>apps</code> service in docker-compose.yml.</span></div>
+			<div><b>Apps</b><span>Who may create apps: programs that run on this server, each at its own path (<code>/&lt;name&gt;/</code>). An app runs code on the server and in the browser of whoever opens it. On one address it shares Kern's address, so it can act as that person; with separate addresses (below) it can't reach notes or mail. Give this only to people you trust. Needs the <code>apps</code> service in docker-compose.yml.</span></div>
 			<div class="seg">
 				{#each [['off', 'Off'], ['admins', 'Administrators'], ['everyone', 'Everyone']] as [v, label] (v)}
 					<button class:on={cfg.apps_access === v} onclick={() => save({ apps_access: v as Cfg['apps_access'] })}>{label}</button>
@@ -76,6 +99,13 @@
 			<Toggle checked={cfg.allow_local_ai ?? true} label="Local AI model servers" onchange={(v) => save({ allow_local_ai: v })} />
 		</div>
 	</div>
+	<div class="group addresses" id="addresses">
+		<div class="item col">
+			<div><b>Addresses</b><span>One address for everything, or separate addresses for home (search and the day), notes, mail and apps. Separate addresses keep apps and pages from reaching your mail. They are stored on this server only.</span></div>
+			<AddressesForm bind:value={addrs} bind:separate />
+			<div class="row"><button class="btn primary" disabled={!addrsChanged} onclick={saveAddresses}>Save addresses</button></div>
+		</div>
+	</div>
 {:else}
 	<p class="lede">Loading…</p>
 {/if}
@@ -88,6 +118,8 @@
 	.item b { display: block; font-weight: 550; }
 	.item span { color: var(--text-3); font-size: 12.5px; }
 	.row { display: flex; gap: 6px; }
+	.item.col { flex-direction: column; align-items: stretch; }
+	.addresses :global(.choices) { margin-top: 8px; }
 	.wide { width: min(260px, 100%); }
 	.seg { display: flex; padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
 	.seg button { padding: 3px 11px; border-radius: 4px; color: var(--text-2); }

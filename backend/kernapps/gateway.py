@@ -1,13 +1,15 @@
 """The gateway: serves ``/<slug>/…`` for every app (the web container sends it every path that is not
 one of Kern's own files or routes), plus the worker's control port for the backend.
 
-For a path that is no app it answers 404 with ``X-Kern-Noapp: 1``, and the web container serves Kern's
-page instead. Otherwise it checks who may open the app, then serves a static app's files or proxies
+For a path that is no app on a single address it answers with ``X-Accel-Redirect: /_kern_spa`` (and
+``X-Kern-Noapp: 1``), and the web container (nginx) serves Kern's page instead. With separate addresses
+(accounts/site.py) apps are served only on the apps address; anywhere else every path is "no app". Otherwise it checks who may open the app, then serves a static app's files or proxies
 to the app's process (HTTP, streaming responses, server-sent events and WebSockets).
 
-SECURITY: apps share Kern's address, so the gateway never lets Kern's session reach an app: the
-session cookie is taken out of every request, an app can't set it, and the identity headers it
-adds (``X-Kern-User``) come with the app's own secret so the app can tell they are real.
+SECURITY: the gateway never lets Kern's session reach an app: the session cookie is taken out of every
+request, an app can't set it, and the identity headers it adds (``X-Kern-User``) come with the app's own
+secret so the app can tell they are real. An app's response may never carry ``X-Accel-*`` headers: nginx
+acts on them (an internal redirect could serve any file or route the web container can reach).
 """
 from __future__ import annotations
 
@@ -34,13 +36,14 @@ log = logging.getLogger("kern.apps")
 
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "trailers",
        "transfer-encoding", "upgrade", "proxy-connection"}
-STRIP_IN = {"x-kern-user", "x-kern-user-id", "x-kern-app-secret", "x-forwarded-prefix", "x-kern-control"}
+STRIP_IN = {"x-kern-user", "x-kern-user-id", "x-kern-app-secret", "x-forwarded-prefix", "x-kern-control", "x-kern-surface"}
 # Never passed from an app to the browser. Service-Worker-Allowed would let an app's service worker take
 # over every page of Kern (scope "/"); without it the browser keeps it inside /<slug>/.
-STRIP_OUT = HOP | {"service-worker-allowed"}
+STRIP_OUT = HOP | {"service-worker-allowed", "x-kern-noapp"}
 # Where an open file can be opened again by its descriptor (the file itself, not its path).
 FD_DIR = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
 SESSION_TTL = 15
+SPA = "/_kern_spa"  # nginx's internal location for Kern's own page (frontend/nginx/kern.conf.template)
 
 
 class Sessions:
@@ -98,8 +101,19 @@ a.g{{color:var(--text2);margin-left:12px}}
                         headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
 
 
-def _no_app() -> web.Response:
-    return web.Response(status=404, text="Not an app.", headers={"X-Kern-Noapp": "1", "Cache-Control": "no-store"})
+def _no_app(spa: bool = True) -> web.Response:
+    """No app here. On a Kern address the web container serves Kern's page instead (X-Accel-Redirect);
+    on the apps address there is no Kern page, so it stays a 404."""
+    headers = {"X-Kern-Noapp": "1", "Cache-Control": "no-store"}
+    if spa:
+        headers["X-Accel-Redirect"] = SPA
+    resp = web.Response(status=404, text="Not an app.", headers=headers)
+    resp._kern_own = True  # the one response allowed to carry X-Accel-* (see _finish)
+    return resp
+
+
+def _is_accel(name: str) -> bool:
+    return name.lower().startswith("x-accel-")
 
 
 def bad_path(rest: str) -> bool:
@@ -161,7 +175,19 @@ class Gateway:
         a = web.Application(client_max_size=1024 ** 3)
         a.router.add_route("POST", r"/_apps/hook/{id:\d+}/{secret}", self.hook)
         a.router.add_route("*", "/{tail:.*}", self.handle)
+        a.on_response_prepare.append(self._finish)
         return a
+
+    @staticmethod
+    async def _finish(request: web.Request, resp: web.StreamResponse) -> None:
+        """Last look at every response: no X-Accel-* unless it is the gateway's own "no app" answer, and
+        on the apps address only Kern's notes and home addresses may show an app in a frame."""
+        if not getattr(resp, "_kern_own", False):
+            for k in [k for k in resp.headers if _is_accel(k)]:
+                del resp.headers[k]
+        frame = request.get("kern_frame_ancestors")
+        if frame:
+            resp.headers.add("Content-Security-Policy", f"frame-ancestors {frame}")
 
     # --------------------------------------------------------------------- hook
 
@@ -187,15 +213,27 @@ class Gateway:
 
     # ------------------------------------------------------------------- routing
 
+    async def addresses(self) -> dict:
+        from accounts import site
+
+        return await db(site.addresses)
+
     async def handle(self, request: web.Request) -> web.StreamResponse:
         path = request.raw_path.split("?", 1)[0]
+        addrs = await self.addresses()
+        on_apps = request.headers.get("X-Kern-Surface") == "apps"
+        if addrs and not on_apps:
+            return _no_app()  # separate addresses: apps only on the apps address
+        spa = not (addrs and on_apps)
+        if addrs:
+            request["kern_frame_ancestors"] = f"'self' {addrs['notes']} {addrs['home']}"
         m = re.match(r"^/([a-z0-9][a-z0-9-]{0,39})(/.*)?$", path)
         if not m:
-            return _no_app()
+            return _no_app(spa)
         slug, rest = m.group(1), m.group(2)
         rt = self.sup.find(slug)
         if rt is None:
-            return _no_app()
+            return _no_app(spa)
         a = rt.app
         if rest is None:  # "/slug" → "/slug/" so relative links work
             qs = request.query_string
@@ -208,11 +246,11 @@ class Gateway:
 
         user = await self.sessions.user(request.cookies.get(self.cookie_name))
         if not self.allowed(a, user, rest):
-            return self.refuse(request, a, user)
+            return self.refuse(request, a, user, addrs)
 
         inst = rt.current
         if inst is None or not inst.alive():
-            return self.unavailable(rt, user)
+            return self.unavailable(rt, user, addrs)
         if inst.static_root is not None:
             return await self.static(request, inst.app_id, inst.static_root, rest)
         upstream_path = rest if a["strip_prefix"] else path
@@ -228,19 +266,22 @@ class Gateway:
             return False
         return a["access"] == "users" or user["id"] == a["owner"]
 
-    def refuse(self, request: web.Request, a: dict, user: dict | None) -> web.Response:
+    def refuse(self, request: web.Request, a: dict, user: dict | None, addrs: dict | None = None) -> web.Response:
         wants_html = "text/html" in request.headers.get("Accept", "") and request.method in ("GET", "HEAD")
         if user is None:
             if wants_html:
                 nxt = quote(request.raw_path, safe="/?=&")
+                if addrs:  # sign in on the home address, which hands this address a session (accounts/handoff.py)
+                    raise web.HTTPFound(f"/api/auth/start?next={quote(request.raw_path, safe='')}")
                 raise web.HTTPFound(f"/login?next={nxt}")
             return web.json_response({"error": "Sign in to Kern to use this app."}, status=401)
         if wants_html:
+            home = html.escape(addrs["home"] if addrs else "", quote=True) + "/"
             return _page("This app is private", f"{html.escape(a['name'])} belongs to someone else.", 403, a["icon"],
-                         '<a class="b" href="/">Back to Kern</a>')
+                         f'<a class="b" href="{home}">Back to Kern</a>')
         return web.json_response({"error": "This app is private."}, status=403)
 
-    def unavailable(self, rt: Runtime, user: dict | None) -> web.Response:
+    def unavailable(self, rt: Runtime, user: dict | None, addrs: dict | None = None) -> web.Response:
         a = rt.app
         owner = user is not None and user["id"] == a["owner"]
         state = a.get("state", "")
@@ -256,7 +297,8 @@ class Gateway:
             title, body = f"{a['name']} isn't deployed yet", "There's no working version of it yet." if not owner else "Its first deployment hasn't succeeded."
         else:
             title, body = f"{a['name']} is stopped", "Its owner has turned it off." if not owner else "You turned it off. Start it in Kern."
-        actions = f'<a class="b" href="/apps/{a["slug"]}">Open in Kern</a>' if owner else ""
+        notes = html.escape(addrs["notes"], quote=True) if addrs else ""
+        actions = f'<a class="b" href="{notes}/apps/{a["slug"]}">Open in Kern</a>' if owner else ""
         return _page(title, html.escape(body), 503, a["icon"], actions)
 
     # -------------------------------------------------------------------- static
@@ -332,7 +374,7 @@ class Gateway:
         out = []
         for k, v in up_headers.items():
             lk = k.lower()
-            if lk in STRIP_OUT:
+            if lk in STRIP_OUT or _is_accel(lk):
                 continue
             if lk == "location":
                 v = self.rewrite_location(v, a, port)

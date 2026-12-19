@@ -1,6 +1,6 @@
 <script lang="ts">
 	import '../app.css';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import AppShell from '#lib/components/AppShell.svelte';
@@ -12,6 +12,8 @@
 	import Logo from '#lib/components/Logo.svelte';
 	import { prefs, resolvedTheme } from '#lib/state/prefs.svelte.ts';
 	import { loadSession, session } from '#lib/state/session.svelte.ts';
+	import { elsewhere, surface } from '#lib/state/surface.ts';
+	import Homepage from '#lib/home/Homepage.svelte';
 
 	let { children } = $props();
 	let systemLight = $state(false);
@@ -51,11 +53,37 @@
 	let path = $derived(page.url.pathname);
 	let site = $derived(session.site);
 
+	// Separate addresses: a page that belongs to another of Kern's addresses opens there, and on notes or
+	// mail a visitor who isn't signed in signs in on the home address (backend/accounts/handoff.py).
+	let away = $derived.by(() => {
+		if (!session.ready || !site || site.needs_setup || session.unreachable) return null;
+		const here = surface();
+		if (here === 'all') return null;
+		if (!site.user && (here === 'notes' || here === 'mail'))
+			return '/api/auth/start?' + new URLSearchParams({ next: path + page.url.search });
+		if (!site.user) return null;
+		return elsewhere(path, page.url.search, page.url.hash);
+	});
+	$effect(() => {
+		if (away) location.replace(away);
+	});
+	beforeNavigate((nav) => {
+		const to = nav.to?.url;
+		if (!to || to.origin !== location.origin || !session.user) return;
+		const there = elsewhere(to.pathname, to.search, to.hash);
+		if (there) {
+			nav.cancel();
+			location.assign(there);
+		}
+	});
+
 	// Which screen to show: setup, the app, or one of the public pages.
 	let view = $derived.by(() => {
 		if (!session.ready) return 'loading';
 		if (!site) return 'down';
 		if (site.needs_setup) return 'setup';
+		if (away) return 'loading';
+		if (site.user && surface() === 'home') return path === '/' ? 'home' : 'loading';
 		if (site.user) return 'app';
 		if (path === '/signup') return site.signup_mode === 'closed' ? 'login' : 'signup';
 		if (path === '/login') return 'login';
@@ -73,7 +101,7 @@
 
 	// Signed in on a sign-in page: go home.
 	$effect(() => {
-		if (view !== 'app' || (path !== '/login' && path !== '/signup')) return;
+		if (!site?.user || away || (path !== '/login' && path !== '/signup')) return;
 		// Sent here by an app (/<slug>/…) that needs a Kern sign-in: go back to it with a full page load,
 		// since the app is not part of this page.
 		const next = safeNext(page.url.searchParams.get('next'));
@@ -89,6 +117,8 @@
 
 {#if view === 'app'}
 	<AppShell {children} />
+{:else if view === 'home'}
+	<Homepage />
 {:else if view === 'setup'}
 	<Setup />
 {:else if view === 'landing'}

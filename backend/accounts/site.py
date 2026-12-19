@@ -2,7 +2,9 @@
 import os
 import re
 import secrets
+import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.utils.crypto import constant_time_compare
@@ -21,6 +23,7 @@ DEFAULTS = {
     "allow_local_git_remotes": False,  # allow git mirrors and webhooks to private addresses (notes/remote_guard.py)
     "allow_local_ai": True,     # allow AI base URLs on private addresses, e.g. Ollama on host.docker.internal (notes/ai.py)
     "apps_access": "admins",    # who may create and run apps (kernapps/): off | admins | everyone
+    "addresses": {},            # separate addresses per part of Kern (see addresses()); empty: one address
 }
 APPS_ACCESS = ("off", "admins", "everyone")
 SIGNUP_MODES = ("closed", "open", "approval")
@@ -48,13 +51,90 @@ def update(values: dict) -> dict:
         if values["signup_mode"] not in SIGNUP_MODES:
             raise ValueError("Sign-ups must be closed, open or need approval.")
         clean["signup_mode"] = values["signup_mode"]
+    if "addresses" in values:
+        clean["addresses"] = clean_addresses(values["addresses"])
     if "apps_access" in values:
         if values["apps_access"] not in APPS_ACCESS:
             raise ValueError("Apps must be off, for administrators or for everyone.")
         clean["apps_access"] = values["apps_access"]
     for k, v in clean.items():
         SiteSetting.objects.update_or_create(key=k, defaults={"value": v})
+    _addr_cache.clear()
     return get_all()
+
+
+# ------------------------------------------------------------------ addresses
+# Kern can answer on one address, or on four: a home page, notes, mail and apps, each its own origin
+# (Settings → Server → Addresses, or the setup wizard). The web container gives each part its own port
+# and says which one a request came in on (X-Kern-Surface, kern/middleware.py).
+#
+# SECURITY: separate origins are what keep an app's JavaScript (on the apps address) and any bug in
+# notes away from mail. These addresses are also the only places sign-in hands a session to
+# (accounts/handoff.py), so they are validated strictly: an origin (scheme, host, optional port), no
+# path, query, fragment or user info, and four different ones.
+
+SURFACES = ("home", "notes", "mail", "apps")
+_addr_cache: dict = {}
+_ADDR_TTL = 5.0
+_HOST = re.compile(r"^(\[[0-9a-f:.]+\]|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)(:\d{1,5})?$")
+
+
+def clean_address(value) -> str:
+    """``https://notes.example.com`` (or http://, with an optional port) from what was typed, or ValueError."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        u = urlsplit(raw)
+    except ValueError:
+        raise ValueError(f"{value} is not an address.") from None
+    netloc = (u.netloc or "").lower()
+    if u.scheme.lower() not in ("http", "https") or not netloc or "@" in netloc or not _HOST.match(netloc):
+        raise ValueError(f"{value} is not an address like https://kern.example.com.")
+    if u.path not in ("", "/") or u.query or u.fragment:
+        raise ValueError(f"{value}: give just the address, without a path.")
+    port = netloc.rsplit(":", 1)[1] if ":" in netloc and not netloc.endswith("]") else None
+    if port is not None and not 1 <= int(port) <= 65535:
+        raise ValueError(f"{value}: the port is a number from 1 to 65535.")
+    return f"{u.scheme.lower()}://{netloc}"
+
+
+def clean_addresses(values) -> dict:
+    """Four separate addresses, or {} for one address."""
+    if not values:
+        return {}
+    if not isinstance(values, dict):
+        raise ValueError("Addresses are home, notes, mail and apps.")
+    out = {k: clean_address(values.get(k)) for k in SURFACES}
+    if not any(out.values()):
+        return {}
+    missing = [k for k in SURFACES if not out[k]]
+    if missing:
+        raise ValueError("Give all four addresses (home, notes, mail and apps), or none for a single address.")
+    if len(set(out.values())) != len(SURFACES):
+        raise ValueError("Each part needs an address of its own.")
+    return out
+
+
+def addresses() -> dict:
+    """The four addresses, or {} on a single address. Cached for a few seconds (asked on every request)."""
+    now = time.monotonic()
+    hit = _addr_cache.get("v")
+    if hit and now - hit[0] < _ADDR_TTL:
+        return hit[1]
+    row = SiteSetting.objects.filter(key="addresses").first()
+    try:
+        value = clean_addresses(row.value) if row else {}
+    except ValueError:
+        value = {}  # never act on a stored value that no longer validates
+    _addr_cache["v"] = (now, value)
+    return value
+
+
+def separate() -> bool:
+    return bool(addresses())
 
 
 def setup_complete() -> bool:

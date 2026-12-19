@@ -3,6 +3,7 @@
 // keep whichever mode you were in.
 import { goto } from '$app/navigation';
 import { prefs } from './prefs.svelte';
+import { surface } from './surface.ts';
 
 export type Mode = 'notes' | 'mail';
 
@@ -14,6 +15,10 @@ export function isShared(path: string): boolean {
 }
 
 export function modeFor(path: string): Mode {
+	// With separate addresses each address is one mode: the mail address never loads notes, and back.
+	const here = surface();
+	if (here === 'mail') return 'mail';
+	if (here === 'notes') return 'notes';
 	if (path === '/mail' || path.startsWith('/mail/')) return 'mail';
 	if (isShared(path)) return prefs.appMode;
 	return 'notes';

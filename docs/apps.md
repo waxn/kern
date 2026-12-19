@@ -157,7 +157,10 @@ deletes their apps.
 
 ## Security
 
-Apps share Kern's address, so they share its origin in the browser. Kern limits what that means:
+On a single address, apps share Kern's address, so they share its origin in the browser. With
+[separate addresses](../README.md#separate-addresses-for-home-notes-mail-and-apps) apps live on an
+address of their own that serves nothing of Kern's, so an app's code can't reach notes or mail.
+Either way Kern limits what an app can do:
 
 * **On the server**, in Docker, every app (and every build step, e.g. `npm install` scripts) runs
   as a user of its own (uid 20000 + the app's id) with no capabilities. It can read and write its
@@ -165,11 +168,14 @@ Apps share Kern's address, so they share its origin in the browser. Kern limits 
   itself keeps only the capabilities that needs (switch user, hand over a folder, stop a process).
   Run outside Docker (a checkout on your machine), apps run as your user; Kern says so on the Apps
   page.
-* **Kern's session never reaches an app**: the gateway takes the `kern_sid` cookie out of every
-  request and drops any attempt by an app to set it.
-* **In the browser**, an app's own JavaScript runs on Kern's origin and could call Kern's API as
-  whoever has it open. Only run apps whose code you trust, which is why apps are for administrators
-  by default. Opening another person's "signed-in users" app is like opening a page they wrote.
+* **Kern's session never reaches an app**: the gateway takes Kern's session cookie (`kern_sid`, or
+  `__Host-kern_sid` over HTTPS) out of every request and drops any attempt by an app to set it. It
+  also drops every `X-Accel-*` header an app sends, so an app can't make the web server serve one of
+  its internal pages.
+* **In the browser**, on a single address an app's own JavaScript runs on Kern's origin and could
+  call Kern's API as whoever has it open. Only run apps whose code you trust, which is why apps are
+  for administrators by default. With separate addresses it runs on the apps address, which can only
+  be framed by Kern's own notes and home addresses. Opening another person's "signed-in users" app is like opening a page they wrote.
 * **Other programs on the server can reach an app's port** (`127.0.0.1:<port>`) without going
   through Kern, so "Only me" and "Signed-in users" are only as strong as the app's own check of
   `X-Kern-App-Secret` (see *What an app gets*). The templates refuse every request without it.

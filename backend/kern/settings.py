@@ -16,6 +16,8 @@ DATA_DIR = Path(os.environ.get("KERN_DATA_DIR") or BASE_DIR / "data")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 # Each user's database, files and repositories live in DATA_DIR/users/<id>/ (see kern/tenancy.py).
 HTTPS = os.environ.get("KERN_HTTPS", "0") == "1"  # served over HTTPS (by a proxy in front)
+# Kern's own SearXNG for the home page's search (docker-compose.yml; never published on a port).
+KERN_SEARXNG_URL = os.environ.get("KERN_SEARXNG_URL") or "http://searxng:8080"
 
 
 def _secret_key() -> str:
@@ -39,12 +41,14 @@ INSTALLED_APPS = [
     "notes",
     "mail",
     "kernapps",
+    "home",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
+    "kern.middleware.SurfaceMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "kern.middleware.ApiGuardMiddleware",
     "kern.middleware.AccessMiddleware",
@@ -52,7 +56,9 @@ MIDDLEWARE = [
 ]
 
 # ---- accounts and sessions
-SESSION_COOKIE_NAME = "kern_sid"
+# Over HTTPS the cookie is "__Host-": the browser then only accepts it from this exact address, never set
+# by a sibling address (with separate addresses, an app on the apps address can't plant one; README).
+SESSION_COOKIE_NAME = "__Host-kern_sid" if HTTPS else "kern_sid"
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 30
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"

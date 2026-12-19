@@ -3,6 +3,7 @@
 // GET /api/mail/today (only once mail is usable in this browser).
 
 import { loadMailStatus, mailReady, mailStatus } from './status.svelte.js';
+import { surface } from '../state/surface.ts';
 
 /** @type {{ data: any, loading: boolean }} */
 export const mailToday = $state({ data: null, loading: false });
@@ -10,6 +11,9 @@ let timer = null;
 let users = 0;
 
 export async function refreshMailToday() {
+  // With separate addresses mail is only reachable on the mail address (the home page asks its own API).
+  const here = surface();
+  if (here === 'notes' || here === 'home') return null;
   if (!mailStatus.data) await loadMailStatus();
   if (!mailReady()) {
     mailToday.data = null;

@@ -149,7 +149,8 @@ class AuthTests(TestCase):
     def test_api_needs_a_session(self):
         for path in ("/api/tree", "/api/settings", "/api/admin/users", "/api/git/repos"):
             self.assertEqual(client().get(path).status_code, 401, path)
-        self.assertEqual(client().get("/api/health").json(), {"ok": True})  # minimal when signed out
+        # Minimal when signed out: "ok" and which part of Kern answered (for the address check), no version.
+        self.assertEqual(client().get("/api/health").json(), {"ok": True, "surface": "all", "port_surface": ""})
 
     def test_site_info_knows_the_signed_in_user(self):
         c = client()

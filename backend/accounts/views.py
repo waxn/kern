@@ -58,7 +58,16 @@ def site_json(request, user=None) -> dict:
         "allow_mail": cfg["allow_mail"],
         "apps": _apps_allowed(u, cfg) if signed_in else False,
         "user": user_json(u) if signed_in else None,
+        # Which part of Kern this address is ("all" on a single address) and where the others are.
+        "surface": getattr(request, "surface", None) or _surface(request),
+        "addresses": site.addresses(),
     }
+
+
+def _surface(request) -> str:
+    from kern.middleware import surface_of
+
+    return surface_of(request)
 
 
 def _apps_allowed(u, cfg) -> bool:
@@ -120,7 +129,10 @@ def _setup_code_step(request, data) -> tuple[str, Response | None]:
 
 
 def sign_in(request, user: User) -> None:
+    from . import handoff
+
     login(request._request, user, backend=BACKEND)
+    handoff.family(request._request)  # a new sign-in family: signing out ends all of its sessions
 
 
 def adopt_legacy_data(user: User) -> bool:
@@ -327,8 +339,91 @@ def login_view(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def logout_view(request):
+    from . import handoff
+
+    handoff.sign_out_family(request._request)  # this browser on every one of Kern's addresses
     logout(request._request)
     return Response({"ok": True})
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def handoff_start(request):
+    """On notes, mail or apps with no session: remember a random state on this address, then ask the home
+    address for a ticket (accounts/handoff.py)."""
+    from django.conf import settings as dj
+    from django.http import HttpResponseRedirect
+    from django.utils.http import urlencode
+
+    from . import handoff
+
+    surface = getattr(request._request, "surface", "all")
+    home = site.addresses().get("home")
+    if surface not in ("notes", "mail", "apps") or not home:
+        return HttpResponseRedirect("/login")
+    state = handoff.new_state()
+    nxt = handoff.safe_next(request.GET.get("next"))
+    r = HttpResponseRedirect(f"{home}/api/auth/handoff?" + urlencode({"to": surface, "state": state, "next": nxt}))
+    r.set_cookie(handoff.STATE_COOKIE, state, max_age=300, path="/api/auth/", secure=dj.SESSION_COOKIE_SECURE,
+                 httponly=True, samesite="Lax")
+    r["Cache-Control"] = "no-store"
+    return r
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def handoff_view(request):
+    """On the home address: send this browser, signed in, to another of Kern's addresses (accounts/handoff.py)."""
+    from django.http import HttpResponseRedirect
+    from django.utils.http import urlencode
+
+    from . import handoff
+
+    to = str(request.GET.get("to") or "")
+    nxt = handoff.safe_next(request.GET.get("next"))
+    state = str(request.GET.get("state") or "")
+    dest = handoff.target(to)
+    surface = getattr(request._request, "surface", "all")
+    if dest is None or surface != "home" or not handoff.STATE_RE.match(state):
+        return bad("Unknown address.", 404)
+    u = request.user
+    if not (u and u.is_authenticated and u.is_active):
+        back = "/api/auth/handoff?" + urlencode({"to": to, "state": state, "next": nxt})
+        return HttpResponseRedirect("/login?" + urlencode({"next": back}))
+    ticket = handoff.issue(request._request, to, state)
+    r = HttpResponseRedirect(f"{dest}/api/auth/accept?" + urlencode({"ticket": ticket, "next": nxt}))
+    r["Cache-Control"] = "no-store"
+    r["Referrer-Policy"] = "no-referrer"
+    return r
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def accept_view(request):
+    """On notes, mail or apps: use up a ticket from the home address and start this address's own session."""
+    from django.http import HttpResponseRedirect
+
+    from . import handoff
+
+    surface = getattr(request._request, "surface", "all")
+    nxt = handoff.safe_next(request.GET.get("next"))
+    t = handoff.redeem(str(request.GET.get("ticket") or ""), surface,
+                       request.COOKIES.get(handoff.STATE_COOKIE, ""))
+    if t is None:
+        home = site.addresses().get("home", "")
+        r = HttpResponseRedirect(f"{home}/login" if home else "/login")
+        r.delete_cookie(handoff.STATE_COOKIE, path="/api/auth/")
+        return r
+    tenancy.ensure_db(t.user.id)
+    login(request._request, t.user, backend=BACKEND)
+    request._request.session[handoff.FAMILY_KEY] = t.family
+    if t.two_factor:
+        totp.mark_session(request._request)
+    r = HttpResponseRedirect(nxt)
+    r.delete_cookie(handoff.STATE_COOKIE, path="/api/auth/")
+    r["Cache-Control"] = "no-store"
+    r["Referrer-Policy"] = "no-referrer"
+    return r
 
 
 @api_view(["POST"])

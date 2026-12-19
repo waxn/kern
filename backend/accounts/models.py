@@ -72,3 +72,17 @@ class SSHKey(models.Model):
     read_only = models.BooleanField(default=False)
     created = models.DateTimeField(auto_now_add=True)
     last_used = models.DateTimeField(null=True, blank=True)
+
+
+class HandoffTicket(models.Model):
+    """A one-time ticket that signs this browser in on another of Kern's addresses (accounts/handoff.py).
+
+    Only a hash is stored; the ticket itself travels once, in a redirect, and is gone within a minute."""
+
+    token_hash = models.CharField(max_length=64, primary_key=True)
+    user = models.ForeignKey("auth.User", on_delete=models.CASCADE, related_name="+")
+    surface = models.CharField(max_length=10)
+    family = models.CharField(max_length=40)
+    two_factor = models.BooleanField(default=False)
+    state_hash = models.CharField(max_length=64)  # binds the ticket to the browser that asked (handoff.py)
+    expires = models.DateTimeField(db_index=True)

@@ -54,8 +54,12 @@ services:
       # Any value turns off checking watched bookmarks for changes. Empty: on.
       KERN_NO_MONITOR: ${KERN_NO_MONITOR:-}
       KERN_RELEASE_MAX_BYTES: ${KERN_RELEASE_MAX_BYTES:-2147483648}
+      # The home page's search secret (empty: one is made on first start and kept in searxng_config).
+      KERN_SEARXNG_SECRET: ${KERN_SEARXNG_SECRET:-}
     volumes:
       - kern_data:/data
+      # Settings for the searxng service, written by this service on every start (entrypoint.sh).
+      - searxng_config:/searxng
     extra_hosts:
       # Lets the AI assistant reach a local model server (e.g. Ollama) on this machine.
       - "host.docker.internal:host-gateway"
@@ -176,6 +180,23 @@ services:
     ports:
       - "${KERN_BIND:-0.0.0.0}:${KERN_SSH_PORT:-2222}:2222"
 
+  # Web search for the home page: Kern's own SearXNG. No port is published: only the backend asks it
+  # (/api/home/search), so the browser never talks to it and nobody else can use it.
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - searxng_config:/etc/searxng
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID, DAC_OVERRIDE]
+    logging:
+      options:
+        max-size: "1m"
+        max-file: "1"
+
   web:
     build: ./frontend
     restart: unless-stopped
@@ -185,14 +206,21 @@ services:
     environment:
       # Behind another reverse proxy: its address(es), SPACE separated (README, "Behind a reverse proxy").
       KERN_TRUSTED_PROXIES: ${KERN_TRUSTED_PROXIES:-}
-      # 1 = served over HTTPS: also sends Strict-Transport-Security (frontend/Caddyfile).
+      # 1 = served over HTTPS: also sends Strict-Transport-Security (frontend/nginx/headers.conf).
       KERN_HTTPS: ${KERN_HTTPS:-0}
     ports:
       # The first visit shows the setup wizard. Change the port or restrict the address in .env.
       - "${KERN_BIND:-0.0.0.0}:${KERN_PORT:-8420}:80"
+      # Separate addresses for notes, mail and apps (Settings → Server → Addresses; README). Each address
+      # is pointed at its own port by your reverse proxy or tunnel. Unused on a single address.
+      - "${KERN_BIND:-0.0.0.0}:${KERN_NOTES_PORT:-8422}:81"
+      - "${KERN_BIND:-0.0.0.0}:${KERN_MAIL_PORT:-8423}:82"
+      - "${KERN_BIND:-0.0.0.0}:${KERN_APPS_PORT:-8424}:83"
 
 volumes:
   # The guard's socket, shared by docker-guard and ci only.
   ci_socket:
   # SQLite database and uploaded files. Survives rebuilds and `docker compose down`.
   kern_data:
+  # SearXNG's settings and secret (backend/home/searxng-settings.yml).
+  searxng_config:

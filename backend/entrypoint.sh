@@ -10,6 +10,14 @@ if [ "$(id -u)" = "0" ]; then
 		chown -R kern:kern "${KERN_DATA_DIR:-/data}"
 	fi
 	groups="--init-groups"
+	# The home page's search engine (docker-compose.yml, service "searxng") reads its settings from a
+	# volume shared with this service: write them, with a secret made once and kept there.
+	if [ -d /searxng ] && [ -z "${1:-}" ]; then
+		[ -s /searxng/.secret ] || (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /searxng/.secret)
+		secret="${KERN_SEARXNG_SECRET:-$(cat /searxng/.secret)}"
+		sed "s/@@SECRET@@/$(printf '%s' "$secret" | tr -cd 'A-Za-z0-9_-')/" /app/home/searxng-settings.yml > /searxng/settings.yml.new
+		chmod 644 /searxng/settings.yml.new && mv /searxng/settings.yml.new /searxng/settings.yml
+	fi
 	if [ "${1:-}" = "apps-worker" ]; then
 		# Kern reads an app's folder through the "kern" group. Folders made by an image where that group
 		# had another id are handed back to it (no app is running yet; links are never followed).

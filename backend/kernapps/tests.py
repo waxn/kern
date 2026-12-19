@@ -176,6 +176,64 @@ class GatewayRuleTests(SimpleTestCase):
         self.assertNotIn("X-Kern-User", h)
 
 
+class GatewayAddressTests(SimpleTestCase):
+    """nginx acts on X-Accel-* headers, and with separate addresses apps live only on the apps address."""
+
+    ADDR = {"home": "https://kern.example.com", "notes": "https://notes.example.com",
+            "mail": "https://mail.example.com", "apps": "https://apps.example.com"}
+
+    def setUp(self):
+        self.a = {"slug": "hens", "owner": 1, "access": "private", "public_paths": [], "strip_prefix": True,
+                  "secret": "sek", "name": "Hens", "icon": ""}
+
+    def test_an_app_can_never_send_x_accel_headers(self):
+        gw = gateway.Gateway(mock.Mock())
+        out = dict(gw.response_headers({"X-Accel-Redirect": "/_kern_spa", "x-accel-buffering": "no",
+                                        "X-Kern-Noapp": "1", "Content-Type": "text/html"}, self.a, 9200))
+        self.assertEqual(out, {"Content-Type": "text/html"})
+
+    def run_gw(self, addrs, path, surface=None, find=None, cookie_user=None):
+        async def go():
+            sup = mock.Mock()
+            sup.find.return_value = find
+            gw = gateway.Gateway(sup)
+            gw.addresses = mock.AsyncMock(return_value=addrs)
+            gw.sessions.user = mock.AsyncMock(return_value=cookie_user)
+            await gw.start()
+            client = TestClient(TestServer(gw.app()))
+            await client.start_server()
+            try:
+                headers = {"Accept": "text/html"}
+                if surface:
+                    headers["X-Kern-Surface"] = surface
+                res = await client.get(path, headers=headers, allow_redirects=False)
+                return res.status, dict(res.headers)
+            finally:
+                await client.close()
+                await gw.close()
+        return asyncio.run(go())
+
+    def test_no_app_on_a_single_address_shows_kern(self):
+        status, h = self.run_gw({}, "/mail/inbox", "home")
+        self.assertEqual((status, h.get("X-Accel-Redirect"), h.get("X-Kern-Noapp")), (404, "/_kern_spa", "1"))
+
+    def test_separate_addresses_serve_apps_only_on_the_apps_address(self):
+        rt = mock.Mock(app={**self.a, "owner_ok": True})
+        status, h = self.run_gw(self.ADDR, "/hens/", "home", find=rt)  # an app path on the home address
+        self.assertEqual(h.get("X-Accel-Redirect"), "/_kern_spa")
+        status, h = self.run_gw(self.ADDR, "/nothing/", "apps")  # no such app on the apps address: plain 404
+        self.assertEqual(status, 404)
+        self.assertNotIn("X-Accel-Redirect", h)
+        self.assertIn("frame-ancestors 'self' https://notes.example.com https://kern.example.com",
+                      h.get("Content-Security-Policy", ""))
+        # Signed out on the apps address: sign in through its own /api/auth/start (accounts/handoff.py).
+        status, h = self.run_gw(self.ADDR, "/hens/", "apps", find=rt)
+        self.assertEqual(status, 302)
+        from urllib.parse import parse_qs, urlsplit
+        loc = urlsplit(h["Location"])
+        self.assertEqual((loc.path, parse_qs(loc.query)["next"]), ("/api/auth/start", ["/hens/"]))
+
+
 class AppsRoot:
     def setUp(self):
         super().setUp()

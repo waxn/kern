@@ -1,0 +1,161 @@
+# Kern's web container. Four ports, one per part of Kern, so each part can get an address of its own
+# (Settings → Server → Addresses). nginx never needs to know those addresses: the port a request
+# arrives on decides which part it is, and the backend checks it again (kern/middleware.py).
+#
+#   80  main   everything, as on a single address; with separate addresses: the home page
+#   81  notes  notes, files, git, apps management (no mail)
+#   82  mail   mail only
+#   83  apps   running apps only (no Kern pages or API)
+#
+# Rendered at start-up by the nginx image (templates → conf.d); only ${KERN_...} variables are filled in.
+
+# Docker's own DNS, looked up again every few seconds, so a recreated backend or apps container is found
+# and a setup without the apps service still starts.
+resolver 127.0.0.11 ipv6=off valid=10s;
+
+map "${KERN_HTTPS}" $kern_hsts {
+	"1" "max-age=31536000";
+	default "";
+}
+
+# The scheme the visitor used: from a trusted proxy's X-Forwarded-Proto, otherwise our own.
+map "$kern_trusted:$http_x_forwarded_proto" $kern_proto {
+	"~^1:(?<p>https?)$" $p;
+	default $scheme;
+}
+
+map $http_upgrade $kern_connection {
+	default upgrade;
+	"" "";
+}
+
+server_tokens off;
+client_max_body_size 0;
+gzip on;
+gzip_vary on;
+gzip_proxied any;
+gzip_types text/plain text/css text/xml application/json application/javascript application/xml image/svg+xml application/manifest+json;
+
+# --------------------------------------------------------------------------------- main (and home)
+server {
+	listen 80;
+	set $kern_surface home;
+	set $kern_backend http://backend:8000;
+	set $kern_apps http://apps:8100;
+	root /srv;
+	include /etc/nginx/kern/headers.conf;
+	include /etc/nginx/kern/kern-locations.conf;
+
+	# Kern's own built files are served straight from disk; every other path may be an app
+	# (/<slug>/…, docs/apps.md). When it is no app, the apps service answers with X-Accel-Redirect to
+	# /_kern_spa and Kern's own page is served instead, like any route of the single-page app.
+	location = / {
+		try_files /index.html =404;
+	}
+	location / {
+		try_files $uri @apps;
+	}
+	location /_apps/ {
+		include /etc/nginx/kern/proxy.conf;
+		proxy_pass $kern_apps;
+	}
+	location @apps {
+		include /etc/nginx/kern/proxy.conf;
+		proxy_buffering off;
+		proxy_request_buffering off;
+		proxy_connect_timeout 3s;
+		proxy_read_timeout 1h;
+		proxy_send_timeout 1h;
+		proxy_pass $kern_apps;
+		# The apps service is not running (or not part of this setup): Kern's pages still work.
+		error_page 502 503 504 = @page;
+	}
+	location = /_kern_spa {
+		internal;
+		try_files /index.html =404;
+	}
+	location @page {
+		try_files /index.html =502;
+	}
+}
+
+# ------------------------------------------------------------------------------------------- notes
+server {
+	listen 81;
+	set $kern_surface notes;
+	set $kern_backend http://backend:8000;
+	root /srv;
+	include /etc/nginx/kern/headers.conf;
+	location ^~ /api/mail/ { return 404; }
+	location ^~ /api/home/ { return 404; }
+	include /etc/nginx/kern/kern-locations.conf;
+	location = / {
+		try_files /index.html =404;
+	}
+	location / {
+		try_files $uri /index.html;
+	}
+}
+
+# -------------------------------------------------------------------------------------------- mail
+server {
+	listen 82;
+	set $kern_surface mail;
+	set $kern_backend http://backend:8000;
+	root /srv;
+	include /etc/nginx/kern/headers.conf;
+
+	location ~ ^/api/(mail|chats)/.+/stream$ {
+		include /etc/nginx/kern/proxy.conf;
+		proxy_buffering off;
+		gzip off;
+		proxy_read_timeout 15m;
+		proxy_pass $kern_backend;
+	}
+	# Mail, signing in, and the few things every page asks for; Intelligence (asking about an email) and
+	# ticking off a task made from one. Nothing else of Kern's API (backend/kern/middleware.py, RULES).
+	location ~ ^/api/(mail/|auth/|site$|health$|settings$|ai/|chats(/|$)|tasks/[^/]+$) {
+		include /etc/nginx/kern/proxy.conf;
+		proxy_read_timeout 15m;
+		proxy_pass $kern_backend;
+	}
+	location /api/ { return 404; }
+	location ^~ /media/ { return 404; }
+	location ^~ /git/ { return 404; }
+	location /_app/immutable/ {
+		include /etc/nginx/kern/headers.conf;
+		add_header Cache-Control "public, max-age=31536000, immutable" always;
+		try_files $uri =404;
+	}
+	location / {
+		try_files $uri /index.html;
+	}
+}
+
+# -------------------------------------------------------------------------------------------- apps
+# Only the apps service. No Kern page, API or file is reachable here, so an app's JavaScript (which
+# runs on this address) can't act as Kern. The apps service sets the framing policy itself: the
+# notes address may show an app in its preview.
+server {
+	listen 83;
+	set $kern_surface apps;
+	set $kern_apps http://apps:8100;
+	set $kern_backend http://backend:8000;
+	add_header X-Content-Type-Options nosniff always;
+	add_header Strict-Transport-Security $kern_hsts always;
+	# Signing in on this address (a ticket from the home address, accounts/handoff.py). "api" is never an
+	# app's path (backend/kernapps/core.py reserves it).
+	location ~ ^/api/auth/(start|accept)$ {
+		include /etc/nginx/kern/proxy.conf;
+		proxy_pass $kern_backend;
+	}
+	location / {
+		include /etc/nginx/kern/proxy.conf;
+		proxy_buffering off;
+		proxy_request_buffering off;
+		proxy_connect_timeout 3s;
+		proxy_read_timeout 1h;
+		proxy_send_timeout 1h;
+		proxy_pass $kern_apps;
+	}
+}

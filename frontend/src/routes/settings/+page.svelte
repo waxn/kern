@@ -17,13 +17,17 @@
 	import UsersSettings from '#lib/admin/UsersSettings.svelte';
 	import { session } from '#lib/state/session.svelte.ts';
 	import MailSettings from '#lib/mail/MailSettings.svelte';
+	import { addresses, surface } from '#lib/state/surface.ts';
 
 	type Section = 'appearance' | 'editor' | 'workspace' | 'flashcards' | 'mail' | 'ai' | 'shortcuts' | 'data' | 'account' | 'users' | 'server';
-	const sections: [Section, string][] = $derived([
+	// With separate addresses the mail address keeps only what mail needs; the rest lives on notes.
+	const here = surface();
+	const MAIL_ONLY: Section[] = ['appearance', 'mail', 'shortcuts', 'account'];
+	const sections: [Section, string][] = $derived(([
 		['appearance', 'Appearance'], ['editor', 'Editor'], ['workspace', 'Workspace'], ['flashcards', 'Flashcards'], ['mail', 'Mail'],
 		['ai', 'AI'], ['shortcuts', 'Keyboard'], ['data', 'Data & backups'], ['account', 'Account'],
 		...(session.user?.is_admin ? ([['users', 'Users'], ['server', 'Server']] as [Section, string][]) : [])
-	]);
+	] as [Section, string][]).filter(([s]) => here !== 'mail' || MAIL_ONLY.includes(s)));
 
 	// ----- AI: a list of models (one is the default) and a form to add more
 	let aiForm = $state({ provider: '', model: '', base_url: '', api_key: '' });
@@ -348,6 +352,9 @@
 				<div class="item"><div><b>Export cards</b><span>All cards, for spreadsheets or Anki.</span></div>
 					<div class="row"><button class="btn" onclick={() => download('/export/cards?as=csv')}>CSV</button><button class="btn" onclick={() => download('/export/cards?as=apkg')}>Anki (.apkg)</button></div></div>
 			</div>
+		{:else if section === 'mail' && here === 'notes'}
+			<div class="item"><div><b>Mail has an address of its own</b><span>Mail's settings are kept with mail.</span></div>
+				<a class="btn" href={(addresses().mail ?? '') + '/settings?s=mail'}>Open mail settings</a></div>
 		{:else if section === 'mail'}
 			<MailSettings />
 		{:else if section === 'ai'}

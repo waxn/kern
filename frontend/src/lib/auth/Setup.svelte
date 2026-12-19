@@ -4,9 +4,10 @@
 	import { finishRestore, finishSetup } from '#lib/state/session.svelte.ts';
 	import AuthFrame from './AuthFrame.svelte';
 	import Toggle from './Toggle.svelte';
+	import AddressesForm from '#lib/admin/AddressesForm.svelte';
 
 	let mode = $state<'new' | 'restore'>('new');
-	const steps = $derived(mode === 'restore' ? ['Welcome', 'Restore'] : ['Welcome', 'Administrator', 'Access', 'Finish']);
+	const steps = $derived(mode === 'restore' ? ['Welcome', 'Restore'] : ['Welcome', 'Administrator', 'Access', 'Addresses', 'Finish']);
 	let step = $state(0);
 
 	// Restoring from a backup
@@ -27,6 +28,9 @@
 	let landing = $state(false);
 	let signupMode = $state<'closed' | 'approval' | 'open'>('closed');
 	let allowGit = $state(true);
+	let separate = $state(false);
+	let addresses = $state<Partial<Record<'home' | 'notes' | 'mail' | 'apps', string>>>({});
+	const addressesOk = $derived(!separate || (['home', 'notes', 'mail', 'apps'] as const).every((k) => (addresses[k] ?? '').trim()));
 
 	const userOk = $derived(/^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$/.test(username));
 	const pwOk = $derived(password.length >= 10 && password === confirm);
@@ -42,7 +46,7 @@
 	const canNext = $derived(
 		step === 0 ? code.trim().length >= 4
 		: mode === 'restore' ? !!file && (!needAccount || (userOk && pwOk))
-		: step === 1 ? userOk && pwOk : step === 2 ? true : siteName.trim().length > 0
+		: step === 1 ? userOk && pwOk : step === 2 ? true : step === 3 ? addressesOk : siteName.trim().length > 0
 	);
 
 	function pick(f: File | null | undefined) {
@@ -117,13 +121,15 @@
 				username: username.trim(),
 				email: email.trim(),
 				password,
-				site: { site_name: siteName.trim(), landing_enabled: landing, signup_mode: signupMode, allow_git: allowGit }
+				site: { site_name: siteName.trim(), landing_enabled: landing, signup_mode: signupMode, allow_git: allowGit,
+					...(separate ? { addresses: Object.fromEntries(Object.entries(addresses).map(([k, v]) => [k, (v ?? '').trim()])) } : {}) }
 			});
 		} catch (e) {
 			error = e instanceof ApiError ? e.message : 'Could not finish setup.';
 			// Send people back to the step that holds the problem.
 			if (/code/i.test(error)) step = 0;
 			else if (/password|username|email/i.test(error)) step = 1;
+			else if (/address/i.test(error)) step = 3;
 			busy = false;
 		}
 	}
@@ -244,6 +250,10 @@
 			<Toggle bind:checked={landing} label="Show a public landing page" />
 		</div>
 	{:else if step === 3}
+		<h1>One address, or one for each part?</h1>
+		<p class="sub">Kern can answer on separate addresses for home, notes, mail and apps, so nothing on one can reach the others. You can change this later under Settings → Server.</p>
+		<AddressesForm bind:value={addresses} bind:separate />
+	{:else if step === 4}
 		<h1>Almost done</h1>
 		<p class="sub">A few last details. You can change everything here later under Settings → Server.</p>
 		<label>
@@ -262,6 +272,7 @@
 				<dt>Administrator</dt><dd>{username}</dd>
 				<dt>Sign-ups</dt><dd>{modes.find((m) => m.id === signupMode)?.title}</dd>
 				<dt>Landing page</dt><dd>{landing ? 'Shown to visitors' : 'Off'}</dd>
+				<dt>Addresses</dt><dd>{separate ? 'Separate: home, notes, mail, apps' : 'One for everything'}</dd>
 			</dl>
 			<p class="note"><ShieldCheck size={14} /> Passwords are stored hashed. After setup the setup code stops working.</p>
 		</div>

@@ -37,8 +37,8 @@ signing up.
   `docker compose down` and updates. Only `docker compose down -v` deletes it.
 - Kern listens on `0.0.0.0` by default so you can reach it on a server. Set
   `KERN_BIND=127.0.0.1` in `.env` to keep it on the machine, for example behind a
-  reverse proxy. Kern itself speaks plain HTTP: put it behind HTTPS (Caddy, nginx,
-  Traefik, a tunnel) and set `KERN_HTTPS=1` so the session cookie is `Secure`. Also set
+  reverse proxy. Kern itself speaks plain HTTP: put it behind HTTPS (nginx, Traefik,
+  Caddy, a tunnel such as Pangolin) and set `KERN_HTTPS=1` so the session cookie is `Secure`. Also set
   `KERN_TRUSTED_PROXIES` (see [Behind a reverse proxy](#behind-a-reverse-proxy)).
 - Every other setting is an environment variable in `.env`; `.env.example` lists them all with
   their defaults. Only variables named in `docker-compose.yml` reach the containers.
@@ -69,12 +69,7 @@ everybody for 15 minutes.
 3. `docker compose up -d` again.
 
 ```
-# Caddy (on the host)
-kern.example.com {
-	reverse_proxy 127.0.0.1:8420
-}
-
-# nginx
+# nginx (on the host)
 location / {
 	proxy_pass http://127.0.0.1:8420;
 	proxy_set_header Host $host;
@@ -90,6 +85,35 @@ location / {
 
 If your proxy rewrites the `Host` header, also list the public host name in `KERN_TRUSTED_HOSTS`.
 
+### Separate addresses for home, notes, mail and apps
+
+Kern can answer on one address (the default) or on four, each its own site in your proxy or tunnel:
+
+| Address (example) | Serves | Port on this machine |
+|---|---|---|
+| `kern.example.com` | Home: web search (Kern's own SearXNG), today's tasks and events, mail at a glance, weather; sign-in | `KERN_PORT` (8420) |
+| `kernnotes.example.com` | Notes, files, tasks, git, settings, app management | `KERN_NOTES_PORT` (8422) |
+| `kernmail.example.com` | Mail only | `KERN_MAIL_PORT` (8423) |
+| `kernapps.example.com` | The apps people build here, and nothing of Kern's | `KERN_APPS_PORT` (8424) |
+
+Separate addresses are separate origins: an app (or a page with a bug) on one address can't read
+or act on another, so an app can't reach your mail or notes. Each address has its own sign-in
+cookie; you sign in once on home, which hands each other address a one-time ticket, and signing
+out on any of them signs you out of all.
+
+The addresses are never in Kern's files: you enter them in Kern and they are stored in its
+database.
+
+- **New server:** the setup wizard asks (step *Addresses*) and suggests names from the address
+  you opened it on.
+- **Existing server:** `git pull && docker compose up -d --build` keeps everything on one address
+  as before. Then add the three new sites in your proxy or tunnel, each pointed at its port, and
+  enter all four in Settings → Server → Addresses. The form checks each one (a tick when it
+  reaches the right port). Saving switches over; sign in again on the home address.
+- Set `KERN_HTTPS=1` and `KERN_TRUSTED_PROXIES` as above: they apply to all four ports.
+- A wrong address? `docker compose exec backend python manage.py kern_addresses --clear` goes back
+  to one address (`kern_addresses` alone shows them, `--set home=… notes=… mail=… apps=…` sets them).
+
 ### Locked out?
 
 Run these on the server, in the folder with `docker-compose.yml` (they work while Kern is running,
@@ -101,6 +125,9 @@ and run as Kern's own user, like the services):
 - Lost the authenticator app and the recovery codes:
   `docker compose run --rm backend python manage.py kern_disable_2fa <username>` turns two-factor
   sign-in off for that account (the password stays). Turn it on again before using mail.
+- A wrong address under Settings → Server → Addresses:
+  `docker compose exec backend python manage.py kern_addresses --clear` serves everything on one
+  address again.
 - An administrator can also sign someone out on every device: `POST /api/admin/users/<id>/sign-out`.
 
 ### Accounts and privacy
@@ -237,10 +264,11 @@ public paths for device APIs. Every app runs in the one `apps` service under a u
 Details: [docs/apps.md](docs/apps.md).
 
 Who may create apps is set in Settings → Server → Apps: *Off*, *Administrators* (the default) or
-*Everyone*. **Warning:** apps run on Kern's own address, so an app's code acts as whoever opens
-it (see [Accounts and privacy](#accounts-and-privacy)). *Everyone* lets any user write an app
-that takes over the account of anyone who opens it, administrators included. Choose it only
-when you trust every user.
+*Everyone*. **Warning:** on a single address, apps run on Kern's own address, so an app's code acts
+as whoever opens it (see [Accounts and privacy](#accounts-and-privacy)). *Everyone* then lets any
+user write an app that takes over the account of anyone who opens it, administrators included.
+With [separate addresses](#separate-addresses-for-home-notes-mail-and-apps) apps live on their own
+address and can't reach Kern; still choose *Everyone* only when you trust every user.
 
 ### Bookmarks
 
@@ -378,7 +406,7 @@ Settings → Reminders), home-screen widgets and a share target. Build it with `
   - Word (.docx) documents are viewable, converted to HTML in the browser;
     they cannot be edited. Other office formats are download-only.
   - Media is streamed with HTTP range requests (by the backend, which checks
-    the session; Caddy passes `/media` through), so big files seek instantly.
+    the session; nginx passes `/media` through), so big files seek instantly.
 - Import: Markdown files or whole folders (front-matter tags, `[[wiki
   links]]` resolved by title, images brought along, Notion/Obsidian folder
   layout), HTML, OPML, CSV (becomes a database with inferred column types),
@@ -498,7 +526,7 @@ backend/   Django project (kern/), apps notes/, accounts/, mail/ and kernapps/
   notes/dbcompute.py  rollups and formula evaluation per row
   notes/formula.py    formula parser/evaluator
   notes/search.py     SQLite FTS5 index
-frontend/  SvelteKit single-page app, served by Caddy in production
+frontend/  SvelteKit single-page app, served by nginx in production (frontend/nginx/)
   src/lib/editor/     block editor
   src/lib/db/         database views
   src/lib/learn/      flashcard editor and card rendering

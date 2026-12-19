@@ -31,6 +31,9 @@ def run() -> dict:
     now = timezone.now()
     sessions = Session.objects.filter(expire_date__lt=now).delete()[0]
     counters = throttle.purge_stale(now)
+    from . import handoff
+
+    handoff.purge(now)
     if sessions or counters:
         log.info("housekeeping: removed %s expired sessions and %s old sign-in counters", sessions, counters)
     return {"sessions": sessions, "throttle": counters}

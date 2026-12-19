@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Notes | Mail, at the top of the sidebar (like Claude's Chat | Code switch).
 	import { untrack } from 'svelte';
-	import { Mail, NotebookPen } from '@lucide/svelte';
+	import { House, Mail, NotebookPen } from '@lucide/svelte';
+	import { addresses, separate } from '#lib/state/surface.ts';
 	import { mailToday, refreshMailToday } from '#lib/mail/badge.svelte.js';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { switchMode, type Mode } from '#lib/state/mode.ts';
@@ -14,6 +15,10 @@
 	});
 </script>
 
+{#if separate()}
+	<!-- Separate addresses: the home page (search, today, mail at a glance) is one click away. -->
+	<a class="home" href={addresses().home + '/'} title="Home"><House size={15} strokeWidth={1.75} /></a>
+{/if}
 {#if session.site?.allow_mail !== false}
 	<div class="switch" role="radiogroup" aria-label="Notes or Mail">
 		<button role="radio" aria-checked={mode === 'notes'} class:on={mode === 'notes'} title="Notes"
@@ -28,6 +33,8 @@
 {/if}
 
 <style>
+	.home { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-right: 4px; border-radius: 8px; color: var(--text-3); flex: none; }
+	.home:hover { color: var(--text); background: var(--hover); }
 	.switch { position: relative; display: inline-flex; align-items: center; gap: 0; padding: 2px; border-radius: 9px; background: var(--surface-2, var(--hover)); border: 1px solid var(--border); flex: none; }
 	button { position: relative; z-index: 1; width: 30px; height: 24px; display: grid; place-items: center; border-radius: 7px; color: var(--text-3); transition: color 0.15s var(--ease); }
 	button:hover { color: var(--text); }

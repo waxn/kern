@@ -266,7 +266,7 @@ def _inline_ok(mime: str) -> bool:
 def serve_media(request, path):
     """A user's uploaded file (the access middleware has already made that user's folder the one
     in use). Supports HTTP range requests, so audio and video can seek and stream instead of
-    downloading whole. Caddy passes /media through to here in Docker too."""
+    downloading whole. nginx passes /media through to here in Docker too."""
     path = posixpath.normpath(path).lstrip("/")
     try:
         full = Path(safe_join(tenancy.media_root(), path))

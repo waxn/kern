@@ -1308,10 +1308,16 @@ def file_upload(request):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def health(request):
-    """Health check endpoint. Signed-out callers (the container health check) only learn "ok"."""
+    """Health check endpoint. Signed-out callers (the container health check, the address check in Settings
+    → Server) only learn "ok" and which part of Kern answered; any page may ask that (CORS), so the check can
+    run from the address you are on against the ones you are setting up."""
+    from kern.middleware import surface_of
+
     user = request.user
     if not (user and user.is_authenticated):
-        return Response({"ok": True})
+        r = Response({"ok": True, "surface": surface_of(request), "port_surface": request.headers.get("X-Kern-Surface", "")})
+        r["Access-Control-Allow-Origin"] = "*"
+        return r
     from kern.version import VERSION
 
     result = {"ok": True, "version": VERSION}

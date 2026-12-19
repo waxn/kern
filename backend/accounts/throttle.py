@@ -22,7 +22,7 @@ LOCK = dt.timedelta(minutes=15)
 
 
 def _trusted_hop(addr: str) -> bool:
-    """A private or loopback peer: the web container (Caddy) or a proxy on the same network."""
+    """A private or loopback peer: the web container (nginx) or a proxy on the same network."""
     if addr == "?":  # no address at all: a local socket
         return True
     try:
@@ -35,7 +35,7 @@ def _trusted_hop(addr: str) -> bool:
 def client_ip(request) -> str:
     addr = request.META.get("REMOTE_ADDR", "") or "?"
     fwd = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    # The web container (Caddy) sets this header to the real client (docs: KERN_TRUSTED_PROXIES).
+    # The web container (nginx) sets this header to the real client (docs: KERN_TRUSTED_PROXIES).
     # Only trust it from a private/loopback hop, never from a client talking to us directly. The
     # right-most entry is the one the hop we trust added itself; anything left of it came from the
     # client and could be made up.

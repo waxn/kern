@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { appUrl } from '#lib/state/surface.ts';
 	import { ArrowUpRight, Cpu, Lock, Globe, Users, MemoryStick, Play, Plus, Search, Square, TriangleAlert } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -104,7 +105,7 @@
 								<span class="tile">{a.icon || '◇'}</span>
 								<div class="nm">
 									<a href="/apps/{a.slug}" onclick={(e) => { e.preventDefault(); e.stopPropagation(); open(`/apps/${a.slug}`, e); }}>{a.name}</a>
-									<a class="path" href={a.path} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()} title="Open {a.path} in a new tab">
+									<a class="path" href={appUrl(a.path)} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()} title="Open {a.path} in a new tab">
 										{a.path}<ArrowUpRight size={12} />
 									</a>
 								</div>

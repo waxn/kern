@@ -1,3 +1,4 @@
+import re
 from urllib.parse import urlparse
 
 from django.conf import settings
@@ -8,7 +9,58 @@ from . import tenancy
 SAFE = {"GET", "HEAD", "OPTIONS"}
 
 # Reachable without signing in. Everything else under /api and /media needs a signed-in, active user.
-PUBLIC = {"/api/health", "/api/site", "/api/setup", "/api/setup/restore", "/api/auth/login", "/api/auth/logout", "/api/auth/signup"}
+PUBLIC = {"/api/health", "/api/site", "/api/setup", "/api/setup/restore", "/api/auth/login", "/api/auth/logout",
+          "/api/auth/signup", "/api/auth/start", "/api/auth/handoff", "/api/auth/accept"}
+
+# ---------------------------------------------------------------------------------------- surfaces
+# With separate addresses (accounts/site.py), each part of Kern answers only its own routes. The web
+# container says which part a request came in on (X-Kern-Surface, one port each, overwriting whatever a
+# client sent) and only passes that part's routes on; this checks the same rules again here, so a
+# mistake in the web server's config can't open mail to the notes or apps address.
+SHARED = re.compile(r"^/api/(site|health|settings|setup(/restore)?)/?$|^/api/auth/")
+# The apps address reaches Kern's backend only to sign in (accounts/handoff.py).
+APPS_ONLY = re.compile(r"^/api/auth/(start|accept)/?$")
+RULES = {
+    "home": re.compile(r"^/api/home/"),
+    # Mail, and what its pages share with notes: Intelligence (ask about an email) and ticking off a task
+    # made from one. Same list as the mail server block in frontend/nginx/kern.conf.template.
+    "mail": re.compile(r"^/api/(mail/|ai/|chats(/|$)|tasks/[^/]+/?$)"),
+    "notes": re.compile(r"^/(api/(?!mail/|home/)|media/|git/)"),
+}
+
+
+def surface_of(request) -> str:
+    """Which part of Kern this request is for: "all" on a single address."""
+    from accounts import site
+
+    if not site.separate():
+        return "all"
+    s = request.headers.get("X-Kern-Surface", "")
+    return s if s in site.SURFACES else "none"  # not through the web container: shared routes only
+
+
+def surface_allows(surface: str, path: str) -> bool:
+    if surface == "all":
+        return True
+    if surface == "apps":
+        return bool(APPS_ONLY.match(path))
+    if SHARED.match(path):
+        return True
+    rule = RULES.get(surface)
+    return bool(rule and rule.match(path))
+
+
+class SurfaceMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        path = request.path
+        if path.startswith(("/api/", "/media/", "/git/")):
+            request.surface = surface_of(request)
+            if not surface_allows(request.surface, path):
+                return JsonResponse({"detail": "Not available on this address.", "code": "wrong_surface"}, status=404)
+        return self.get_response(request)
 
 
 class ApiGuardMiddleware:

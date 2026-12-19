@@ -10,9 +10,15 @@
 	import { open } from '#lib/state/tabs.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { ws } from '#lib/state/workspace.svelte.ts';
+	import { session } from '#lib/state/session.svelte.ts';
 	import type { Doc } from '#lib/types.ts';
 	import { modKey, relTime } from '#lib/util.ts';
 	import HomeMail from '#lib/mail/HomeMail.svelte';
+	import { surface } from '#lib/state/surface.ts';
+
+	// On the mail address "/" is the inbox; on separate addresses mail lives there, not on this page.
+	const here = surface();
+	if (here === 'mail') goto('/mail/inbox', { replaceState: true });
 
 	let edited = $derived(
 		Object.values(ws.docs).filter((d) => !d.is_archived && !d.empty).sort((a, b) => (b.updated_at > a.updated_at ? 1 : -1)).slice(0, 14)
@@ -31,7 +37,17 @@
 			/* offline */
 		}
 	}
-	onMount(loadToday);
+	onMount(() => {
+		if (here !== 'mail') loadToday();
+	});
+
+	// Once, for administrators on one address: the separate addresses are new (Settings → Server).
+	const NEWS_KEY = 'kern.news.addresses';
+	let news = $state(here === 'all' && !!session.user?.is_admin && localStorage.getItem(NEWS_KEY) !== 'seen');
+	function hideNews() {
+		localStorage.setItem(NEWS_KEY, 'seen');
+		news = false;
+	}
 
 	async function toggle(t: Task) {
 		await api.patch(`/tasks/${t.id}`, { done: !t.done, today: localDate() }).catch(() => {});
@@ -80,7 +96,15 @@
 			</div>
 		{/if}
 
-		<HomeMail />
+		{#if news}
+			<aside class="news">
+				<div><b>New: separate addresses for home, notes, mail and apps</b>
+					<span>Give each part of Kern its own address, so an app or page on one can't reach your mail. Search and your day move to a home page.</span></div>
+				<a class="btn" href="/settings?s=server#addresses" onclick={hideNews}>Set up</a>
+				<button class="btn ghost" onclick={hideNews}>Not now</button>
+			</aside>
+		{/if}
+		{#if here === 'all'}<HomeMail />{/if}
 
 		{#if ws.loaded && total === 0}
 			<div class="empty" style="margin-top:28px">
@@ -99,6 +123,9 @@
 </div>
 
 <style>
+	.news { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+	.news div { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 2px; }
+	.news span { color: var(--text-3); font-size: 12.5px; }
 	.actions { display: flex; gap: 8px; }
 	.today { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 24px; }
 	.tasks { border-top: 1px solid var(--border); }

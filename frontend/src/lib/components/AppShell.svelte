@@ -25,17 +25,24 @@
 	import { ws } from '#lib/state/workspace.svelte.ts';
 	import { mod } from '#lib/util.ts';
 	import { goto } from '$app/navigation';
+	import { surface } from '#lib/state/surface.ts';
 
 	let { children } = $props();
 
+	// The mail address only has mail: no pages, tasks or counts to load (they live on the notes address).
+	const notesHere = surface() !== 'mail';
+
 	onMount(() => {
 		loadRemotePrefs();
-		ws.load().catch(() => {});
-		counts.load();
-		syncPending();
-		const onFocus = () => counts.refresh();
+		if (notesHere) {
+			ws.load().catch(() => {});
+			counts.load();
+			syncPending();
+		}
+		const onFocus = () => notesHere && counts.refresh();
 		const onOnline = () => {
 			ws.offline = false;
+			if (!notesHere) return;
 			ws.load().catch(() => {});
 			syncPending();
 			counts.refresh();

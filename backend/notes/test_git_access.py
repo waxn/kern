@@ -343,12 +343,12 @@ class GitRenameTests(_Live):
         self.assertEqual(self.c.patch("/api/git/repos/site", {"name": "site"}, format="json").status_code, 200)
 
 
-class GitCaddyTests(TestCase):
-    def test_caddy_routes_owner_form(self):
+class GitWebServerTests(TestCase):
+    def test_web_server_routes_owner_form(self):
         import re
         from pathlib import Path
-        conf = (Path(__file__).resolve().parents[2] / "frontend" / "Caddyfile").read_text()
-        pat = re.search(r"@git path_regexp (\S+)", conf).group(1)
+        conf = (Path(__file__).resolve().parents[2] / "frontend" / "nginx" / "kern-locations.conf").read_text()
+        pat = re.search(r"location ~ (\^/git/\S+) \{", conf).group(1)
         for p in ("/git/x.git/info/refs", "/git/tester/x.git/info/refs"):
             self.assertTrue(re.match(pat, p), p)
         self.assertFalse(re.match(pat, "/git/tester"))

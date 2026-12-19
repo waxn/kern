@@ -192,7 +192,7 @@ far (thinking left out), then `done` with what `/ai/chat` returns, or `error`. T
 on in its own thread, so it still finishes and saves if the page is closed. Intelligence streams the same way
 (`/api/chats/<id>/message/stream` and `/permission/stream`) and shows the same line under each answer; for
 Anthropic models the price is worked out from Anthropic's list prices (`notes/agent.py` `ANTHROPIC_PRICES`) and
-marked "≈". Caddy passes `/api/…/stream` through uncompressed and unbuffered (`frontend/Caddyfile`).
+marked "≈". nginx passes `/api/…/stream` through uncompressed and unbuffered (`frontend/nginx/kern-locations.conf`).
 
 ### Several private models, and which one does what
 

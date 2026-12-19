@@ -21,6 +21,9 @@ export interface Site {
 	/** May this user create and run apps (Settings → Server → Apps)? */
 	apps?: boolean;
 	user: User | null;
+	/** Which part of Kern this address is ("all" on a single address), and the others' addresses. */
+	surface?: 'all' | 'home' | 'notes' | 'mail' | 'apps' | 'none';
+	addresses?: Partial<Record<'home' | 'notes' | 'mail' | 'apps', string>>;
 }
 
 class Session {

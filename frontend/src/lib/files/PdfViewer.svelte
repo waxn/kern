@@ -99,7 +99,7 @@
 			eventBus.on('updatefindmatchescount', onCount);
 			eventBus.on('updatefindcontrolstate', onCount);
 
-			task = lib.getDocument({ url: file.url, isEvalSupported: false, disableAutoFetch: (file.size ?? 0) > 30 * 1024 * 1024 });
+			task = lib.getDocument({ url: file.url, disableAutoFetch: (file.size ?? 0) > 30 * 1024 * 1024 });
 			task.onPassword = (cb: (p: string) => void, reason: number) => {
 				const p = prompt(reason === 2 ? 'Wrong password. Try again:' : 'This PDF is protected. Enter its password:');
 				if (p === null) task?.destroy();
