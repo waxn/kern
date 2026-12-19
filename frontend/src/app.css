@@ -32,6 +32,7 @@
 	--text-3: #858d98;
 	--accent: #84abff;
 	--on-accent: #0b1633;
+	--pane-sunken: color-mix(in srgb, var(--text) 8%, var(--surface)); /* tiles and fields: lighter than the panel in the dark */
 	--danger: #f2766b;
 	--shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(205, 220, 245, 0.07);
 	--code-bg: rgba(205, 220, 245, 0.07);
@@ -55,6 +56,7 @@
 	--text-3: #6d7581;
 	--accent: #2a5fd8;
 	--on-accent: #ffffff;
+	--pane-sunken: color-mix(in srgb, var(--text) 6%, var(--bg-side)); /* tiles and fields: a shade under the canvas */
 	--danger: #cf3a30;
 	--shadow: 0 8px 28px rgba(20, 35, 65, 0.13), 0 0 0 1px rgba(20, 35, 65, 0.07);
 	--code-bg: rgba(25, 40, 70, 0.06);
@@ -66,7 +68,6 @@
 /* A page that is one rounded panel on the canvas, with a pill search above it (mail, Files, Calendar). */
 :root {
 	--pane: var(--surface);
-	--pane-sunken: color-mix(in srgb, var(--text) 6%, var(--bg-side));
 	--pane-border: color-mix(in srgb, var(--border) 75%, transparent);
 	--pane-radius: 16px;
 }

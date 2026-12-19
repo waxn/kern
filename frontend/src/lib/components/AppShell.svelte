@@ -90,7 +90,7 @@
 	const mode = $derived(modeFor(path));
 	// Pages with their own header put the corner control there (DocView, mail's top bar).
 	// Mail draws its own top bar (with this corner in it) on every mail page.
-	const ownHeader = $derived(path.startsWith('/doc/') || path === '/mail' || path.startsWith('/mail/'));
+	const ownHeader = $derived(path.startsWith('/doc/') || path === '/mail' || path.startsWith('/mail/') || path === '/files' || path === '/calendar');
 	const showTabs = $derived(prefs.tabs.length > 1);
 
 	function hasTextSelection(): boolean {
