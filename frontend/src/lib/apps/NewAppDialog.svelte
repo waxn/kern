@@ -144,7 +144,9 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-<div class="overlay" onmousedown={(e) => e.target === e.currentTarget && !busy && onclose()} onkeydown={(e) => e.key === 'Escape' && !busy && onclose()}>
+<!-- Escape closes it wherever focus is: opening leaves focus on the button that opened it. -->
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !busy && onclose()} />
+<div class="overlay" role="presentation" onmousedown={(e) => e.target === e.currentTarget && !busy && onclose()}>
 	<div class="dialog popover" role="dialog" aria-label="New app">
 		{#if !kind}
 			<h2>New app</h2>
@@ -246,11 +248,11 @@
 	h2 .icon-btn { margin-left: -6px; }
 	.sub { margin: 4px 0 14px; color: var(--text-2); }
 	.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-	.choice { display: flex; gap: 12px; text-align: left; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); transition: border-color 0.12s, background 0.12s; }
+	.choice { display: flex; gap: 12px; text-align: left; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); transition: border-color 0.12s, background 0.12s; }
 	.choice:hover:not(:disabled) { border-color: var(--border-strong); background: var(--hover); }
 	.choice:disabled { opacity: 0.45; cursor: default; }
 	.choice.ai { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--bg)); }
-	.ci { flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); }
+	.ci { flex: none; width: 34px; height: 34px; border-radius: var(--r-md); display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); }
 	.choice.ai .ci { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 	.ct { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--text-2); }
 	.ct b { font-size: 13.5px; color: var(--text); font-weight: 600; }
@@ -268,7 +270,7 @@
 	.ideas .chip { cursor: pointer; }
 	.ideas .chip:hover { color: var(--text); }
 	.starters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-	.starter { display: flex; gap: 10px; text-align: left; padding: 11px 12px; border: 1px solid var(--border); border-radius: 9px; font-size: 12px; color: var(--text-2); line-height: 1.4; }
+	.starter { display: flex; gap: 10px; text-align: left; padding: 11px 12px; border: 1px solid var(--border); border-radius: var(--r-md); font-size: 12px; color: var(--text-2); line-height: 1.4; }
 	.starter b { display: block; font-size: 13.5px; color: var(--text); font-weight: 600; margin-bottom: 1px; }
 	.starter:hover { background: var(--hover); }
 	.starter.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }

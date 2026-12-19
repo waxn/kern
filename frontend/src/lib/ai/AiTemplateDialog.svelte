@@ -21,7 +21,9 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-<div class="overlay" onmousedown={(e) => e.target === e.currentTarget && !busy && onclose()} onkeydown={(e) => e.key === 'Escape' && !busy && onclose()}>
+<!-- Escape closes it wherever focus is: opening leaves focus on the button that opened it. -->
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !busy && onclose()} />
+<div class="overlay" role="presentation" onmousedown={(e) => e.target === e.currentTarget && !busy && onclose()}>
 	<div class="dialog popover" role="dialog" aria-label="Generate a template">
 		<h2><Sparkle size={18} />Generate a template</h2>
 		<!-- svelte-ignore a11y_autofocus -->

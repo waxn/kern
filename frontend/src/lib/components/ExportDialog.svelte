@@ -24,7 +24,9 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-<div class="overlay" onmousedown={(e) => e.target === e.currentTarget && onclose()} onkeydown={(e) => e.key === 'Escape' && onclose()}>
+<!-- Escape closes it wherever focus is: opening leaves focus on the button that opened it. -->
+<svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
+<div class="overlay" role="presentation" onmousedown={(e) => e.target === e.currentTarget && onclose()}>
 	<div class="dialog popover" role="dialog" aria-label="Export">
 		<h2>Export “{doc?.title || 'Untitled'}”</h2>
 		{#each formats as [f, label, hint] (f)}
