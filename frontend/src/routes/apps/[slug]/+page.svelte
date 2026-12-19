@@ -205,14 +205,15 @@
 	.back:hover { color: var(--text); }
 	header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 	.tile { flex: none; width: 48px; height: 48px; border-radius: var(--r-md); display: grid; place-items: center; font-size: 26px; background: color-mix(in srgb, var(--app, var(--part-apps)) 16%, var(--surface-2)); }
-	.title { flex: 1; min-width: 240px; }
-	.nm { display: flex; align-items: center; gap: 12px; }
-	.nm h1 { margin: 0; }
+	.title { flex: 1 1 340px; min-width: 0; }
+	.nm { display: flex; align-items: center; gap: 12px; min-width: 0; }
+	/* The name stays on one line; the actions move under it when there is no room. */
+	.nm h1 { margin: 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.sub { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 3px; font-size: 12.5px; color: var(--text-3); }
 	.sub span, .sub a { display: inline-flex; align-items: center; gap: 4px; }
 	.path { font-family: var(--font-mono); color: var(--text-2); text-decoration: none; }
 	.path:hover { color: var(--accent); }
-	.state { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: var(--r-full); font-size: 12px; background: var(--surface-2); color: var(--text-2); }
+	.state { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; height: 22px; padding: 0 9px; border-radius: var(--r-full); font-size: 12px; background: var(--surface-2); color: var(--text-2); }
 	.state i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
 	.state.ok { color: var(--c-green); background: color-mix(in srgb, var(--c-green) 13%, transparent); }
 	.state.ok i { background: var(--c-green); }

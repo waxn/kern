@@ -6,8 +6,9 @@
 	--font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
 	--font-editor: var(--font-sans);
 	/* One shape per role (Material 3's shape scale, 4 / 8 / 12 / 16 / full):
-	   - things you press, search fields and chips: full (pills; icon buttons are circles)
-	   - text fields, rows, tiles and anything inside a card: 8px (--radius)
+	   - things you press, side-nav rows, search fields and chips: full (pills; icon buttons are circles)
+	   - one-line text fields and selects: full too (a multi-line field is 12px)
+	   - rows, tiles and anything inside a card: 8px (--radius)
 	   - menus and popovers: 12px; cards and panes: 16px
 	   - text-level marks (code, kbd, highlights): 2-4px
 	   A corner inside another keeps the gap even: inner radius = outer radius - padding. */
@@ -17,7 +18,7 @@
 	--r-lg: 16px;
 	--r-full: 999px;
 	--radius: var(--r-sm);
-	--radius-sm: 6px;
+	--radius-sm: var(--r-sm);
 	--row-h: 28px;
 	--block-gap: 1px;
 	--editor-size: 15.5px;
@@ -143,19 +144,19 @@ a { color: inherit; }
 
 .icon-btn {
 	display: inline-grid; place-items: center; flex: none;
-	width: 26px; height: 26px; border-radius: 50%; color: var(--text-2);
+	width: 26px; height: 26px; border-radius: var(--r-full); color: var(--text-2);
 	transition: background 0.12s var(--ease), color 0.12s var(--ease);
 }
 .icon-btn:hover, .icon-btn.on { background: var(--hover); color: var(--text); }
 .icon-btn.on { color: var(--accent); }
 
 .input {
-	height: 28px; padding: 0 8px; border-radius: var(--radius);
+	height: 28px; padding: 0 12px; border-radius: var(--r-full);
 	border: 1px solid var(--border-strong); background: var(--bg); outline: none; min-width: 0;
 }
 .input:focus { border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong)); }
-textarea.input { height: auto; padding: 6px 8px; resize: vertical; }
-select.input { padding-right: 4px; }
+textarea.input { height: auto; padding: 8px 12px; border-radius: var(--r-md); resize: vertical; }
+select.input { padding-right: 8px; }
 
 .popover {
 	background: var(--surface); border-radius: var(--r-md); box-shadow: var(--shadow);
@@ -203,7 +204,7 @@ kbd {
 .page h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 4px; }
 .page .lede { color: var(--text-2); margin: 0 0 22px; }
 .section-title { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); margin: 22px 0 6px; }
-.empty { padding: 28px 16px; text-align: center; color: var(--text-2); border: 1px dashed var(--border-strong); border-radius: var(--r-md); }
+.empty { padding: 28px 16px; text-align: center; color: var(--text-2); border: 1px dashed var(--border-strong); border-radius: var(--r-lg); }
 .empty b { display: block; color: var(--text); font-weight: 550; margin-bottom: 2px; }
 
 /* ---------- rich text (rendered from stored HTML, hence global) ---------- */

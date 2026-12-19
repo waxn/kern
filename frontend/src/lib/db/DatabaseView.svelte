@@ -282,7 +282,7 @@
 	.tool.on { color: var(--accent); }
 	.search { width: 170px; }
 	.split { display: flex; }
-	.split .btn:first-child { border-radius: var(--radius) 0 0 var(--radius); }
-	.caret { padding: 0 5px; border-radius: 0 var(--radius) var(--radius) 0; border-left: 1px solid rgba(0, 0, 0, 0.2) !important; }
+	.split .btn:first-child { border-radius: var(--r-full) 0 0 var(--r-full); }
+	.caret { padding: 0 8px 0 6px; border-radius: 0 var(--r-full) var(--r-full) 0; border-left: 1px solid rgba(0, 0, 0, 0.2) !important; }
 	.body { min-height: 40px; }
 </style>

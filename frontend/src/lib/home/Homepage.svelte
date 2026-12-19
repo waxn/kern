@@ -454,7 +454,7 @@
 	.days .hi { color: var(--text); font-weight: 500; }
 	.days i { font-style: normal; color: var(--text-3); }
 	.place { display: flex; flex-wrap: wrap; gap: 6px; }
-	.place input { flex: 1; min-width: 120px; height: 34px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); color: var(--text); }
+	.place input { flex: 1; min-width: 120px; height: 34px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--r-full); background: var(--bg); color: var(--text); }
 
 	.count { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
 	.count b { font-size: 36px; font-weight: 400; letter-spacing: -0.02em; line-height: 1; }

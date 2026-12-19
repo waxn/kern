@@ -253,7 +253,7 @@
 	.views button { display: flex; align-items: center; gap: 6px; padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; white-space: nowrap; }
 	.views button:hover { color: var(--text-2); }
 	.views button.on { color: var(--text); border-bottom-color: var(--accent); }
-	.add { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); }
+	.add { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--r-full); background: var(--surface); }
 	.add:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong)); }
 	.add input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 14px; }
 	.tokens { display: flex; gap: 4px; }

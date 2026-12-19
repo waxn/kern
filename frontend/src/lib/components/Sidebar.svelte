@@ -232,7 +232,7 @@
 	.sidebar { position: relative; flex: none; display: flex; flex-direction: column; height: 100%; background: var(--bg-side); border-right: 1px solid var(--border); user-select: none; }
 	.top, .foot { padding: 2px 6px; }
 	.foot { border-top: 1px solid var(--border); padding: 6px; }
-	.nav { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--row-h); padding: 0 8px; border-radius: var(--radius-sm); color: var(--text-2); text-decoration: none; }
+	.nav { display: flex; align-items: center; gap: 8px; width: 100%; height: var(--row-h); padding: 0 10px; border-radius: var(--r-full); color: var(--text-2); text-decoration: none; }
 	.nav:hover { background: var(--hover); color: var(--text); }
 	.nav.active { background: var(--active); color: var(--text); }
 	.nav span { flex: 1; text-align: left; }

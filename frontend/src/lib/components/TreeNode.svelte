@@ -127,7 +127,7 @@
 </div>
 
 <style>
-	.row { position: relative; display: flex; align-items: center; height: var(--row-h); padding-right: 4px; border-radius: var(--radius-sm); color: var(--text-2); }
+	.row { position: relative; display: flex; align-items: center; height: var(--row-h); padding-right: 4px; border-radius: var(--r-full); color: var(--text-2); }
 	.row:hover { background: var(--hover); color: var(--text); }
 	.row.active { background: var(--active); color: var(--text); }
 	.row.dragging { opacity: 0.4; }

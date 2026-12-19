@@ -296,7 +296,7 @@
     gap: 8px;
     height: 32px;
     padding: 0 12px;
-    border-radius: var(--r-sm);
+    border-radius: var(--r-full);
     color: var(--text-2);
     text-decoration: none;
     font-size: 13.5px;
