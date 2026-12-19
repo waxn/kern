@@ -157,7 +157,8 @@ private fun MailSignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host:
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(host) { Snackbar(it, containerColor = kern.surface2, contentColor = kern.text, actionColor = kern.accent) } },
+        // Above the gesture bar (or the back/home buttons), not on top of it.
+        snackbarHost = { SnackbarHost(host, Modifier.navigationBarsPadding()) { Snackbar(it, containerColor = kern.surface2, contentColor = kern.text, actionColor = kern.accent) } },
     ) { pad ->
         NavHost(
             nav, startDestination = "mail?view={view}",
@@ -249,11 +250,10 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Theme", style = MaterialTheme.typography.bodyLarge)
-                        Text(when (theme) { "dark" -> "Dark"; "light" -> "Light"; else -> "System" }, style = MaterialTheme.typography.bodySmall, color = k.text3)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("system" to "Auto", "light" to "Light", "dark" to "Dark").forEach { (v, label) ->
-                            app.kern.ui.components.Pill(label, if (theme == v) k.accent else k.text2, onClick = { s.setTheme(v) })
+                            app.kern.ui.screens.MailChip(label, theme == v, idle = app.kern.ui.screens.chipOnCard()) { s.setTheme(v) }
                         }
                     }
                 }
@@ -264,9 +264,9 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
             fun swipePicker(title: String, current: String, set: (String) -> Unit) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Text(title, style = MaterialTheme.typography.bodyLarge)
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 10.dp)) {
                         app.kern.ui.screens.SWIPE_CHOICES.forEach { (v, label) ->
-                            app.kern.ui.components.Pill(label, if (current == v) k.accent else k.text2, onClick = { set(v) })
+                            app.kern.ui.screens.MailChip(label, current == v, idle = app.kern.ui.screens.chipOnCard()) { set(v) }
                         }
                     }
                 }

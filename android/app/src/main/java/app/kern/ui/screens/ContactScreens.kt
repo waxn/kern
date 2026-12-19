@@ -80,7 +80,6 @@ import app.kern.ui.components.KTopBar
 import app.kern.ui.components.ListRow
 import app.kern.ui.components.Loading
 import app.kern.ui.components.LocalSnack
-import app.kern.ui.components.Pill
 import app.kern.ui.components.SectionLabel
 import app.kern.ui.theme.kern
 import coil.imageLoader
@@ -288,11 +287,11 @@ fun MailContactsScreen(ws: Workspace, nav: Nav) {
         KTopBar("Contacts", onBack = { nav.back() }) {
             IconButton(onClick = { adding = true }) { Icon(Icons.Outlined.PersonAdd, "Add contact", tint = kern.accent) }
         }
-        KField(query, { query = it }, "Search contacts", modifier = Modifier.padding(horizontal = 16.dp))
+        MailSearchField(query, { query = it }, "Search contacts", modifier = Modifier.padding(horizontal = 16.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             VIEWS.forEach { (v, label) ->
                 val n = when (v) { "contacts" -> counts.contacts; "other" -> counts.other; "starred" -> counts.starred; "hidden" -> counts.hidden; else -> 0 }
-                Pill(label + if (n > 0) " $n" else "", if (v == view) kern.accent else kern.text2, onClick = { view = v })
+                MailChip(label, v == view, n) { view = v }
             }
         }
         val list = rows

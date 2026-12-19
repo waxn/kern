@@ -13,8 +13,8 @@ android {
         applicationId = "app.kern"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.23"
+        versionCode = 25
+        versionName = "1.24"
     }
 
     // Two apps from one codebase: Kern (everything) and Kern Mail (mail only, with

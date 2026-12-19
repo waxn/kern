@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -152,7 +153,7 @@ fun KernRoot(ws: Workspace, launch: MutableStateFlow<Launch?>) {
 }
 
 @Composable
-private fun KSnackHost(host: SnackbarHostState) = SnackbarHost(host) {
+private fun KSnackHost(host: SnackbarHostState, modifier: Modifier = Modifier) = SnackbarHost(host, modifier) {
     Snackbar(it, containerColor = kern.surface2, contentColor = kern.text, actionColor = kern.accent)
 }
 
@@ -199,7 +200,8 @@ private fun SignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host: Sna
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { KSnackHost(host) },
+        // Without the tab bar (a page, a conversation) the snackbar stays above the system's gesture bar.
+        snackbarHost = { KSnackHost(host, if (showBar) Modifier else Modifier.navigationBarsPadding()) },
         bottomBar = {
             AnimatedVisibility(showBar, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
                 NavigationBar(containerColor = kern.side, tonalElevation = androidx.compose.ui.unit.Dp(0f)) {
