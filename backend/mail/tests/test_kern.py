@@ -265,11 +265,20 @@ def test_backup_copy_leaves_messages_out(loaded, tmp_path):
 
     snap = tmp_path / "snap.sqlite3"
     dst = sqlite3.connect(snap)
+    from mail.models import Draft
+    m = Message.objects.first()
+    Snooze.objects.create(wake_at="2030-01-01T00:00:00Z", message_keys=[m.message_id], thread=m.thread)
+    Draft.objects.create(message_id="<reply@kern.test>", in_reply_to=m, subject="Re: later",
+                         send_at="2030-01-01T00:00:00Z", status="scheduled")
     connection.ensure_connection()
     with dst:
         connection.connection.backup(dst)
     assert dst.execute("SELECT count(*) FROM mail_message").fetchone()[0] > 0
     lifecycle.scrub_backup(dst)
+    # Kept, without links to the rows that were left out.
+    assert dst.execute("SELECT count(*), max(thread_id) FROM mail_snooze").fetchone() == (1, None)
+    assert dst.execute("SELECT count(*), max(in_reply_to_id) FROM mail_draft").fetchone() == (1, None)
+    assert dst.execute("PRAGMA foreign_key_check").fetchall() == []
     assert dst.execute("SELECT count(*) FROM mail_message").fetchone()[0] == 0
     assert dst.execute("SELECT count(*) FROM mail_mailaccount").fetchone()[0] == 1
     hits = dst.execute("SELECT count(*) FROM mail_message_fts WHERE mail_message_fts MATCH 'lisbon'").fetchone()[0]

@@ -15,7 +15,7 @@ from django.db import transaction
 from kern import secretbox, tenancy
 
 CACHE_TABLES = [  # deleted in this order (children first)
-    "mail_attachment", "mail_messagereference", "mail_message_labels", "mail_message", "mail_blob",
+    "mail_attachment", "mail_messagereference", "mail_message_labels", "mail_threadfolder", "mail_message", "mail_blob",
     "mail_thread", "mail_folder", "mail_outboxop", "mail_changeevent", "mail_workerstatus",
 ]
 
@@ -92,6 +92,13 @@ def scrub_backup(db) -> None:
     (an sqlite3 connection): messages are left out (they're on the mail
     server, and email content shouldn't spread to every backup copy)."""
     have = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type IN ('table')")}
+    # What stays (scheduled sends, snoozes, follow-ups, parcels...) names messages by Message-ID; its links
+    # to the rows dropped here are cleared, so nothing in the backup points at a row that isn't there.
+    for t in sorted(have - set(CACHE_TABLES)):
+        optional = {c[1] for c in db.execute(f'PRAGMA table_info("{t}")') if not c[3]}
+        for fk in db.execute(f'PRAGMA foreign_key_list("{t}")').fetchall():
+            if fk[2] in CACHE_TABLES and fk[3] in optional:
+                db.execute(f'UPDATE "{t}" SET "{fk[3]}" = NULL')
     for t in CACHE_TABLES:
         if t in have:
             db.execute(f'DELETE FROM "{t}"')
