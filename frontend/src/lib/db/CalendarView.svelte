@@ -136,7 +136,7 @@
 	.day.over { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 	.dhead { display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 22px; }
 	.num { padding: 0 5px; font-size: 12px; color: var(--text-2); border-radius: 10px; line-height: 20px; }
-	.today .num { background: var(--accent); color: #17130c; font-weight: 650; }
+	.today .num { background: var(--accent); color: var(--on-accent); font-weight: 650; }
 	.add { width: 20px; height: 20px; opacity: 0; margin-right: auto; }
 	.day:hover .add { opacity: 1; }
 	.ev { display: block; padding: 2px 6px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); text-decoration: none; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

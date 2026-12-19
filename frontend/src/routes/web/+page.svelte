@@ -604,7 +604,7 @@
 	.thumb img { width: 100%; height: 100%; object-fit: cover; }
 	.badge { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, 0.7); color: #fff; font-size: 11px; padding: 1px 5px; border-radius: 4px; display: flex; align-items: center; gap: 3px; }
 	.badge.left { right: auto; left: 6px; }
-	.badge.new { top: 6px; bottom: auto; background: var(--accent); color: #17130c; font-weight: 600; }
+	.badge.new { top: 6px; bottom: auto; background: var(--accent); color: var(--on-accent); font-weight: 600; }
 	.badge.watch { top: 6px; bottom: auto; }
 	.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
 	.price { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -640,7 +640,7 @@
 	.poster { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000; color: var(--text-3); }
 	.poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.85; }
 	.play { position: relative; display: grid; place-items: center; width: 76px; height: 76px; padding-left: 4px; border-radius: 50%; color: #fff; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(4px); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25); transition: transform .15s var(--ease), background .15s var(--ease); }
-	.play:hover { transform: scale(1.06); background: color-mix(in srgb, var(--accent) 85%, #000); color: #17130c; }
+	.play:hover { transform: scale(1.06); background: color-mix(in srgb, var(--accent) 85%, #000); color: var(--on-accent); }
 	.dur { position: absolute; right: 10px; bottom: 10px; padding: 2px 6px; border-radius: 4px; font-size: 12px; color: #fff; background: rgba(0, 0, 0, 0.75); }
 	.hint { margin: 8px 2px 0; }
 	.progress { position: relative; height: 6px; margin-top: 4px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--text-3) 25%, transparent); }

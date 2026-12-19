@@ -1,7 +1,7 @@
 <script>
   // @ts-nocheck: plain JavaScript (ported from Manifest).
   import { navigate, route } from '../router.svelte.js';
-  import { contextFolder, current, folderById, labelById, threadAction, ui } from '../state.svelte.js';
+  import { contextFolder, current, folderById, labelById, list, threadAction, ui } from '../state.svelte.js';
   import { openReply, sendScheduledNow, unscheduleDraft } from '../compose.svelte.js';
   import { displayName, shortDate, snoozeLabel } from '../format.js';
   import { ago, describeWhen } from '../when.js';
@@ -101,6 +101,15 @@
     return () => removeEventListener('kern-mail:thread-key', onThreadKey);
   });
 
+  // Where this conversation sits in the list, for the ‹ › pager (j and k do the same from the keyboard).
+  const at = $derived(list.threads.findIndex((x) => x.id === route.threadId));
+  const listCount = $derived(list.total ?? list.threads.length);
+  function step(delta) {
+    const next = list.threads[at + delta];
+    if (!next) return;
+    list.focusIndex = at + delta;
+    navigate({ threadId: next.id });
+  }
   function toggle(id) {
     const s = new Set(expanded);
     s.has(id) ? s.delete(id) : s.add(id);
@@ -176,7 +185,7 @@
 
 <div class="bar">
   {#if !reading}
-    <button class="icon-btn" aria-label="Back" onclick={() => navigate({ threadId: null })}><Icon name="back" /></button>
+    <button class="back" title="Back to the list (u)" onclick={() => navigate({ threadId: null })}><Icon name="back" size={17} /><span>Back</span></button>
   {/if}
   {#if t}
     <div class="acts">
@@ -231,6 +240,13 @@
         </div>
       {/if}
     </div>
+    {#if !reading && at >= 0}
+      <div class="pager">
+        <span class="num">{(at + 1).toLocaleString()} of {listCount.toLocaleString()}{list.total == null && list.next ? '+' : ''}</span>
+        <button class="icon-btn" title="Newer (k)" aria-label="Newer conversation" disabled={at <= 0} onclick={() => step(-1)}><Icon name="chevronLeft" size={17} /></button>
+        <button class="icon-btn" title="Older (j)" aria-label="Older conversation" disabled={at >= list.threads.length - 1} onclick={() => step(1)}><Icon name="chevronRight" size={17} /></button>
+      </div>
+    {/if}
     <button class="icon-btn star" class:on={t.starred} aria-pressed={t.starred} aria-label={t.starred ? 'Unstar' : 'Star'}
             onclick={() => act(t.starred ? 'unstar' : 'star', { silent: true })}>
       <Icon name="star" fill={t.starred ? 'currentColor' : 'none'} />
@@ -355,9 +371,9 @@
       {/each}
       {#if msgs.length && !ui.composers.some((c) => c.docked && c.threadId === t.id)}
         <div class="reply-bar">
-          <button class="btn" onclick={() => openReply(msgs[msgs.length - 1], 'reply')}><Icon name="reply" size={16} /> Reply</button>
-          <button class="btn" onclick={() => openReply(msgs[msgs.length - 1], 'reply_all')}><Icon name="replyAll" size={16} /> Reply all</button>
-          <button class="btn" onclick={() => openReply(msgs[msgs.length - 1], 'forward')}><Icon name="forward" size={16} /> Forward</button>
+          <button class="pill main" onclick={() => openReply(msgs[msgs.length - 1], 'reply')}><Icon name="reply" size={16} /> Reply</button>
+          <button class="pill" onclick={() => openReply(msgs[msgs.length - 1], 'reply_all')}><Icon name="replyAll" size={16} /> Reply all</button>
+          <button class="pill" onclick={() => openReply(msgs[msgs.length - 1], 'forward')}><Icon name="forward" size={16} /> Forward</button>
         </div>
       {/if}
     </article>
@@ -369,11 +385,19 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    height: 48px;
+    height: 52px;
     padding: 0 calc(var(--mail-pad) - 6px);
     border-bottom: 1px solid var(--line);
     flex: none;
   }
+  .back {
+    display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 8px; margin-right: 4px;
+    border-radius: 999px; color: var(--text-2); font-size: 13.5px; font-weight: 550; cursor: pointer; flex: none;
+  }
+  .back:hover { background: var(--bg-hover); color: var(--text); }
+  .pager { display: flex; align-items: center; gap: 0; flex: none; color: var(--text-3); font-size: 12.5px; }
+  .pager .num { margin-right: 4px; white-space: nowrap; }
+  @media (max-width: 640px) { .pager .num { display: none; } }
   .acts { flex: 1; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
   .wide-only { display: contents; }
   .narrow-only { display: none; }
@@ -394,7 +418,7 @@
   .body { flex: 1; }
   .thread { max-width: 880px; margin: 0 auto; padding: 20px var(--mail-pad) 120px; }
   .subject-row { padding: 4px 4px 18px; }
-  h1 { font-size: 21px; line-height: 1.25; font-weight: 650; margin: 0; overflow-wrap: anywhere; }
+  h1 { font-size: 23px; line-height: 1.25; font-weight: 700; letter-spacing: -0.015em; margin: 0; overflow-wrap: anywhere; }
   .summary { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 0 7px; text-transform: none; letter-spacing: .02em; font-size: 11.5px; }
   .summary .sep2 { opacity: .5; }
   .labels { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
@@ -427,14 +451,22 @@
     border: 0; background: none; cursor: pointer; color: var(--accent-ink); font-weight: 600; font-size: 13px; position: relative;
   }
   .gap::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px dashed var(--line-strong); }
-  .gap span { position: relative; background: var(--bg); padding: 2px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 11.5px; font-weight: 500; }
-  .msg-wrap { border-radius: var(--radius); }
-  .msg-wrap.cursor { box-shadow: 0 0 0 2px var(--accent); border-radius: calc(var(--radius) + 1px); margin-bottom: 10px; }
+  .gap span { position: relative; background: var(--pane); padding: 2px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 11.5px; font-weight: 500; }
+  .msg-wrap { border-radius: var(--msg-radius); }
+  .msg-wrap.cursor { box-shadow: 0 0 0 2px var(--accent); border-radius: calc(var(--msg-radius) + 1px); margin-bottom: 10px; }
   .msg-wrap.cursor :global(.card) { margin-bottom: 0; }
   .docked-wrap { margin-top: 14px; }
   .reply-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 4px 0; }
+  .pill {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 118px; height: 38px; padding: 0 20px;
+    border-radius: 999px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    background: var(--pane-sunken); color: var(--text); transition: filter .12s, background .12s;
+  }
+  .pill:hover { background: color-mix(in srgb, var(--text) 10%, var(--pane)); }
+  .pill.main { background: var(--accent); color: var(--on-accent); }
+  .pill.main:hover { filter: brightness(1.06); background: var(--accent); }
   .center { display: grid; place-items: center; padding: 60px; }
-  .skel-card { display: flex; gap: 12px; padding: 14px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-elev); }
+  .skel-card { display: flex; gap: 12px; padding: 14px; margin-bottom: 10px; border-radius: var(--msg-radius); background: var(--msg-bg); }
   .skel-lines { flex: 1; display: grid; gap: 8px; align-content: start; padding-top: 3px; }
   .error { color: var(--danger); }
   @media (max-width: 640px) {

@@ -6,7 +6,7 @@
     Copy, Download, Ellipsis, EllipsisVertical, ExternalLink, Eye, File, Folder, FolderInput, Forward, Image, Inbox, Info, Italic,
     Keyboard, Link, List, ListOrdered, LogOut, Mail, MailOpen, MailX, Maximize2, Menu, Minimize2, Minus, Moon, Package,
     Columns2, PanelTop, Palette, Paperclip, Pencil, Pin, Play, Plus, Quote, RefreshCw, RemoveFormatting, Reply, ReplyAll, Rows3, Search, Send,
-    Settings, Shield, ShieldAlert, Sparkles, SquareCheck, Star, StickyNote, Sun, Tag, Trash2, TriangleAlert, Truck,
+    CircleHelp, ChevronLeft, Settings, Shield, ShieldAlert, Sparkles, SquareCheck, Star, StickyNote, Sun, Tag, Trash2, TriangleAlert, Truck,
     Underline, Undo2, Users, X, Phone, Building2, Briefcase, UserPlus,
   } from '@lucide/svelte';
 
@@ -24,7 +24,7 @@
     chevronDown: ChevronDown, chevronRight: ChevronRight, package: Package, truck: Truck, copy: Copy,
     external: ExternalLink, mute: BellOff, bell: Bell, prompt: Sparkles, undo: Undo2, palette: Palette, clock: Clock,
     alarm: AlarmClock, unsubscribe: MailX, play: Play, split: Columns2, full: PanelTop, stats: ChartColumn, contacts: Users,
-    phone: Phone, company: Building2, job: Briefcase, userPlus: UserPlus,
+    phone: Phone, company: Building2, job: Briefcase, userPlus: UserPlus, help: CircleHelp, chevronLeft: ChevronLeft,
   };
   const C = $derived(MAP[name] || Info);
 </script>

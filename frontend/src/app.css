@@ -11,6 +11,7 @@
 	--block-gap: 1px;
 	--editor-size: 15.5px;
 	--ease: cubic-bezier(0.2, 0, 0, 1);
+	--on-accent: #17130c; /* text on the accent; the layout recomputes it for a custom accent */
 }
 
 :root,
@@ -101,7 +102,7 @@ a { color: inherit; }
 	transition: background 0.12s var(--ease), border-color 0.12s var(--ease);
 }
 .btn:hover { background: var(--surface-2); }
-.btn.primary { background: var(--accent); border-color: transparent; color: #17130c; font-weight: 550; }
+.btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 550; }
 .btn.primary:hover { filter: brightness(1.07); }
 .btn.danger { background: var(--danger); border-color: transparent; color: #fff; font-weight: 550; }
 .btn.ghost { border-color: transparent; background: none; color: var(--text-2); }

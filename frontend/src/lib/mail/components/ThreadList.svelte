@@ -9,8 +9,7 @@
   import { ago } from '../when.js';
   import { arrivalLabel } from '../packages.js';
   import { addToken, hasToken, hitParts, removeToken } from '../searchQuery.js';
-  import TabCorner from '#lib/components/TabCorner.svelte';
-  import { prefs as kernPrefs } from '#lib/state/prefs.svelte.ts';
+  import Avatar from './Avatar.svelte';
   import { swipe } from '../swipe.js';
   import { startDrag } from '../dnd.js';
   import { api } from '../api.svelte.js';
@@ -148,6 +147,12 @@
     copyCode(t.code, toast);
     if (t.unread > 0) threadAction([t.id], 'read', { silent: true }).catch(() => {});
   }
+  // Whose picture a row shows: the latest sender who isn't you, else whoever is there.
+  function rowPerson(t) {
+    const all = t.participants || [];
+    const others = all.filter((p) => !p.to && p.addr !== info.address);
+    return others[others.length - 1] || all.find((p) => !p.to) || all[0] || { addr: '', name: t.who || '' };
+  }
   const VIEW_ACTIONS = new Set(['read', 'unread', 'archive', 'trash', 'star', 'unstar', 'inbox']);
   function bulk(action, extra) {
     if (list.selectedAll && VIEW_ACTIONS.has(action)) {
@@ -232,7 +237,6 @@
 </script>
 
 <div class="head" class:selecting>
-  {#if kernPrefs.tabs.length <= 1}<TabCorner location={false} plus={false} />{/if}
   {@render selectBox()}
   {#if selecting}
     <div class="bulk">
@@ -274,9 +278,14 @@
       <button class="icon-btn" title="Clear selection (Esc)" aria-label="Clear selection" onclick={clearSelection}><Icon name="close" /></button>
     </div>
   {:else}
+    <button class="icon-btn refresh" class:spin={refreshing === 'spin'} class:done={refreshing === 'done'} disabled={refreshing === 'spin'}
+            title={refreshing === 'done' ? 'Up to date' : 'Check for new mail'} aria-label="Check for new mail" onclick={refresh}>
+      {#key refreshing === 'done'}<span class="ricon"><Icon name={refreshing === 'done' ? 'check' : 'refresh'} size={17} /></span>{/key}
+    </button>
     <div class="titles">
       {#if isSearch}
-        <button class="qbtn" title="Change the search" onclick={() => openMailSearch(route.q)}><Icon name="search" size={14} /><span class="truncate">{route.q}</span></button>
+        <!-- The words are in the search bar above; this names the view, like a folder's title. -->
+        <h2><button class="qbtn" title="Change the search" onclick={() => openMailSearch(route.q)}>Results</button></h2>
       {:else}
         <h2>{viewTitle()}</h2>
       {/if}
@@ -294,10 +303,6 @@
       </div>
     {/if}
     <button class="icon-btn" title="Mark all as read" aria-label="Mark all as read" disabled={!ctx || !(ctx.unread || unreadHere)} onclick={markAllRead}><Icon name="mailOpen" size={17} /></button>
-    <button class="icon-btn refresh" class:spin={refreshing === 'spin'} class:done={refreshing === 'done'} disabled={refreshing === 'spin'}
-            title={refreshing === 'done' ? 'Up to date' : 'Check for new mail'} aria-label="Check for new mail" onclick={refresh}>
-      {#key refreshing === 'done'}<span class="ricon"><Icon name={refreshing === 'done' ? 'check' : 'refresh'} size={17} /></span>{/key}
-    </button>
   {/if}
 </div>
 
@@ -348,7 +353,7 @@
   </div>
 {/if}
 
-<div class="scroll rows" role="list">
+<div class="scroll rows" class:selecting-rows={selecting} role="list">
   {#if strip.length}
     <div class="parcels" aria-label="Packages on the way">
       {#each strip as p (p.id)}
@@ -418,6 +423,7 @@
   {/if}
 
   {#each list.threads as t, i (t.id)}
+    {@const person = rowPerson(t)}
     {#if grouped && (i === 0 || timeGroup(list.threads[i - 1].lastDate) !== timeGroup(t.lastDate))}
       <div class="group ledger" role="presentation">{timeGroup(t.lastDate)}</div>
     {/if}
@@ -439,41 +445,17 @@
       <button class="hit" title={t.subject || '(no subject)'}
               aria-label={`${t.unread ? 'Unread: ' : ''}${t.subject || '(no subject)'}, from ${participantsLabel(t.participants, info.address)}, ${shortDate(t.lastDate)}${t.risk === 'high' ? ', high phishing risk' : ''}${t.starred ? ', starred' : ''}`}
               onclick={() => open(t)}></button>
-      <span class="dot" aria-hidden="true"></span>
-      <div class="rowmenu">
-        <button class="more" title="Actions" aria-label={`Actions for ${t.subject || '(no subject)'}`} aria-haspopup="menu" aria-expanded={rowMenu === t.id}
-                onpointerdown={(e) => e.stopPropagation()}
-                onclick={(e) => toggleRowMenu(t, e)}>
-          <Icon name="moreV" size={16} />
-        </button>
-        {#if rowMenu === t.id}
-          <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-          <div class="selscrim" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); rowMenu = null; }}></div>
-          <div class="menu rmenu" role="menu" style={rowMenuAt}>
-            {#if role !== 'archive' && !isTrash}
-              <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'archive', e); }}>Archive</button>
-            {/if}
-            {#if role === 'snoozed'}
-              <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'unsnooze', e); }}>Unsnooze</button>
-            {:else if !isTrash}
-              <button role="menuitem" onclick={(e) => { e.stopPropagation(); rowMenu = null; ui.dialog = { type: 'snooze', ids: [t.id] }; }}>Snooze…</button>
-            {/if}
-            {#if !isTrash}
-              <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'trash', e); }}>Trash</button>
-            {/if}
-            <button role="menuitem" onclick={(e) => { e.stopPropagation(); rowMenu = null; threadAction([t.id], t.unread ? 'read' : 'unread', { silent: true }).catch(() => {}); }}>
-              {t.unread ? 'Mark read' : 'Mark unread'}
-            </button>
-          </div>
-        {/if}
-      </div>
-      <input type="checkbox" class="sel" checked={list.selected.has(t.id)} onclick={(e) => toggle(t, e)} aria-label="Select" />
+      <span class="pick">
+        <Avatar addr={person.addr} name={person.name} size={34} />
+        <input type="checkbox" class="sel" checked={list.selected.has(t.id)} onclick={(e) => toggle(t, e)} aria-label="Select" />
+      </span>
       <div class="content">
-        <div class="line1">
-          <span class="who">
-            {t.who || participantsLabel(t.participants, info.address)}
-            {#if t.count > 1}<span class="cnt num">{t.count}</span>{/if}
-          </span>
+        <span class="who">
+          <span class="dot" aria-hidden="true"></span>
+          <span class="whoname">{t.who || participantsLabel(t.participants, info.address)}</span>
+          {#if t.count > 1}<span class="cnt num">{t.count}</span>{/if}
+        </span>
+        <div class="meta">
           {#if t.risk === 'high' || t.risk === 'medium'}
             <span class="risk {t.risk}" title={t.risk === 'high' ? 'High phishing risk' : 'Medium phishing risk'}>
               <Icon name="shieldAlert" size={14} />
@@ -523,6 +505,33 @@
       <button class="star" class:on={t.starred} aria-label={t.starred ? 'Unstar' : 'Star'} aria-pressed={t.starred} onclick={(e) => star(t, e)}>
         <Icon name="star" size={16} fill={t.starred ? 'currentColor' : 'none'} />
       </button>
+      <div class="rowmenu">
+        <button class="more" title="Actions" aria-label={`Actions for ${t.subject || '(no subject)'}`} aria-haspopup="menu" aria-expanded={rowMenu === t.id}
+                onpointerdown={(e) => e.stopPropagation()}
+                onclick={(e) => toggleRowMenu(t, e)}>
+          <Icon name="moreV" size={16} />
+        </button>
+        {#if rowMenu === t.id}
+          <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+          <div class="selscrim" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); rowMenu = null; }}></div>
+          <div class="menu rmenu" role="menu" style={rowMenuAt}>
+            {#if role !== 'archive' && !isTrash}
+              <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'archive', e); }}>Archive</button>
+            {/if}
+            {#if role === 'snoozed'}
+              <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'unsnooze', e); }}>Unsnooze</button>
+            {:else if !isTrash}
+              <button role="menuitem" onclick={(e) => { e.stopPropagation(); rowMenu = null; ui.dialog = { type: 'snooze', ids: [t.id] }; }}>Snooze…</button>
+            {/if}
+            {#if !isTrash}
+              <button role="menuitem" onclick={(e) => { rowMenu = null; quick(t, 'trash', e); }}>Trash</button>
+            {/if}
+            <button role="menuitem" onclick={(e) => { e.stopPropagation(); rowMenu = null; threadAction([t.id], t.unread ? 'read' : 'unread', { silent: true }).catch(() => {}); }}>
+              {t.unread ? 'Mark read' : 'Mark unread'}
+            </button>
+          </div>
+        {/if}
+      </div>
     </div>
     </div>
   {/each}
@@ -536,31 +545,36 @@
   .head {
     display: flex;
     align-items: center;
-    gap: 6px;
-    height: 48px;
-    padding: 0 calc(var(--mail-pad) - 6px) 0 var(--list-indent);
+    gap: 4px;
+    height: 52px;
+    padding: 0 calc(var(--mail-pad) - 6px) 0 18px;
     flex: none;
     border-bottom: 1px solid var(--line);
-    --list-indent: 24px;
   }
-  .head :global(.corner) { margin-left: -16px; margin-right: 2px; }
+  .head .titles { margin-left: 6px; }
   .seg { display: inline-flex; background: var(--bg-sunken); border-radius: var(--radius-sm); padding: 2px; flex: none; }
   .seg.off { visibility: hidden; }
   .seg button { border: 0; background: none; padding: 3px 9px; border-radius: calc(var(--radius-sm) - 1px); cursor: pointer; font-size: 12px; color: var(--text-2); }
   .seg button.on { background: var(--bg-elev); color: var(--text); box-shadow: var(--shadow-sm); font-weight: 600; }
   .titles { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; }
-  h2 { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.2; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 60%; }
-  .qbtn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 70%; height: 28px; padding: 0 10px; border-radius: var(--radius); background: var(--bg-sunken); color: var(--text); font-size: 13px; align-self: center; }
-  .qbtn:hover { background: var(--bg-hover); }
-  .qbtn :global(svg) { flex: none; color: var(--text-3); }
+  h2 { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.2; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 60%; }
+  .qbtn { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+  .qbtn:hover { color: var(--accent); }
   .bulk { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
   .bulk .n { font-size: 12.5px; white-space: nowrap; color: var(--text-2); display: inline-flex; gap: 8px; align-items: baseline; }
   .bulk .acts { display: flex; align-items: center; gap: 2px; flex: 1; overflow-x: auto; scrollbar-width: none; }
   .bulk .acts::-webkit-scrollbar { display: none; }
-  .notice { font-size: 12px; padding: 8px var(--mail-pad) 8px 24px; border-bottom: 1px dashed var(--line-strong); color: var(--text-3); font-style: italic; }
+  .notice { font-size: 12px; padding: 8px var(--mail-pad) 8px 18px; border-bottom: 1px dashed var(--line-strong); color: var(--text-3); font-style: italic; }
   .rows { flex: 1; }
   .sub { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--text-3); }
   .sub .sep { opacity: .5; margin: 0 6px; }
+  /* A narrow list (beside the reading pane): the view's name keeps its room, its count gives way. */
+  @container mail-list (max-width: 480px) {
+    .titles { min-width: 0; }
+    .titles .sub { display: none; }
+    h2 { max-width: none; flex: 0 1 auto; }
+    .seg button { padding: 3px 8px; }
+  }
   /* Phones: the title, its count, All | Unread and both buttons on one line. */
   @media (max-width: 420px) {
     .head { gap: 4px; }
@@ -571,13 +585,13 @@
     .titles .sub { display: none; }
     h2 { max-width: none; flex: 0 1 auto; }
   }
-  .filters { display: flex; gap: 4px; padding: 7px var(--mail-pad) 7px 24px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); flex: none; }
-  .filters button { flex: none; padding: 2px 10px; border-radius: 12px; color: var(--text-2); font-size: 12px; border: 1px solid var(--line); white-space: nowrap; }
-  .tabs button { padding: 4px 12px; font-size: 13px; }
+  .filters { display: flex; gap: 4px; padding: 8px var(--mail-pad) 8px 16px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); flex: none; }
+  .filters button { flex: none; padding: 3px 12px; border-radius: 999px; color: var(--text-2); font-size: 12.5px; border: 1px solid var(--line); white-space: nowrap; }
+  .tabs button { padding: 5px 14px; font-size: 13px; border-color: transparent; }
   .tabs .n { margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--accent); }
   .filters button:hover { background: var(--bg-hover); color: var(--text); }
   .filters button.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
-  .parcels { display: flex; gap: 6px; padding: 8px var(--mail-pad) 8px 24px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+  .parcels { display: flex; gap: 6px; padding: 8px var(--mail-pad) 8px 16px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
   .parcel { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 24px; padding: 0 10px; border-radius: 12px;
     background: var(--bg-sunken); color: var(--text-2) !important; text-decoration: none; font-size: 12px; }
   .parcel:hover { background: var(--bg-hover); color: var(--text) !important; }
@@ -588,10 +602,10 @@
   .parcel.pk-exception .pwhen, .parcel.pk-exception :global(svg) { color: var(--warn); }
   .parcel.more { font-weight: 600; }
   .group {
-    position: sticky; top: 0; z-index: 3; padding: 12px var(--mail-pad) 5px 24px; background-color: var(--bg);
-    border-bottom: 1px solid var(--line); font-size: 10px;
+    position: sticky; top: 0; z-index: 3; padding: 12px var(--mail-pad) 5px 18px; background-color: var(--pane);
+    border-bottom: 1px solid var(--line); font-size: 10.5px;
   }
-  .nudges { padding: 10px var(--mail-pad) 2px 24px; display: grid; gap: 6px; }
+  .nudges { padding: 10px var(--mail-pad) 2px 16px; display: grid; gap: 6px; }
   .nudge {
     display: flex; align-items: center; gap: 10px; padding: 8px 6px 8px 12px; border-radius: var(--radius);
     border: 1px solid var(--accent); background: var(--accent-soft);
@@ -613,38 +627,51 @@
   .reveal.left { left: 0; right: 0; justify-content: flex-end; background: var(--accent-soft); color: var(--accent-ink); }
   .swipe-wrap:global([data-swipe='right']) .reveal.right, .swipe-wrap:global([data-swipe='left']) .reveal.left { display: flex; }
   .swipe-wrap:global([data-armed='1']) .reveal { filter: saturate(1.6); font-size: 12px; }
+  /* A conversation: picture, sender, subject and preview, then what's on it and when. Two lines in a
+     narrow list (reading pane, phones); one line, like a wide inbox, when the list has the room. */
+  .rows { container-type: inline-size; }
   .row {
-    background-color: var(--bg);
+    background-color: var(--pane);
     touch-action: pan-y;
     position: relative;
     display: flex;
     align-items: flex-start;
-    gap: 10px;
-    padding: var(--row-pad) var(--mail-pad) var(--row-pad) 24px;
-    border-bottom: 1px solid var(--line);
+    gap: 12px;
+    padding: calc(var(--row-pad) + 2px) 8px calc(var(--row-pad) + 2px) 16px;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
     transition: background .1s;
   }
-  .row:hover { background: var(--bg-hover); }
+  .row:hover { background: color-mix(in srgb, var(--text) 3.5%, var(--pane)); }
   .row.open { background: var(--bg-selected); }
   .row.open::after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
-  .row.checked { background: var(--bg-active); }
+  .row.checked { background: color-mix(in srgb, var(--accent) 12%, var(--pane)); }
   .row.focus { box-shadow: inset 0 0 0 1px var(--line-strong); }
   .hit { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; z-index: 0; padding: 0; }
   .hit:focus-visible { outline-offset: -2px; }
-  .dot {
-    position: absolute; left: 10px; top: calc(var(--row-pad) + 7px); width: 6px; height: 6px; border-radius: 50%;
-    background: var(--accent); opacity: 0; transition: opacity .15s;
+  /* The picture; the select box takes its place on hover, and stays while anything is picked. */
+  .pick { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 34px; height: 34px; }
+  .pick :global(.avatar) { transition: opacity .12s; }
+  .sel {
+    position: absolute; inset: 0; margin: auto; width: 17px; height: 17px; accent-color: var(--accent); cursor: pointer;
+    opacity: 0; transition: opacity .12s;
   }
-  .unread .dot { opacity: 1; }
-  .sel { position: relative; z-index: 1; margin: 3px 0 0; accent-color: var(--accent); width: 14px; height: 14px; flex: none; opacity: .35; }
-  .row:hover .sel, .row.checked .sel, .sel:focus-visible { opacity: 1; }
-  .content { flex: 1; min-width: 0; pointer-events: none; }
-  .line1 { display: flex; align-items: center; gap: 6px; }
-  .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 13.5px; }
-  .unread .who { color: var(--text); font-weight: 600; }
-  .cnt { color: var(--text-3); font-weight: 400; font-size: 11px; margin-left: 5px; }
-  .date { flex: none; font-size: 11.5px; color: var(--text-3); }
-  .unread .date { color: var(--accent-ink); font-weight: 600; }
+  .row:hover .sel, .row.checked .sel, .sel:focus-visible, .selecting-rows .sel { opacity: 1; }
+  .row:hover .pick :global(.avatar), .row.checked .pick :global(.avatar), .selecting-rows .pick :global(.avatar),
+  .pick:has(.sel:focus-visible) :global(.avatar) { opacity: 0; }
+  .content {
+    flex: 1; min-width: 0; pointer-events: none;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'who meta' 'line2 line2' 'chips chips';
+    column-gap: 8px; align-items: center;
+  }
+  .who { grid-area: who; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-2); font-size: 13.5px; }
+  .whoname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .unread .who { color: var(--text); font-weight: 650; }
+  .dot { display: none; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .unread .dot { display: block; }
+  .cnt { flex: none; color: var(--text-3); font-weight: 400; font-size: 11px; }
+  .meta { grid-area: meta; display: flex; align-items: center; gap: 6px; justify-content: flex-end; min-width: 0; }
+  .date { flex: none; font-size: 12px; color: var(--text-3); }
+  .unread .date { color: var(--text); font-weight: 650; }
   .pkg { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-3); white-space: nowrap; }
   .pkg.pk-out_for_delivery, .pkg.pk-ready_for_pickup { color: var(--accent-ink); font-weight: 600; }
   .pkg.pk-exception { color: var(--warn); font-weight: 600; }
@@ -653,7 +680,7 @@
   .sublink { color: var(--accent-ink); text-decoration: none; }
   .sublink:hover { text-decoration: underline; }
   .snz { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--accent-ink); }
-  .line2 { margin-top: 3px; display: flex; gap: 8px; min-width: 0; font-size: 13.5px; }
+  .line2 { grid-area: line2; margin-top: 3px; display: flex; gap: 8px; min-width: 0; font-size: 13.5px; }
   .subject { color: var(--text-2); flex: none; max-width: 72%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .unread .subject { color: var(--text); font-weight: 600; }
   .otp {
@@ -664,29 +691,46 @@
   .otp:hover { border-color: var(--accent); color: var(--accent-ink); }
   .snippet { color: var(--text-3); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .chips { grid-area: chips; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
   .chip.label { background: color-mix(in srgb, var(--c) 18%, transparent); color: color-mix(in srgb, var(--c) 70%, var(--text)); }
   .risk { display: inline-grid; place-items: center; }
   .risk.high { color: var(--danger); }
   .risk.medium { color: var(--warn); }
   .clip { display: inline-grid; place-items: center; }
   .star {
-    position: relative; z-index: 1; border: 0; background: none; padding: 2px; margin-top: 1px; cursor: pointer;
+    position: relative; z-index: 1; flex: none; border: 0; background: none; padding: 4px; margin-top: -2px; cursor: pointer;
     color: var(--text-3); border-radius: 4px; display: grid; place-items: center; opacity: .5;
   }
   .row:hover .star, .star.on { opacity: 1; }
+  .rowmenu { opacity: .5; transition: opacity .12s; }
+  .row:hover .rowmenu, .rowmenu:has([aria-expanded='true']) { opacity: 1; }
+  @media (hover: none) { .rowmenu { opacity: 1; } }
   .star:hover { color: var(--text-2); }
   .star.on { color: var(--star); }
-  .rowmenu { flex: none; margin: -1px -4px 0 -6px; }
+  .rowmenu { flex: none; margin: -1px 0 0 -10px; }
   .more {
     position: relative; z-index: 1;
-    border: 0; background: none; padding: 2px 1px; margin: 0; cursor: pointer; color: var(--text-3);
+    border: 0; background: none; padding: 3px 1px; margin: 0; cursor: pointer; color: var(--text-3);
     border-radius: 4px; display: grid; place-items: center;
   }
   .more:hover, .more[aria-expanded='true'] { background: var(--bg-hover); color: var(--text); }
   .menu.rmenu { position: fixed; top: auto; z-index: 41; }
+  /* Room for one line per conversation: sender | subject – preview | marks and time. */
+  @container (min-width: 720px) {
+    .row { align-items: center; padding-top: calc(var(--row-pad) + 1px); padding-bottom: calc(var(--row-pad) + 1px); }
+    .pick { width: 30px; height: 30px; }
+    .pick :global(.avatar) { width: 30px !important; height: 30px !important; font-size: 11.5px !important; }
+    .content { grid-template-columns: clamp(140px, 22%, 220px) minmax(0, 1fr) auto; grid-template-areas: 'who line2 meta' '. chips .'; column-gap: 16px; }
+    .line2 { margin-top: 0; gap: 0; }
+    .subject { max-width: 60%; }
+    .subject + .snippet:not(:empty)::before { content: '–\00a0'; margin-left: 6px; }
+    .line2 .otp { margin-left: 8px; }
+    .chips { margin-top: 4px; }
+    .star, .rowmenu { margin-top: 0; }
+  }
   .skel-row { pointer-events: none; }
-  .skel-row .line1, .skel-row .line2 { gap: 10px; margin: 4px 0; }
+  .skel-row .content { display: block; }
+  .skel-row .line1, .skel-row .line2 { display: flex; gap: 10px; margin: 4px 0; }
   .state { padding: 56px 24px; text-align: center; color: var(--text-2); }
   .state .big { font-size: 26px; margin: 0 0 6px; color: var(--text-2); }
   .state.error { color: var(--danger); }

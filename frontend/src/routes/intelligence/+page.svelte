@@ -321,7 +321,7 @@
 	textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; line-height: 1.5; padding: 4px 0; max-height: 220px; }
 	.comp-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
 	.grow { flex: 1; }
-	.send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: #17130c; transition: filter .12s, opacity .12s; }
+	.send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: var(--on-accent); transition: filter .12s, opacity .12s; }
 	.send:hover:not(:disabled) { filter: brightness(1.08); }
 	.send:disabled { opacity: 0.35; cursor: default; }
 	.note { max-width: 760px; margin: 6px auto 0; font-size: 11.5px; text-align: center; }

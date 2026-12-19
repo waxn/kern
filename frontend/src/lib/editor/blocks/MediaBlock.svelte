@@ -133,11 +133,11 @@
 	figure:hover .caption, .caption:focus { opacity: 1; }
 	.audio { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; margin: 3px 0; padding: 6px 10px 6px 6px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12.5px; }
 	.audio .name { flex: 1; display: flex; align-items: center; gap: 6px; color: var(--text-2); }
-	.playsm { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding-left: 2px; border-radius: 50%; color: #17130c; background: var(--accent); cursor: pointer; }
+	.playsm { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding-left: 2px; border-radius: 50%; color: var(--on-accent); background: var(--accent); cursor: pointer; }
 	.vid { position: relative; }
 	.vid video { display: block; width: 100%; max-height: 70vh; border-radius: var(--radius); background: #000; }
 	.playbig { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; width: 64px; height: 64px; padding-left: 4px; border-radius: 50%; color: #fff; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(4px); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25); cursor: pointer; transition: transform 0.15s var(--ease), background 0.15s var(--ease); }
-	.playbig:hover { transform: translate(-50%, -50%) scale(1.06); background: color-mix(in srgb, var(--accent) 85%, #000); color: #17130c; }
+	.playbig:hover { transform: translate(-50%, -50%) scale(1.06); background: color-mix(in srgb, var(--accent) 85%, #000); color: var(--on-accent); }
 	.filewrap { flex: 1; min-width: 0; margin: 3px 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 	.file { display: flex; align-items: center; gap: 10px; padding: 5px 6px 5px 10px; color: var(--text); }
 	.fname { flex: 1; text-align: left; border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }

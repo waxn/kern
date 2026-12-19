@@ -277,7 +277,7 @@
 	.day.other .num { color: var(--text-3); }
 	.day.sel { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent); }
 	.num { align-self: flex-start; min-width: 22px; padding: 0 5px; border-radius: 11px; font-size: 12px; line-height: 22px; text-align: center; color: var(--text-2); font-variant-numeric: tabular-nums; }
-	.today .num { background: var(--accent); color: #17130c; font-weight: 650; }
+	.today .num { background: var(--accent); color: var(--on-accent); font-weight: 650; }
 	.chips { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 	.chip { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; padding: 1px 6px; border-radius: 5px; font-size: 11.5px; line-height: 1.55; text-align: left; overflow: hidden; }
 	.chip .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

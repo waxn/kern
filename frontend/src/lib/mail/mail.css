@@ -13,9 +13,9 @@
 	--line-strong: var(--border-strong);
 	--accent-ink: var(--accent);
 	--accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
-	--accent-text: #17130c;
+	--accent-text: var(--on-accent);
 	--cta-bg: var(--accent);
-	--cta-text: #17130c;
+	--cta-text: var(--on-accent);
 	--cta-shadow: none;
 	--cta-border: 1px solid transparent;
 	--star: var(--c-yellow);
@@ -33,7 +33,15 @@
 	--shadow-sm: none;
 	--shadow-lg: var(--shadow);
 	--card-border: 1px solid var(--border);
-	--radius-lg: 8px;
+	--radius-lg: 12px;
+	/* The rounded panel the mail sits in, on the sidebar's color, with a pill search field above it. */
+	--pane: var(--surface);
+	--pane-sunken: color-mix(in srgb, var(--text) 6%, var(--bg-side));
+	--pane-border: color-mix(in srgb, var(--border) 75%, transparent);
+	--pane-radius: 16px;
+	/* An open message: a soft tinted card on the panel. */
+	--msg-bg: color-mix(in srgb, var(--text) 3%, var(--pane));
+	--msg-radius: 14px;
 	--display: var(--font-sans);
 	--display-style: normal;
 	--display-weight: 650;
@@ -74,7 +82,7 @@
 
 /* Buttons and fields: Kern's look, with the variants mail uses. */
 .mail-app .btn { font-size: 13px; cursor: pointer; }
-.mail-app .btn.primary { color: #17130c; }
+.mail-app .btn.primary { color: var(--on-accent); }
 .mail-app .btn.danger { background: var(--surface); border-color: var(--border-strong); color: var(--danger); font-weight: 500; }
 .mail-app .btn.danger:hover { background: var(--danger-soft); }
 .mail-app .btn.small { height: 26px; padding: 0 9px; font-size: 12.5px; }

@@ -26,6 +26,18 @@
   function active(view) {
     return inMail && route.page === 'mail' && route.view === view;
   }
+  // Sections that can fold away (More, Folders, Labels, System); remembered on this device.
+  const FOLD_KEY = 'kern.mail.folded';
+  let folded = $state((() => {
+    try { return JSON.parse(localStorage.getItem(FOLD_KEY) || '{"more":true}'); } catch { return { more: true }; }
+  })());
+  function fold(key) {
+    folded = { ...folded, [key]: !folded[key] };
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify(folded)); } catch { /* private mode */ }
+  }
+  const MORE_PAGES = ['files', 'contacts', 'ai', 'stats', 'packages'];
+  // A page under More stays visible while it is the one open.
+  const moreOpen = $derived(!folded.more || (inMail && MORE_PAGES.includes(route.page)));
   function close() {
     ui.sidebarOpen = false;
     kernUi.mobileNav = false;
@@ -92,6 +104,16 @@
   <button class="scrim" aria-label="Close menu" onclick={close}></button>
 {/if}
 
+{#snippet head(key, label, add)}
+  {@const shut = key === 'more' ? !moreOpen : folded[key]}
+  <div class="section">
+    <button class="fold" aria-expanded={!shut} onclick={() => fold(key)}>
+      <span class="chev" class:shut><Icon name="chevronDown" size={13} /></span><span class="ledger">{label}</span>
+    </button>
+    {#if add}<button class="icon-btn small" title={add.title} aria-label={add.title} onclick={add.run}><Icon name="plus" size={14} /></button>{/if}
+  </div>
+{/snippet}
+
 <nav class="sidebar mail-sidebar" class:open class:drawer={!wide && !embedded} class:embedded aria-label="Mailboxes">
   <div class="scroll body">
     <ul>
@@ -122,12 +144,6 @@
           <Icon name="all" size={16} /><span class="name">All mail</span>
         </a>
       </li>
-      <li>
-        <a href="/mail/files" use:navLink onclick={close} class:active={inMail && route.page === 'files'}
-           aria-current={inMail && route.page === 'files' ? 'page' : undefined}>
-          <Icon name="clip" size={16} /><span class="name">Files</span>
-        </a>
-      </li>
       {#if scheduled.items.length || route.page === 'scheduled'}
         <li>
           <a href="/mail/scheduled" use:navLink onclick={close} class:active={inMail && route.page === 'scheduled'}
@@ -137,6 +153,17 @@
           </a>
         </li>
       {/if}
+    </ul>
+
+    {@render head('more', 'More', null)}
+    {#if moreOpen}
+    <ul>
+      <li>
+        <a href="/mail/files" use:navLink onclick={close} class:active={inMail && route.page === 'files'}
+           aria-current={inMail && route.page === 'files' ? 'page' : undefined}>
+          <Icon name="clip" size={16} /><span class="name">Files</span>
+        </a>
+      </li>
       <li>
         <a href="/mail/contacts" use:navLink onclick={close} class:active={inMail && route.page === 'contacts'}
            aria-current={inMail && route.page === 'contacts' ? 'page' : undefined}>
@@ -163,11 +190,10 @@
           </a>
         </li>
     </ul>
+    {/if}
 
-    <div class="section">
-      <span class="ledger">Folders</span>
-      <button class="icon-btn small" title="New folder" aria-label="New folder" onclick={newFolder}><Icon name="plus" size={14} /></button>
-    </div>
+    {@render head('folders', 'Folders', { title: 'New folder', run: newFolder })}
+    {#if !folded.folders}
     <ul>
       {#each custom as f (f.id)}
         <li>
@@ -182,11 +208,10 @@
         <li class="none">None yet</li>
       {/each}
     </ul>
+    {/if}
 
-    <div class="section">
-      <span class="ledger">Labels</span>
-      <button class="icon-btn small" title="New label" aria-label="New label" onclick={newLabel}><Icon name="plus" size={14} /></button>
-    </div>
+    {@render head('labels', 'Labels', { title: 'New label', run: newLabel })}
+    {#if !folded.labels}
     <ul>
       {#each mailbox.labels as l (l.id)}
         <li>
@@ -203,12 +228,15 @@
         <li class="none">None yet</li>
       {/each}
     </ul>
+    {/if}
 
-    <div class="section"><span class="ledger">System</span></div>
+    {@render head('system', 'System', null)}
+    {#if !folded.system}
     <ul>
       <li><a href="/mail/blocklist" use:navLink onclick={close} class:active={inMail && route.page === 'blocklist'}><Icon name="block" size={16} /><span class="name">Blocked senders</span></a></li>
       <li><a href="/settings?s=mail" onclick={close}><Icon name="settings" size={16} /><span class="name">Mail settings</span></a></li>
     </ul>
+    {/if}
   </div>
 
   <div class="foot">
@@ -258,27 +286,29 @@
     z-index: 79;
     animation: fade-in .2s;
   }
-  .body { flex: 1; padding: 0 6px 12px; }
+  .body { flex: 1; padding: 0 8px 12px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li a {
     position: relative;
     display: flex;
     align-items: center;
     gap: 8px;
-    height: var(--row-h, 28px);
-    padding: 0 8px;
-    border-radius: var(--radius-sm);
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
     color: var(--text-2);
     text-decoration: none;
     font-size: 13.5px;
   }
   li a:hover { background: var(--bg-hover); color: var(--text); }
   li a:global(.drop-hover) { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--accent); }
-  li a.active { background: var(--active); color: var(--text); font-weight: 550; }
+  li a.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); font-weight: 600; }
+  li a.active :global(svg) { color: var(--accent); opacity: 1; }
+  li a.active .count { color: var(--text); }
   li a :global(svg) { flex: none; opacity: .85; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .count { font-size: 11.5px; color: var(--text-3); }
-  .count.strong { color: var(--accent); font-weight: 600; }
+  .count.strong { color: var(--text); font-weight: 650; }
   li { position: relative; }
   .edit {
     position: absolute; right: 6px; top: 6px;
@@ -291,8 +321,13 @@
     width: 11px; height: 11px; flex: none; margin: 0 3px;
     background: var(--c); clip-path: polygon(0 0, 70% 0, 100% 50%, 70% 100%, 0 100%);
   }
-  .section { display: flex; align-items: center; justify-content: space-between; margin: 14px 4px 2px 8px; }
-  .none { padding: 3px 14px 6px; font-size: 12.5px; color: var(--text-3); font-style: italic; }
+  .section { display: flex; align-items: center; justify-content: space-between; margin: 12px 4px 2px 2px; }
+  .fold { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px 0 4px; border-radius: 6px; cursor: pointer; }
+  .fold:hover { background: var(--bg-hover); }
+  .fold:hover .ledger { color: var(--text-2); }
+  .chev { display: grid; place-items: center; color: var(--text-3); transition: transform .15s var(--ease); }
+  .chev.shut { transform: rotate(-90deg); }
+  .none { padding: 3px 14px 6px 22px; font-size: 12.5px; color: var(--text-3); font-style: italic; }
   .foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px 14px; border-top: 1px solid var(--line); }
   .account { flex: 1; min-width: 0; }
   .addr { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }

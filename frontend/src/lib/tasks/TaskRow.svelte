@@ -41,7 +41,7 @@
 	.task { display: flex; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--border); cursor: pointer; }
 	.task:hover { background: var(--hover); }
 	.task.active { background: var(--active); }
-	.box { flex: none; width: 16px; height: 16px; margin-top: 2px; display: grid; place-items: center; border: 1.5px solid var(--chip, var(--text-3)); border-radius: 50%; color: #17130c; transition: background 0.1s; }
+	.box { flex: none; width: 16px; height: 16px; margin-top: 2px; display: grid; place-items: center; border: 1.5px solid var(--chip, var(--text-3)); border-radius: 50%; color: var(--on-accent); transition: background 0.1s; }
 	.box:hover { background: color-mix(in srgb, var(--chip, var(--accent)) 25%, transparent); }
 	.box[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
 	.body { flex: 1; min-width: 0; }

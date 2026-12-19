@@ -11,6 +11,7 @@
 	import Landing from '#lib/landing/Landing.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 	import { prefs, resolvedTheme } from '#lib/state/prefs.svelte.ts';
+	import { onAccent } from '#lib/state/accent.ts';
 	import { loadSession, session } from '#lib/state/session.svelte.ts';
 	import { elsewhere, surface } from '#lib/state/surface.ts';
 	import Homepage from '#lib/home/Homepage.svelte';
@@ -46,8 +47,13 @@
 		root.dataset.density = signedIn ? prefs.density : 'comfortable';
 		root.dataset.font = signedIn ? prefs.font : 'sans';
 		root.dataset.size = signedIn ? prefs.editorSize : 'medium';
-		if (signedIn && prefs.accent) root.style.setProperty('--accent', prefs.accent);
-		else root.style.removeProperty('--accent');
+		if (signedIn && prefs.accent) {
+			root.style.setProperty('--accent', prefs.accent);
+			root.style.setProperty('--on-accent', onAccent(prefs.accent));
+		} else {
+			root.style.removeProperty('--accent');
+			root.style.removeProperty('--on-accent');
+		}
 	});
 
 	let path = $derived(page.url.pathname);

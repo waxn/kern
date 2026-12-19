@@ -433,7 +433,7 @@
           border-radius: 6px; padding: 2px 6px; max-width: 60%; min-width: 0; text-overflow: ellipsis; cursor: pointer; }
   .pick:hover { background: var(--hover); }
   .grow { flex: 1; }
-  .send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: #17130c; transition: filter .12s, opacity .12s; }
+  .send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: var(--on-accent); transition: filter .12s, opacity .12s; }
   .send:hover:not(:disabled) { filter: brightness(1.08); }
   .send:disabled { opacity: 0.35; cursor: default; }
   .note { max-width: 760px; margin: 6px auto 0; font-size: 11.5px; text-align: center; }

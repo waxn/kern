@@ -43,7 +43,7 @@
 	.occ img { display: block; max-width: 100%; max-height: 60vh; border-radius: var(--radius); }
 	.mask, .shown { position: absolute; display: grid; place-items: center; border-radius: 3px; }
 	.mask { background: color-mix(in srgb, var(--c-blue) 80%, var(--bg)); color: #fff; font-weight: 700; }
-	.mask.target { background: var(--accent); color: #17130c; box-shadow: 0 0 0 2px var(--bg); }
+	.mask.target { background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 2px var(--bg); }
 	.shown { box-shadow: inset 0 0 0 2px var(--c-green); }
 	.shown span { padding: 1px 6px; border-radius: 4px; background: var(--c-green); color: #0e1a10; font-size: 12px; font-weight: 600; transform: translateY(calc(-100% - 4px)); white-space: nowrap; }
 </style>

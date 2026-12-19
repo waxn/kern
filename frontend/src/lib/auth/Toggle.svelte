@@ -10,6 +10,6 @@
 	.sw { flex: none; width: 36px; height: 20px; border-radius: 10px; padding: 2px; background: var(--border-strong); transition: background 0.15s var(--ease); }
 	.sw i { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--text-2); transition: transform 0.15s var(--ease), background 0.15s; }
 	.sw.on { background: color-mix(in srgb, var(--accent) 80%, var(--bg)); }
-	.sw.on i { transform: translateX(16px); background: #17130c; }
+	.sw.on i { transform: translateX(16px); background: var(--on-accent); }
 	.sw:disabled { opacity: 0.5; }
 </style>

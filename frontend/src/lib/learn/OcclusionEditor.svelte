@@ -92,7 +92,7 @@
 	.hint { margin: 0 0 6px; font-size: 12.5px; }
 	.stage { position: relative; display: inline-block; max-width: 100%; cursor: crosshair; user-select: none; touch-action: none; }
 	.stage img { display: block; max-width: 100%; max-height: 46vh; border-radius: var(--radius); }
-	.region { position: absolute; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 70%, transparent); color: #17130c; font-weight: 700; border-radius: 3px; font-size: 12px; }
+	.region { position: absolute; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 70%, transparent); color: var(--on-accent); font-weight: 700; border-radius: 3px; font-size: 12px; }
 	.draft { background: color-mix(in srgb, var(--accent) 35%, transparent); border: 1.5px dashed var(--accent); }
 	.list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 	.row { display: flex; align-items: center; gap: 6px; }

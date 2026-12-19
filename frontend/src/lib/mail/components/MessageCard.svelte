@@ -239,19 +239,18 @@
 </section>
 
 <style>
-  /* The page's own background: an email reads on Kern's page, not on a panel. */
+  /* A message: a soft tinted card on the mail panel; folded ones are quieter until you point at them. */
   .card {
-    background: var(--bg);
-    border: var(--card-border);
-    border-radius: var(--radius);
+    background: var(--msg-bg);
+    border: 1px solid transparent;
+    border-radius: var(--msg-radius);
     margin-bottom: 10px;
-    box-shadow: var(--shadow-sm);
-    transition: box-shadow .15s;
+    transition: background .15s, border-color .15s;
   }
-  .card:not(.open) { background: var(--bg); }
-  .card:not(.open):hover { background: var(--bg-hover); }
-  header { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; }
-  .toggle { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; border-radius: var(--radius); }
+  .card:not(.open) { background: transparent; border-color: color-mix(in srgb, var(--line) 80%, transparent); }
+  .card:not(.open):hover { background: var(--msg-bg); }
+  header { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 12px; }
+  .toggle { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; border-radius: var(--msg-radius); }
   .who { flex: 1 1 140px; min-width: 0; position: relative; pointer-events: none; }
   .line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
   .name {
@@ -268,7 +267,7 @@
     color: var(--text-3); font-size: 12.5px; display: inline-flex; align-items: center; gap: 2px; text-align: left;
   }
   .to:hover { color: var(--text-2); }
-  .meta { display: flex; align-items: center; gap: 2px; color: var(--text-3); font-size: 11.5px; font-family: var(--mono); position: relative; white-space: nowrap; flex: none; }
+  .meta { display: flex; align-items: center; gap: 2px; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; position: relative; white-space: nowrap; flex: none; }
   .meta time { margin: 0 6px 0 4px; }
   .meta .on { color: var(--star); }
   .risk-pill { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; padding: 1px 7px 1px 5px; border-radius: var(--radius-sm); }
@@ -309,8 +308,8 @@
   .otp-code { font: 600 20px var(--mono); letter-spacing: .14em; color: var(--text); user-select: all; }
   .files { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 14px 12px 62px; }
   .file {
-    display: flex; align-items: center; width: 240px; border: 1px solid var(--line); border-radius: var(--radius-sm);
-    background: var(--bg); color: var(--text);
+    display: flex; align-items: center; width: 240px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--pane); color: var(--text);
   }
   .file:hover { border-color: var(--line-strong); background: var(--bg-hover); }
   .fmain {

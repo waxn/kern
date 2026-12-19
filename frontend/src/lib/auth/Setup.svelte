@@ -301,7 +301,7 @@
 	.steps li { flex: 1; display: flex; align-items: center; gap: 7px; padding-top: 9px; border-top: 2px solid var(--border); font-size: 12px; color: var(--text-3); white-space: nowrap; }
 	.steps li span { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; font-size: 10.5px; font-weight: 650; background: var(--surface-2); color: var(--text-3); }
 	.steps li.on { border-top-color: var(--accent); color: var(--text); }
-	.steps li.on span { background: var(--accent); color: #17130c; }
+	.steps li.on span { background: var(--accent); color: var(--on-accent); }
 	.steps li.done { border-top-color: color-mix(in srgb, var(--accent) 50%, var(--border)); color: var(--text-2); }
 	.steps li.done span { background: color-mix(in srgb, var(--accent) 25%, var(--surface-2)); color: var(--accent); }
 	@media (max-width: 480px) { .steps li { font-size: 0; gap: 0; } .steps li span { font-size: 10.5px; } }

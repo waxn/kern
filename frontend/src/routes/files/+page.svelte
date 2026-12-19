@@ -289,7 +289,7 @@
 	.grid .thumb img, .grid .thumb video { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 	.thumb { position: relative; }
 	.playbadge { position: absolute; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; color: #fff; background: rgba(0, 0, 0, 0.55); }
-	.nowplaying { position: absolute; left: 6px; bottom: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: #17130c; background: var(--accent); }
+	.nowplaying { position: absolute; left: 6px; bottom: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--on-accent); background: var(--accent); }
 	.list .nowplaying { left: auto; bottom: auto; width: 18px; height: 18px; }
 	.thumb.playing { color: var(--accent); }
 	.grid .meta { padding: 7px 9px; display: flex; flex-direction: column; min-width: 0; }
@@ -326,6 +326,6 @@
 	.folder:hover .n { display: none; }
 	.file.dragging { opacity: 0.45; }
 	.dropping .page { outline: 2px dashed var(--accent); outline-offset: -8px; border-radius: 12px; }
-	.dropmsg { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; background: var(--accent); color: #17130c; font-weight: 600; box-shadow: var(--shadow); pointer-events: none; }
+	.dropmsg { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 600; box-shadow: var(--shadow); pointer-events: none; }
 	@media (hover: none) { .facts { display: flex; } .folder .n { display: none; } }
 </style>

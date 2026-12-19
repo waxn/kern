@@ -210,7 +210,7 @@
 	.dot.l1 { background: none; box-shadow: inset 0 0 0 1.3px currentColor; }
 	.dot.l2 { width: 4px; height: 4px; }
 	.num { width: auto; min-width: 24px; padding-right: 5px; justify-content: end; font-variant-numeric: tabular-nums; }
-	.box { width: 15px; height: 15px; display: grid; place-items: center; border: 1.5px solid var(--text-3); border-radius: 3.5px; color: #17130c; transition: background 0.1s, border-color 0.1s; }
+	.box { width: 15px; height: 15px; display: grid; place-items: center; border: 1.5px solid var(--text-3); border-radius: 3.5px; color: var(--on-accent); transition: background 0.1s, border-color 0.1s; }
 	.box:hover { border-color: var(--accent); }
 	.box[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
 	.tog { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 3px; color: var(--text-2); }

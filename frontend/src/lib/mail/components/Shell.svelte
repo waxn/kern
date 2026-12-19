@@ -24,10 +24,16 @@
   import AiChat from '../pages/AiChat.svelte';
   import { loadTemplates } from '../templates.svelte.js';
   import Icon from './Icon.svelte';
+  import TabCorner from '#lib/components/TabCorner.svelte';
+  import { prefs as kernPrefs } from '#lib/state/prefs.svelte.ts';
+  import { searchFromBox } from '#lib/state/searchOrigin.ts';
+  import { modKey } from '#lib/util.ts';
 
   // The mail area's own width (Kern's sidebar and panels take the rest).
   let width = $state(typeof innerWidth === 'number' ? innerWidth : 1200);
   const wide = $derived(width >= 860);
+  // The rounded, inset panel needs a little room; phones get the full width.
+  const inset = $derived(width >= 600);
   const reading = $derived(width >= READING_MIN && prefs.readingPane);
   const showList = $derived(route.page === 'mail' && (reading ? true : !route.threadId));
   const showThread = $derived(route.page === 'mail' && !!route.threadId);
@@ -240,7 +246,20 @@
   const workerBad = $derived(['offline', 'error', 'unconfigured'].includes(info.worker?.state));
 </script>
 
-<div class="shell" class:wide class:reading bind:clientWidth={width}>
+<div class="shell" class:wide class:inset class:reading bind:clientWidth={width}>
+  <!-- The top bar: one wide search field over the mail, help and settings on the right. -->
+  <header class="topbar">
+    {#if kernPrefs.tabs.length <= 1}<TabCorner location={false} plus={false} />{/if}
+    <button class="searchpill" onclick={(e) => { searchFromBox(e); openMailSearch(route.view === 'search' ? route.q : ''); }}>
+      <Icon name="search" size={16} />
+      <span class="ph truncate">{route.view === 'search' && route.q ? route.q : 'Search mail'}</span>
+      <kbd class="kbd">{modKey} K</kbd>
+    </button>
+    <span class="grow"></span>
+    <button class="icon-btn help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onclick={() => (ui.dialog = { type: 'help' })}><Icon name="help" size={17} /></button>
+    <a class="icon-btn" href="/settings?s=mail" title="Mail settings" aria-label="Mail settings"><Icon name="settings" size={17} /></a>
+  </header>
+  <div class="panel">
   <div class="main">
     {#if route.page === 'mail'}
       <div class="panes">
@@ -275,6 +294,7 @@
       <AiChat />
     {/if}
   </div>
+  </div>
   <!-- Connection trouble floats over the bottom instead of pushing the list down. -->
   {#if !net.online || !net.live || workerBad}
     <div class="status-pill" role="status">
@@ -293,7 +313,8 @@
   {/if}
 </div>
 
-{#if !wide && route.page === 'mail' && !route.threadId && !ui.composers.some((c) => !c.minimized)}
+<!-- The floating Compose button, when the sidebar's own isn't on screen (phones, or the sidebar hidden). -->
+{#if (!inset || !kernPrefs.sidebarOpen) && route.page === 'mail' && !route.threadId && !ui.composers.some((c) => !c.minimized)}
   <button class="fab" aria-label="Compose" onclick={() => openCompose()}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" /></svg></button>
 {/if}
 <div class="composers">
@@ -306,12 +327,43 @@
 <AttachmentViewer />
 
 <style>
+  /* The mail sits on the sidebar's color, in one rounded panel under the search bar. */
   .shell {
     height: 100%;
     display: flex;
+    flex-direction: column;
     position: relative;
     overflow: hidden; /* the folder drawer slides in from here, not over Kern's sidebar */
+    background: var(--bg-side);
   }
+  .topbar {
+    flex: none; display: flex; align-items: center; gap: 4px;
+    height: 56px; padding: 0 12px 0 10px;
+  }
+  .topbar :global(.corner) { margin-right: 4px; }
+  .searchpill {
+    flex: 0 1 720px; min-width: 0; display: flex; align-items: center; gap: 10px;
+    height: 40px; padding: 0 10px 0 16px; border-radius: 999px; cursor: text; text-align: left;
+    background: var(--pane-sunken); color: var(--text-3); border: 1px solid transparent;
+    transition: background .12s, border-color .12s, box-shadow .12s;
+  }
+  .searchpill:hover { color: var(--text-2); background: var(--pane); border-color: var(--line); box-shadow: var(--shadow-sm); }
+  .searchpill .ph { flex: 1; font-size: 14px; }
+  .searchpill .kbd { background: transparent; }
+  .grow { flex: 1; }
+  .topbar .icon-btn { width: 36px; height: 36px; border-radius: 999px; color: var(--text-2); }
+  .topbar a.icon-btn { display: inline-grid; place-items: center; }
+  .topbar .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
+  .panel {
+    flex: 1; min-height: 0; display: flex;
+    margin: 0 10px 10px 10px; border-radius: var(--pane-radius); overflow: hidden;
+    background: var(--pane); border: 1px solid var(--pane-border);
+  }
+  /* Phones and narrow windows: the panel fills the width, as before. */
+  .shell:not(.inset) .topbar { height: 52px; padding: 0 8px; }
+  .shell:not(.inset) .panel { margin: 0; border-radius: 0; border-width: 1px 0 0; }
+  /* No keyboard to speak of on a phone. */
+  .shell:not(.inset) .searchpill .kbd, .shell:not(.inset) .help { display: none; }
   .main {
     flex: 1;
     min-width: 0;
@@ -329,6 +381,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
+    container: mail-list / inline-size;
   }
   .reading .list-pane {
     flex: 0 0 var(--list-w);
@@ -350,6 +403,7 @@
   .status-pill a { color: var(--accent); }
   .spinner.tiny { width: 12px; height: 12px; border-width: 1.5px; }
   .thread-pane.empty {
+    background: var(--pane);
     display: grid;
     place-items: center;
   }
@@ -377,7 +431,7 @@
     bottom: max(18px, env(safe-area-inset-bottom));
     width: 56px;
     height: 56px;
-    border-radius: var(--radius-lg);
+    border-radius: 18px;
     border: var(--cta-border);
     background: var(--cta-bg);
     color: var(--cta-text);

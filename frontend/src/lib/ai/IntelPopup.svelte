@@ -300,7 +300,7 @@
 	.grow { flex: 1; }
 	.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }
 	textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.5; padding: 3px 0; max-height: 160px; }
-	.send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #17130c; }
+	.send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: var(--on-accent); }
 	.send:disabled { opacity: 0.35; cursor: default; }
 	.foot { flex: none; margin: 6px 12px 8px; font-size: 11px; text-align: center; }
 	@media (max-width: 560px) {

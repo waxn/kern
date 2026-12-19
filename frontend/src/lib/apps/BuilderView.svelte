@@ -799,7 +799,7 @@
 	textarea { display: block; width: 100%; box-sizing: border-box; border: 0; outline: 0; resize: none; background: none; font: inherit; font-size: 14px; line-height: 1.5; padding: 2px 0; min-height: 26px; max-height: 200px; overflow-y: auto; color: var(--text); }
 	.row { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 	.hint { font-size: 11.5px; color: var(--text-3); }
-	.send { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #17130c; }
+	.send { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); }
 	.send:disabled { opacity: 0.35; cursor: default; }
 	.stop { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: 15px; border: 1px solid var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); font-weight: 550; font-size: 13px; }
 	.stop:hover { background: color-mix(in srgb, var(--danger) 22%, transparent); }
