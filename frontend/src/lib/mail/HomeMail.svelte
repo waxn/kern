@@ -8,6 +8,8 @@
 
   onMount(() => watchMailToday());
   const d = $derived(mailToday.data);
+  // Newest first, one row per conversation (a busy thread sends several of the latest messages).
+  const threads = $derived((d?.latest ?? []).filter((m, i, all) => all.findIndex((x) => x.threadId === m.threadId) === i));
 
   function go(e, href) {
     e.preventDefault();
@@ -27,9 +29,9 @@
       <div class="section-title">Mail · {d.unread ? `${d.unread} unread` : 'all read'}</div>
       <a class="more" href="/mail/inbox" onclick={(e) => go(e, '/mail/inbox')}>Open inbox →</a>
     </div>
-    {#if d.latest.length}
+    {#if threads.length}
       <div class="list">
-        {#each d.latest as m (m.threadId)}
+        {#each threads as m (m.threadId)}
           <a class="row" href="/mail/inbox/t/{m.threadId}" onclick={(e) => go(e, `/mail/inbox/t/${m.threadId}`)}>
             <span class="ico"><Mail size={14} strokeWidth={1.75} /></span>
             <span class="who truncate">{m.from}</span>
