@@ -103,7 +103,7 @@
 		{:else if app && v}
 			{@const AccessIcon = ACCESS_ICON[app.access]}
 			<header>
-				<span class="tile">{app.icon || '◇'}</span>
+				<span class="tile" style={app.color ? `--app: var(--c-${app.color})` : ''}>{app.icon || '◇'}</span>
 				<div class="title">
 					<div class="nm">
 						<h1>{app.name}</h1>
@@ -199,11 +199,12 @@
 </div>
 
 <style>
-	.wide { max-width: 1180px; padding-top: 20px; }
+	.wide { max-width: 1180px; }
+	a.btn { text-decoration: none; }
 	.back { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); text-decoration: none; font-size: 12.5px; margin-bottom: 12px; }
 	.back:hover { color: var(--text); }
 	header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-	.tile { flex: none; width: 48px; height: 48px; border-radius: 13px; display: grid; place-items: center; font-size: 26px; background: var(--surface-2); }
+	.tile { flex: none; width: 48px; height: 48px; border-radius: 13px; display: grid; place-items: center; font-size: 26px; background: color-mix(in srgb, var(--app, var(--part-apps)) 16%, var(--surface-2)); }
 	.title { flex: 1; min-width: 240px; }
 	.nm { display: flex; align-items: center; gap: 12px; }
 	.nm h1 { margin: 0; }
@@ -221,8 +222,8 @@
 	.state.bad i { background: var(--danger); }
 	@keyframes pulse { 50% { opacity: 0.35; } }
 	.actions { display: flex; gap: 6px; align-items: center; }
-	.banner { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--text-2); }
-	.banner.bad { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
+	.banner { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--c-yellow) 10%, var(--surface)); font-size: 13px; color: var(--text-2); }
+	.banner.bad { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
 	.banner :global(svg) { flex: none; margin-top: 2px; color: var(--danger); }
 	.banner b { color: var(--text); }
 	.banner code { font: 12px var(--font-mono); }

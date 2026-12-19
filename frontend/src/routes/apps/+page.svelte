@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { appUrl } from '#lib/state/surface.ts';
-	import { ArrowUpRight, Cpu, Lock, Globe, Users, MemoryStick, Play, Plus, Search, Square, TriangleAlert } from '@lucide/svelte';
+	import { ArrowUpRight, Cpu, GitCommitHorizontal, Lock, Globe, Users, MemoryStick, Play, Plus, Search, Square, TriangleAlert } from '@lucide/svelte';
+	import PartMark from '#lib/components/PartMark.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.ts';
@@ -10,7 +11,7 @@
 	import { session } from '#lib/state/session.svelte.ts';
 	import { open } from '#lib/state/tabs.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
-	import { fileSize } from '#lib/util.ts';
+	import { fileSize, relTime } from '#lib/util.ts';
 
 	let apps = $state<App[]>([]);
 	let worker = $state(true);
@@ -39,8 +40,34 @@
 		return () => clearInterval(t);
 	});
 
-	let shown = $derived(q ? apps.filter((a) => (a.name + ' ' + a.slug + ' ' + a.description).toLowerCase().includes(q.toLowerCase())) : apps);
-	let running = $derived(apps.filter((a) => a.state === 'running').length);
+	// Status first (as hosting dashboards do): a count per state that doubles as a filter.
+	type Filter = 'all' | 'ok' | 'bad' | 'off';
+	let filter = $state<Filter>('all');
+	// While the apps service is down the banner says so once; each row keeps its last known state, greyed.
+	const LAST: Record<string, string> = { running: 'Was running', stopped: 'Stopped', failed: 'Failed', crashed: 'Crashed', building: 'Was building', starting: 'Was starting' };
+	function rowView(a: App) {
+		if (worker) return view(a, true);
+		return { label: 'Offline', tone: 'off' as const, detail: LAST[a.state] ?? 'Not deployed' };
+	}
+	const tone = (a: App) => rowView(a).tone;
+	let counts = $derived({
+		all: apps.length,
+		ok: apps.filter((a) => tone(a) === 'ok' || tone(a) === 'busy').length,
+		bad: apps.filter((a) => tone(a) === 'bad').length,
+		off: apps.filter((a) => tone(a) === 'off').length
+	});
+	const FILTERS: [Filter, string][] = [['all', 'All'], ['ok', 'Running'], ['bad', 'Needs attention'], ['off', 'Stopped']];
+	$effect(() => {
+		if (filter !== 'all' && !counts[filter]) filter = 'all';
+	});
+	let shown = $derived(
+		apps.filter((a) => {
+			const t = tone(a);
+			if (filter === 'ok' && t !== 'ok' && t !== 'busy') return false;
+			if (filter !== 'all' && filter !== 'ok' && t !== filter) return false;
+			return !q || (a.name + ' ' + a.slug + ' ' + a.description).toLowerCase().includes(q.toLowerCase());
+		})
+	);
 
 	async function toggle(a: App, e: MouseEvent) {
 		e.stopPropagation();
@@ -64,22 +91,22 @@
 
 <div class="page-scroll">
 	<div class="page wide">
-		<div class="titlebar">
-			<h1>Apps</h1>
-			{#if apps.length}<span class="faint">{apps.length} app{apps.length === 1 ? '' : 's'} · {running} running</span>{/if}
-			<span class="grow"></span>
+		<header class="titlebar">
+			<PartMark part="apps" size={36} />
+			<div class="tt"><h1>Apps</h1><p>Small programs that run on this server, each at its own address.</p></div>
 			{#if session.site?.apps}
-				<button class="btn" onclick={() => (dialog = { start: 'ai' })}><Sparkle size={14} />Build with AI</button>
-				<button class="btn primary" onclick={() => (dialog = { start: null })}><Plus size={14} />New app</button>
+				<div class="topacts">
+					<button class="btn" onclick={() => (dialog = { start: 'ai' })}><Sparkle size={14} />Build with AI</button>
+					<button class="btn primary" onclick={() => (dialog = { start: null })}><Plus size={15} />New app</button>
+				</div>
 			{/if}
-		</div>
-		<p class="lede">Small programs that run on this server in the background, each at its own address, with no Kern around them.</p>
+		</header>
 
 		{#if !session.site?.apps}
 			<div class="empty"><b>Apps are turned off for your account</b>An administrator can turn them on in Settings → Server.</div>
 		{:else}
 			{#if loaded && !worker}
-				<div class="banner bad">
+				<div class="banner bad" role="alert">
 					<TriangleAlert size={16} />
 					<div><b>The apps service is not running.</b> Apps can be set up, but nothing starts until it runs: <code>docker compose up -d apps</code>.</div>
 				</div>
@@ -90,53 +117,72 @@
 				</div>
 			{/if}
 
-			{#if apps.length > 6}
-				<div class="search"><Search size={14} class="faint" /><input bind:value={q} placeholder="Filter apps…" /></div>
+			{#if apps.length}
+				<div class="toolbar">
+					<div class="filters" role="tablist" aria-label="Show apps">
+						{#each FILTERS as [f, label] (f)}
+							{#if f === 'all' || counts[f]}
+								<button role="tab" aria-selected={filter === f} class:on={filter === f} class="f-{f}" onclick={() => (filter = f)}>
+									{#if f !== 'all'}<i class="dot {f}" aria-hidden="true"></i>{/if}{label}<span class="n">{counts[f]}</span>
+								</button>
+							{/if}
+						{/each}
+					</div>
+					<span class="grow"></span>
+					{#if apps.length > 3}
+						<label class="search"><Search size={15} /><input bind:value={q} placeholder="Filter apps" aria-label="Filter apps" /></label>
+					{/if}
+				</div>
 			{/if}
 
 			{#if shown.length}
-				<div class="grid">
+				<div class="list" role="list">
 					{#each shown as a (a.id)}
-						{@const v = view(a, worker)}
+						{@const v = rowView(a)}
 						{@const AccessIcon = ACCESS_ICON[a.access]}
-						<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-						<div class="card" onclick={(e) => open(`/apps/${a.slug}`, e)}>
-							<div class="top">
-								<span class="tile">{a.icon || '◇'}</span>
-								<div class="nm">
-									<a href="/apps/{a.slug}" onclick={(e) => { e.preventDefault(); e.stopPropagation(); open(`/apps/${a.slug}`, e); }}>{a.name}</a>
-									<a class="path" href={appUrl(a.path)} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()} title="Open {a.path} in a new tab">
-										{a.path}<ArrowUpRight size={12} />
-									</a>
-								</div>
-								<span class="state {v.tone}" title={v.detail}><i></i>{v.label}</span>
+						{@const dep = a.latest ?? a.live}
+						<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events (the name link is the keyboard way in) -->
+						<div class="row" role="listitem" onclick={(e) => open(`/apps/${a.slug}`, e)}>
+							<span class="tile" style={a.color ? `--app: var(--c-${a.color})` : ''}>{a.icon || '◇'}</span>
+							<div class="who">
+								<a class="name" href="/apps/{a.slug}" onclick={(e) => { e.preventDefault(); e.stopPropagation(); open(`/apps/${a.slug}`, e); }}>{a.name}</a>
+								<span class="desc truncate">{a.description || a.path}</span>
 							</div>
-							{#if a.description}<p class="d">{a.description}</p>{/if}
-							<div class="meta">
-								<span title="Who can open it"><AccessIcon size={12} />{a.access === 'private' ? 'Only you' : a.access === 'users' ? 'Signed-in users' : 'Public'}</span>
-								{#if a.runtime}<span>{RUNTIME_LABEL[a.runtime] ?? a.runtime}</span>{/if}
+							<div class="status {v.tone}" title={v.detail || v.label}>
+								<span class="lbl"><i aria-hidden="true"></i>{v.label}</span>
+								<small class="truncate">{#if v.tone === 'ok' && a.metrics?.running && a.metrics.pid}up {uptime(a.metrics.uptime)}{:else if v.detail}{v.detail}{:else if a.state_at}{relTime(a.state_at)}{/if}</small>
+							</div>
+							<div class="deploy">
+								{#if dep}
+									<span class="dl" title={dep.subject}><GitCommitHorizontal size={13} /><span class="truncate">{dep.short || `#${dep.number}`} · {dep.subject || 'Deploy #' + dep.number}</span></span>
+									<small class="truncate">{relTime(dep.finished ?? dep.created)}{dep.who ? ` · ${dep.who}` : ''}</small>
+								{:else}<small>Never deployed</small>{/if}
+							</div>
+							<div class="res">
 								{#if a.metrics?.running && a.metrics.pid}
 									<span title="CPU"><Cpu size={12} />{a.metrics.cpu.toFixed(0)}%</span>
 									<span title="Memory"><MemoryStick size={12} />{fileSize(a.metrics.rss)}</span>
-									<span title="Up for">up {uptime(a.metrics.uptime)}</span>
 								{/if}
-								<span class="grow"></span>
-								<button class="icon-btn" title={a.enabled ? 'Stop' : 'Start'} onclick={(e) => toggle(a, e)}>
-									{#if a.enabled}<Square size={13} />{:else}<Play size={13} />{/if}
+								<span title="Who can open it"><AccessIcon size={12} />{a.access === 'private' ? 'Only you' : a.access === 'users' ? 'Signed in' : 'Public'}</span>
+							</div>
+							<div class="acts">
+								<a class="icon-btn" href={appUrl(a.path)} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()} title="Open {a.path} in a new tab" aria-label="Open {a.name}"><ArrowUpRight size={16} /></a>
+								<button class="icon-btn" title={a.enabled ? 'Stop' : 'Start'} aria-label="{a.enabled ? 'Stop' : 'Start'} {a.name}" onclick={(e) => toggle(a, e)}>
+									{#if a.enabled}<Square size={14} />{:else}<Play size={14} />{/if}
 								</button>
 							</div>
 						</div>
 					{/each}
 				</div>
-			{:else if loaded && q}
+			{:else if loaded && (q || filter !== 'all')}
 				<div class="empty"><b>No apps match</b>Try another filter.</div>
 			{:else if loaded}
 				<div class="start">
 					<button class="hero" onclick={() => (dialog = { start: 'ai' })}>
-						<span class="hi"><Sparkle size={22} /></span>
+						<span class="hi"><Sparkle size={24} /></span>
 						<span><b>Describe an app and let AI build it</b><span>“Log the weights of my chickens every week, with a chart for each.” It writes the code, deploys it and checks it works.</span></span>
 					</button>
-					<p class="section-title">Or start from a template</p>
+					<h2 class="section-title">Or start from a template</h2>
 					<div class="tpls">
 						{#each starters as s (s.key)}
 							<button class="tpl" onclick={() => (dialog = { start: 'template', template: s.key })}>
@@ -156,50 +202,75 @@
 {/if}
 
 <style>
-	.wide { max-width: 1040px; }
-	.titlebar { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+	.wide { max-width: 1120px; }
 	.grow { flex: 1; }
-	.banner { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; margin-bottom: 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: 13px; }
-	.banner :global(svg) { flex: none; margin-top: 2px; color: var(--c-yellow); }
+	.titlebar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+	.tt { flex: 1 1 240px; min-width: 0; }
+	.topacts { display: flex; gap: 8px; flex: none; }
+	.tt h1 { margin: 0; line-height: 1.15; }
+	.tt p { margin: 2px 0 0; font-size: 13.5px; color: var(--text-2); }
+	.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; margin-bottom: 16px; border-radius: 12px; background: color-mix(in srgb, var(--c-yellow) 10%, var(--surface)); color: var(--text-2); font-size: 13px; }
+	.banner :global(svg) { flex: none; margin-top: 1px; color: var(--c-yellow); }
 	.banner b { color: var(--text); font-weight: 600; }
-	.banner.bad { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+	.banner.bad { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
 	.banner.bad :global(svg) { color: var(--danger); }
 	.banner code { font: 12px var(--font-mono); }
-	.search { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; margin-bottom: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); }
-	.search input { flex: 1; border: 0; outline: 0; background: none; }
-	.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
-	.card { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; transition: border-color 0.12s, transform 0.12s var(--ease); }
-	.card:hover { border-color: var(--border-strong); }
-	.top { display: flex; align-items: center; gap: 10px; min-width: 0; }
-	.tile { flex: none; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; font-size: 20px; background: var(--surface-2); }
-	.nm { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-	.nm > a:first-child { font-size: 14.5px; font-weight: 600; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.nm > a:first-child:hover { color: var(--accent); }
-	.path { display: inline-flex; align-items: center; gap: 2px; width: fit-content; font: 12px var(--font-mono); color: var(--text-3); text-decoration: none; }
-	.path:hover { color: var(--accent); }
-	.state { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
-	.state i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
-	.state.ok i { background: var(--c-green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-green) 22%, transparent); }
-	.state.busy i { background: var(--c-yellow); animation: pulse 1.2s ease-in-out infinite; }
-	.state.bad { color: var(--danger); }
-	.state.bad i { background: var(--danger); }
+
+	.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+	.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+	.filters button { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
+	.filters button:hover { color: var(--text); background: var(--hover); }
+	.filters button.on { color: var(--text); background: var(--active); border-color: transparent; font-weight: 500; }
+	.filters .n { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+	.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+	.dot.ok { background: var(--c-green); }
+	.dot.bad { background: var(--danger); }
+	.search { display: flex; align-items: center; gap: 8px; width: min(260px, 100%); height: 34px; padding: 0 12px; border-radius: 999px; background: var(--pane-sunken, var(--surface-2)); color: var(--text-3); }
+	.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 13.5px; }
+
+	/* One row per app: identity, then status, last deploy, resources and actions, as hosting dashboards
+	   list projects. Columns drop out as the pane narrows (container queries). */
+	.list { container-type: inline-size; border-radius: 16px; background: var(--surface); border: 1px solid var(--pane-border, var(--border)); overflow: hidden; }
+	.row { display: grid; grid-template-columns: 40px minmax(140px, 1.3fr) minmax(110px, 0.9fr) minmax(130px, 1.1fr) minmax(90px, auto) auto; align-items: center; gap: 16px; padding: 12px 14px 12px 16px; cursor: pointer; }
+	.row + .row { border-top: 1px solid var(--border); }
+	.row:hover { background: var(--hover); }
+	.tile { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; font-size: 21px; background: color-mix(in srgb, var(--app, var(--part-apps)) 16%, var(--surface-2)); }
+	.who { display: flex; flex-direction: column; min-width: 0; }
+	.name { font-size: 14.5px; font-weight: 600; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.name:hover { text-decoration: underline; }
+	.desc { font-size: 12.5px; color: var(--text-2); }
+	.status, .deploy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+	.lbl { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: var(--text); }
+	.status i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
+	.status.ok i { background: var(--c-green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-green) 22%, transparent); }
+	.status.busy i { background: var(--c-yellow); animation: pulse 1.2s ease-in-out infinite; }
+	.status.bad .lbl { color: var(--danger); }
+	.status.bad i { background: var(--danger); }
+	.status.off .lbl { color: var(--text-2); }
+	small { font-size: 12px; color: var(--text-3); }
+	.dl { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text-2); min-width: 0; }
+	.dl > :global(svg) { flex: none; color: var(--text-3); }
+	.res { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 10px; font-size: 12px; color: var(--text-3); }
+	.res span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+	.acts { display: flex; gap: 2px; }
+	.acts .icon-btn { width: 32px; height: 32px; border-radius: 50%; }
 	@keyframes pulse { 50% { opacity: 0.35; } }
-	.d { margin: 0; font-size: 13px; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-	.meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--text-3); margin-top: auto; }
-	.meta span { display: inline-flex; align-items: center; gap: 4px; }
-	.meta .icon-btn { margin: -4px -6px -4px 0; }
+	@container (max-width: 820px) { .row { grid-template-columns: 40px minmax(0, 1.3fr) minmax(100px, 0.9fr) minmax(0, 1.1fr) auto; } .res { display: none; } }
+	@container (max-width: 600px) { .row { grid-template-columns: 40px minmax(0, 1.4fr) minmax(100px, 1fr) auto; } .deploy { display: none; } }
+	@container (max-width: 480px) { .row { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; } .status { grid-column: 2; grid-row: 2; flex-direction: row; gap: 8px; } .who { grid-row: 1; } .acts { grid-column: 3; grid-row: 1 / 3; } .status small { display: none; } }
+
 	.start { display: flex; flex-direction: column; }
-	.hero { display: flex; gap: 14px; align-items: center; text-align: left; padding: 18px 20px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border)); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, var(--surface)), var(--surface)); color: var(--text-2); font-size: 13px; transition: border-color 0.15s; }
-	.hero:hover { border-color: var(--accent); }
-	.hero b { display: block; font-size: 15px; color: var(--text); font-weight: 600; margin-bottom: 2px; }
-	.hi { flex: none; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+	.hero { display: flex; gap: 16px; align-items: center; text-align: left; padding: 20px 22px; border-radius: 18px; background: color-mix(in srgb, var(--part-apps) 10%, var(--surface)); color: var(--text-2); font-size: 13.5px; line-height: 1.45; transition: background 0.15s; }
+	.hero:hover { background: color-mix(in srgb, var(--part-apps) 15%, var(--surface)); }
+	.hero b { display: block; font-size: 16px; color: var(--text); font-weight: 600; margin-bottom: 3px; }
+	.hi { flex: none; width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; color: var(--part-apps); background: color-mix(in srgb, var(--part-apps) 16%, transparent); }
+	.start .section-title { margin: 26px 0 10px; }
 	.tpls { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
-	.tpl { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 12.5px; color: var(--text-2); line-height: 1.4; }
-	.tpl:hover { border-color: var(--border-strong); background: var(--surface-2); }
+	.tpl { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--pane-border, var(--border)); font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+	.tpl:hover { background: var(--surface-2); }
 	.tpl b { font-size: 14px; color: var(--text); font-weight: 600; }
-	.tpl .emoji { font-size: 22px; margin-bottom: 4px; }
-	.hint { margin: 16px 0 0; font-size: 12.5px; }
+	.tpl .emoji { font-size: 24px; margin-bottom: 6px; }
+	.hint { margin: 18px 0 0; font-size: 12.5px; }
 	.hint a { color: var(--accent); }
-	@media (prefers-reduced-motion: reduce) { .state.busy i { animation: none; } }
-	@media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+	@media (prefers-reduced-motion: reduce) { .status.busy i { animation: none; } }
 </style>
