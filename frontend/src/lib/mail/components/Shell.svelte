@@ -26,6 +26,7 @@
   import Icon from './Icon.svelte';
   import TabCorner from '#lib/components/TabCorner.svelte';
   import { prefs as kernPrefs } from '#lib/state/prefs.svelte.ts';
+  import { ui as kernUi } from '#lib/state/ui.svelte.ts';
   import { searchFromBox } from '#lib/state/searchOrigin.ts';
   import { modKey } from '#lib/util.ts';
 
@@ -34,6 +35,9 @@
   const wide = $derived(width >= 860);
   // The rounded, inset panel needs a little room; phones get the full width.
   const inset = $derived(width >= 600);
+  // Kern's sidebar (with its Compose button) is on screen: not a phone drawer, not hidden.
+  let windowWidth = $state(typeof innerWidth === 'number' ? innerWidth : 1200);
+  const sideShown = $derived(windowWidth > 760 && kernPrefs.sidebarOpen && !kernUi.focusMode);
   const reading = $derived(width >= READING_MIN && prefs.readingPane);
   const showList = $derived(route.page === 'mail' && (reading ? true : !route.threadId));
   const showThread = $derived(route.page === 'mail' && !!route.threadId);
@@ -314,7 +318,8 @@
 </div>
 
 <!-- The floating Compose button, when the sidebar's own isn't on screen (phones, or the sidebar hidden). -->
-{#if (!inset || !kernPrefs.sidebarOpen) && route.page === 'mail' && !route.threadId && !ui.composers.some((c) => !c.minimized)}
+<svelte:window bind:innerWidth={windowWidth} />
+{#if !sideShown && route.page === 'mail' && !route.threadId && !ui.composers.some((c) => !c.minimized)}
   <button class="fab" aria-label="Compose" onclick={() => openCompose()}><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" /></svg></button>
 {/if}
 <div class="composers">

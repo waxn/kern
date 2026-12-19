@@ -685,7 +685,7 @@
   .unread .subject { color: var(--text); font-weight: 600; }
   .otp {
     pointer-events: auto; position: relative; z-index: 1; flex: none; display: inline-flex; align-items: center; gap: 4px;
-    margin: -2px 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg);
+    margin: -2px 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--pane);
     color: var(--text); font: 600 12px var(--mono); letter-spacing: .06em; cursor: pointer;
   }
   .otp:hover { border-color: var(--accent); color: var(--accent-ink); }

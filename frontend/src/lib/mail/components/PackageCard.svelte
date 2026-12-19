@@ -70,7 +70,7 @@
   .pkg {
     --tone: var(--accent-ink);
     position: relative;
-    background: var(--bg);
+    background: var(--pane);
     border: 1px solid var(--line);
     border-radius: var(--radius-lg, 12px);
     padding: 14px 16px 12px;

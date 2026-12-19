@@ -132,6 +132,8 @@
 	.mail-app .composers, .mail-app .fab, .mail-app .reply-bar, .mail-app .scrim, .mail-app .menu-wrap,
 	.mail-app .icon-btn, .mail-app .images-bar, .mail-app .dots, .mail-app .nudge, .mail-app .snoozed { display: none !important; }
 	.mail-app .scroll { overflow: visible !important; }
+	.mail-app .shell { background: #fff !important; }
+	.mail-app .panel { margin: 0 !important; border: 0 !important; border-radius: 0 !important; overflow: visible !important; }
 	.mail-app .thread { max-width: none !important; padding: 0 !important; }
 	.mail-app .card { box-shadow: none !important; break-inside: avoid; border-color: #ccc !important; }
 }

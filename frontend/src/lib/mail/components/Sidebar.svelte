@@ -104,11 +104,12 @@
   <button class="scrim" aria-label="Close menu" onclick={close}></button>
 {/if}
 
-{#snippet head(key, label, add)}
+{#snippet head(key, label, add, count = 0)}
   {@const shut = key === 'more' ? !moreOpen : folded[key]}
   <div class="section">
     <button class="fold" aria-expanded={!shut} onclick={() => fold(key)}>
       <span class="chev" class:shut><Icon name="chevronDown" size={13} /></span><span class="ledger">{label}</span>
+      {#if shut && count}<span class="count num" title="Packages on the way">{count}</span>{/if}
     </button>
     {#if add}<button class="icon-btn small" title={add.title} aria-label={add.title} onclick={add.run}><Icon name="plus" size={14} /></button>{/if}
   </div>
@@ -155,7 +156,7 @@
       {/if}
     </ul>
 
-    {@render head('more', 'More', null)}
+    {@render head('more', 'More', null, parcels.active.length)}
     {#if moreOpen}
     <ul>
       <li>
@@ -327,6 +328,7 @@
   .fold:hover .ledger { color: var(--text-2); }
   .chev { display: grid; place-items: center; color: var(--text-3); transition: transform .15s var(--ease); }
   .chev.shut { transform: rotate(-90deg); }
+  .fold .count { margin-left: 6px; }
   .none { padding: 3px 14px 6px 22px; font-size: 12.5px; color: var(--text-3); font-style: italic; }
   .foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px 14px; border-top: 1px solid var(--line); }
   .account { flex: 1; min-width: 0; }
