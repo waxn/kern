@@ -1662,7 +1662,7 @@ class FullBackupTests(TransactionTestCase):
         self.assertIn("git/proj.git/HEAD", names)
         self.assertFalse([n for n in names if n.startswith("media/web/")])
         self.assertEqual(plain["contents"], {"database": True, "files": True, "git": True, "downloads": False,
-                                             "account": True, "server_settings": True})
+                                             "account": True, "server_settings": True, "apps": True})
         # The owner's account and the server settings travel with the backup, for a restore at setup.
         acct = backup.read_account(backup.BACKUP_DIR / plain["name"])
         self.assertEqual(acct["username"], "tester")
@@ -1702,6 +1702,45 @@ class FullBackupTests(TransactionTestCase):
         st = self.c.get("/api/storage").json()
         self.assertGreater(st["git_bytes"], 0)
         self.assertEqual(st["downloads_bytes"], len(b"fake mp4"))
+
+    def test_apps_and_their_data_are_in_the_backup(self):
+        """One download holds the owner's apps too: settings and data folder, never what a link points at."""
+        import json
+        import os
+        import zipfile
+        from django.contrib.auth.models import User
+        from kernapps import core
+        from kernapps.models import App
+        from notes import backup
+        with override_settings(KERN_APPS_DIR=str(self.tmp / "apps")):
+            me = User.objects.get(username="tester")
+            mine = App.objects.create(owner=me.id, slug="hens", name="Hen weights", secret="s1", hook_secret="h1",
+                                      env_enc="sealed", access="public")
+            other = App.objects.create(owner=me.id + 1000, slug="theirs", name="Not mine", secret="s2", hook_secret="h2")
+            data = core.data_dir(mine.id)
+            (data / "db").mkdir(parents=True)
+            (data / "db" / "weights.sqlite3").write_bytes(b"SQLite format 3\x00 hens")
+            secret = self.tmp / "kern-secret.txt"
+            secret.write_text("Kern's own file")
+            os.symlink(secret, data / "leak")  # the app planted a link to one of Kern's files
+            core.data_dir(other.id).mkdir(parents=True)
+            (core.data_dir(other.id) / "x").write_text("someone else's")
+
+            b = self.c.post("/api/backups").json()
+            z = zipfile.ZipFile(backup.BACKUP_DIR / b["name"])
+            names = set(z.namelist())
+            self.assertTrue(b["contents"]["apps"])
+            self.assertEqual(z.read("apps/hens/data/db/weights.sqlite3"), b"SQLite format 3\x00 hens")
+            self.assertNotIn("apps/hens/data/leak", names)
+            self.assertFalse([n for n in names if n.startswith("apps/theirs/")])
+            app = json.loads(z.read("apps/hens/app.json"))
+            self.assertEqual((app["name"], app["access"], app["env_enc"]), ("Hen weights", "public", "sealed"))
+            self.assertNotIn("secret", app)
+            self.assertNotIn("hook_secret", app)
+            self.assertEqual(json.loads(z.read("manifest.json"))["counts"]["apps"], 1)
+            # A restore leaves the apps as they are (their settings and data wait in the zip).
+            self.assertEqual(self.c.post(f"/api/backups/{b['name']}/restore").status_code, 200)
+            self.assertTrue((data / "db" / "weights.sqlite3").is_file())
 
     def test_older_backup_keeps_current_repositories(self):
         import json

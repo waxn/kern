@@ -5,8 +5,10 @@ bookmarks with their saved pages, the AI key), uploaded files and their versions
 repositories. Downloaded videos are optional ("backup_downloads" in the "data" setting), since
 they are large and can be downloaded again. account.json holds the account the backup belongs
 to (username, email, password hash) and, for administrators, the server settings, so a new
-server can be set up straight from a backup. Not included: the backups themselves and the
-secret key (a new one is made when missing).
+server can be set up straight from a backup. apps/<slug>/ holds each of the owner's apps: its
+settings (app.json) and its own data folder (data/), so one download has everything. Not included:
+the backups themselves and the secret key (a new one is made when missing), so settings Kern keeps
+encrypted (mail and AI keys, an app's environment) only open again on the server that made the backup.
 """
 import datetime as dt
 import json
@@ -183,11 +185,12 @@ def _create(kind: str, downloads: bool | None) -> dict:
             "app": "kern", "format": 2, "created_at": timezone.now().isoformat(), "kind": kind,
             "migration": _latest_migration(),
             "contents": {"database": True, "files": True, "git": True, "downloads": bool(downloads),
-                         "account": account is not None, "server_settings": bool(account and "site" in account)},
+                         "account": account is not None, "server_settings": bool(account and "site" in account),
+                         "apps": True},
             "owner": account["username"] if account else None,
             "counts": {"documents": Document.objects.count(), "cards": Card.objects.count(),
                        "files": Attachment.objects.count(), "bookmarks": WebArchive.objects.count(),
-                       "repositories": len(repos)},
+                       "repositories": len(repos), "apps": len(_owned_apps())},
         }
         partial = str(path) + ".part"
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as z:
@@ -211,6 +214,7 @@ def _create(kind: str, downloads: bool | None) -> dict:
             for full, rel in _walk(base_dir()):
                 if not os.path.basename(rel).startswith(".upload-"):  # an upload in progress
                     z.write(full, f"{RELEASES}/{rel}", compress_type=zipfile.ZIP_STORED)
+            _write_apps(z)
             if account is not None:
                 z.writestr("account.json", json.dumps(account, indent=2))
             z.writestr("manifest.json", json.dumps(manifest, indent=2))
@@ -221,13 +225,58 @@ def _create(kind: str, downloads: bool | None) -> dict:
     return info(path)
 
 
+# An app's settings as they go into a backup. Left out: its id, owner and run state (they belong to the
+# server it runs on) and the two secrets Kern hands it, which a server makes anew.
+APP_FIELDS = ("slug", "name", "description", "icon", "color", "source", "repo", "git_url", "git_token_enc", "branch",
+              "subdir", "auto_deploy", "runtime", "build_cmd", "start_cmd", "health_path", "env_enc", "access",
+              "public_paths", "strip_prefix", "enabled")
+
+
+def _owned_apps() -> list:
+    uid = tenancy.current_uid()
+    if uid is None:
+        return []
+    from kernapps.models import App
+    return list(App.objects.filter(owner=uid).order_by("slug"))
+
+
+def _write_apps(z: zipfile.ZipFile) -> None:
+    """apps/<slug>/app.json and apps/<slug>/data/...: the owner's apps and the data each keeps.
+
+    SECURITY. The data folder belongs to the app, which can put links in it or swap a folder for one at
+    any moment, so it is read through kernapps.safefs (as the app's own data download is): links and
+    files of other users are skipped, never followed."""
+    from kernapps import dbexplore, safefs
+    for a in _owned_apps():
+        base = f"apps/{a.slug}/"
+        z.writestr(base + "app.json", json.dumps({f: getattr(a, f) for f in APP_FIELDS}, indent=2))
+        z.writestr(base + "data/", b"")
+        try:
+            entries = safefs.walk_data(a.id, open_files=True)
+            for rel, st, fd in entries:
+                if fd is None:
+                    z.writestr(base + "data/" + rel + "/", b"")
+                    continue
+                with open(fd, "rb", closefd=True) as fh, z.open(base + "data/" + rel, "w", force_zip64=True) as out:
+                    left = st.st_size  # what was there when it was opened; a file still growing is cut there
+                    while left > 0:
+                        chunk = fh.read(min(left, 1 << 20))
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        left -= len(chunk)
+        except dbexplore.DbError:
+            continue  # no data folder yet, or not a plain one: nothing of the app's to keep
+
+
 def contents_of(manifest: dict) -> dict:
     """What a backup holds. Backups from before format 2 had the database and all files (videos
     included, as they lived under media/) but no git repositories."""
     if manifest.get("format", 1) >= 2:
         return {"database": True, "files": True, "git": False, "downloads": False, "account": False,
-                "server_settings": False, **(manifest.get("contents") or {})}
-    return {"database": True, "files": True, "git": False, "downloads": True, "account": False, "server_settings": False}
+                "server_settings": False, "apps": False, **(manifest.get("contents") or {})}
+    return {"database": True, "files": True, "git": False, "downloads": True, "account": False, "server_settings": False,
+            "apps": False}
 
 
 def info(path) -> dict:

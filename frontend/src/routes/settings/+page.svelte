@@ -197,7 +197,7 @@
 	async function restore(name: string | null, file?: File) {
 		const ok = await ui.confirm({
 			title: 'Restore this backup?',
-			message: 'Everything in the workspace — pages, databases, cards, tasks, files, bookmarks, git repositories and settings — is replaced by the backup. A safety backup of the current state is made first. (Backups without videos keep the videos you have now; older backups without git repositories keep your current repositories.)',
+			message: 'Everything in the workspace — pages, databases, cards, tasks, files, bookmarks, git repositories and settings — is replaced by the backup. A safety backup of the current state is made first. (Backups without videos keep the videos you have now; older backups without git repositories keep your current repositories. Apps are not put back: their settings and data stay in the backup, under apps/.)',
 			confirmLabel: 'Restore backup', danger: true
 		});
 		if (!ok) return;
@@ -486,7 +486,7 @@
 					<input type="checkbox" bind:checked={data.auto_backup} onchange={saveData} /></div>
 				<div class="item"><div><b>Include downloaded videos</b><span>Videos saved from bookmarks{storage ? ` (${fileSize(storage.downloads_bytes)} now)` : ''}. They can be downloaded again, so they're left out unless this is on.</span></div>
 					<input type="checkbox" bind:checked={data.backup_downloads} onchange={saveData} /></div>
-				<div class="item full"><div><b>Back up now</b><span>Pages, databases, cards, tasks, files and their versions, bookmarks, git repositories and settings in one .zip.</span></div>
+				<div class="item full"><div><b>Back up now</b><span>Pages, databases, cards, tasks, files and their versions, bookmarks, git repositories, your mail settings, contacts and calendar, your apps with their data, and settings in one .zip.</span></div>
 					<div class="row">
 						<button class="btn primary" disabled={!!busy} onclick={backupNow}><HardDrive size={14} />{busy === 'backup' ? 'Backing up…' : 'Create backup'}</button>
 						<input type="file" hidden accept=".zip" bind:this={restoreInput} onchange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) restore(null, f); }} />
