@@ -7,6 +7,8 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { api, qs } from '#lib/api.ts';
 	import TabCorner from '#lib/components/TabCorner.svelte';
+	import AppSwitcher from '#lib/components/AppSwitcher.svelte';
+	import PartMark from '#lib/components/PartMark.svelte';
 	import { addDays, blankForm, localKey, type CalEvent, type EventForm } from '#lib/calendar/dates.ts';
 	import EventDialog from '#lib/calendar/EventDialog.svelte';
 	import { dayRange, eventRange, inAllDayRow, layoutDay, MIN_LEN, segmentsForDay, stackBars, type Bar } from '#lib/calendar/layout.ts';
@@ -292,7 +294,7 @@
 <div class="cal" class:railopen={railOpen}>
 	<header class="topbar">
 		{#if prefs.tabs.length <= 1}<TabCorner location={false} plus={false} />{/if}
-		<span class="brand"><span class="logo" aria-hidden="true"><CalendarDays size={22} strokeWidth={1.6} /><b>{now.getDate()}</b></span>Calendar</span>
+		<span class="brand"><PartMark part="calendar" size={30} />Calendar</span>
 		<button class="pillbtn" onclick={goToday} title="Today (T)">Today</button>
 		<span class="arrows">
 			<button class="round" aria-label="Previous" title="Previous (K)" onclick={() => go(-1)}><ChevronLeft size={20} /></button>
@@ -302,6 +304,7 @@
 		{#if loading}<span class="spin" aria-label="Loading"></span>{/if}
 		<span class="grow"></span>
 		<button class="pillbtn view" onclick={viewMenu} aria-haspopup="menu">{MODES.find(([m]) => m === mode)?.[1]}<ChevronDown size={16} /></button>
+		<AppSwitcher inBar />
 	</header>
 
 	<div class="body">
@@ -487,8 +490,6 @@
 	.topbar { flex: none; display: flex; align-items: center; gap: 6px; height: 60px; padding: 0 14px 0 10px; }
 	.topbar :global(.corner) { flex: none; margin-right: 2px; }
 	.brand { display: flex; align-items: center; gap: 10px; width: 228px; flex: none; padding-left: 8px; font-size: 19px; font-weight: 550; letter-spacing: -0.01em; }
-	.logo { position: relative; display: grid; place-items: center; color: var(--accent); }
-	.logo b { position: absolute; top: 9px; font-size: 9.5px; font-weight: 750; color: var(--text); }
 	.pillbtn { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 14px; font-weight: 500; color: var(--text); }
 	.pillbtn:hover { background: var(--hover); }
 	.pillbtn.view { padding: 0 12px 0 16px; }

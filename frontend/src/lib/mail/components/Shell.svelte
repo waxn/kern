@@ -25,6 +25,7 @@
   import { loadTemplates } from '../templates.svelte.js';
   import Icon from './Icon.svelte';
   import TabCorner from '#lib/components/TabCorner.svelte';
+  import AppSwitcher from '#lib/components/AppSwitcher.svelte';
   import { prefs as kernPrefs } from '#lib/state/prefs.svelte.ts';
   import { ui as kernUi } from '#lib/state/ui.svelte.ts';
   import { searchFromBox } from '#lib/state/searchOrigin.ts';
@@ -262,6 +263,7 @@
     <span class="grow"></span>
     <button class="icon-btn help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onclick={() => (ui.dialog = { type: 'help' })}><Icon name="help" size={17} /></button>
     <a class="icon-btn" href="/settings?s=mail" title="Mail settings" aria-label="Mail settings"><Icon name="settings" size={17} /></a>
+    <AppSwitcher inBar />
   </header>
   <div class="panel">
   <div class="main">

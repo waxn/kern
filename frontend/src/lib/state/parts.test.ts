@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { session } from './session.svelte.ts';
+import { partOf, services } from './parts.ts';
+
+const ADDR = { home: 'https://k.example.com', notes: 'https://n.example.com', mail: 'https://m.example.com', apps: 'https://a.example.com' };
+function on(surface: string, addresses: Record<string, string> = ADDR, extra: object = {}) {
+	session.site = { surface, addresses, user: { id: 1 }, apps: true, ...extra } as never;
+}
+
+describe('partOf', () => {
+	it('names the service a page belongs to', () => {
+		on('all', {});
+		expect(partOf('/')).toBe('notes');
+		expect(partOf('/doc/4')).toBe('notes');
+		expect(partOf('/mail/inbox')).toBe('mail');
+		expect(partOf('/files')).toBe('files');
+		expect(partOf('/calendar')).toBe('calendar');
+		expect(partOf('/apps')).toBe('apps');
+		expect(partOf('/apps/hens')).toBe('apps');
+		expect(partOf('/mailbox')).toBe('notes');
+	});
+	it('the home address is search', () => {
+		on('home');
+		expect(partOf('/')).toBe('search');
+	});
+});
+
+describe('services', () => {
+	it('on one address: no search, links stay here', () => {
+		on('all', {});
+		const s = services();
+		expect(s.map((x) => x.key)).toEqual(['notes', 'mail', 'files', 'calendar', 'apps']);
+		expect(s.find((x) => x.key === 'files')!.href).toBe('/files');
+	});
+	it('on separate addresses each opens on its own', () => {
+		on('home');
+		const h = Object.fromEntries(services().map((x) => [x.key, x.href]));
+		expect(h.search).toBe('https://k.example.com/');
+		expect(h.notes.startsWith('https://n.example.com/')).toBe(true);
+		expect(h.mail).toBe('https://m.example.com/mail/inbox');
+		expect(h.calendar).toBe('https://n.example.com/calendar');
+		on('mail');
+		expect(services().find((x) => x.key === 'mail')!.href).toBe('/mail/inbox');
+		expect(services().find((x) => x.key === 'notes')!.href.startsWith('https://n.example.com/')).toBe(true);
+	});
+	it('leaves out what the account cannot use', () => {
+		on('all', {}, { allow_mail: false, apps: false });
+		expect(services().map((x) => x.key)).toEqual(['notes', 'files', 'calendar']);
+	});
+});

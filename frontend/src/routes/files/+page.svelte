@@ -8,6 +8,8 @@
 	import { page } from '$app/state';
 	import { api, qs } from '#lib/api.ts';
 	import TabCorner from '#lib/components/TabCorner.svelte';
+	import AppSwitcher from '#lib/components/AppSwitcher.svelte';
+	import PartMark from '#lib/components/PartMark.svelte';
 	import { fileKind, isMedia } from '#lib/files/kind.ts';
 	import { player } from '#lib/files/player.svelte.ts';
 	import { prefs } from '#lib/state/prefs.svelte.ts';
@@ -303,7 +305,7 @@
 	ondragleave={(e) => { if (e.currentTarget === e.target) dropping = false; }} ondrop={dropFiles}>
 	<header class="topbar">
 		{#if prefs.tabs.length <= 1}<TabCorner location={false} plus={false} />{/if}
-		<span class="brand"><HardDrive size={20} strokeWidth={1.75} />Files</span>
+		<span class="brand"><PartMark part="files" size={30} />Files</span>
 		<label class="searchpill">
 			<Search size={17} />
 			<input bind:this={searchBox} bind:value={q} placeholder="Search in Files" aria-label="Search in Files" onkeydown={(e) => e.key === 'Escape' && ((q = ''), e.currentTarget.blur())} />
@@ -314,6 +316,7 @@
 			<button class:on={view === 'list'} aria-pressed={view === 'list'} title="List layout" onclick={() => (view = 'list')}><List size={17} /></button>
 			<button class:on={view === 'grid'} aria-pressed={view === 'grid'} title="Grid layout" onclick={() => (view = 'grid')}><LayoutGrid size={16} /></button>
 		</div>
+		<AppSwitcher inBar />
 	</header>
 
 	<div class="body">
@@ -468,7 +471,6 @@
 	.topbar { flex: none; display: flex; align-items: center; gap: 6px; height: 60px; padding: 0 14px 0 10px; }
 	.topbar :global(.corner) { flex: none; margin-right: 2px; }
 	.brand { display: flex; align-items: center; gap: 9px; width: 206px; flex: none; padding-left: 8px; font-size: 19px; font-weight: 550; letter-spacing: -0.01em; color: var(--text); }
-	.brand :global(svg) { color: var(--accent); }
 	.searchpill { flex: 0 1 720px; min-width: 0; display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 8px 0 18px; border-radius: 999px; background: var(--pane-sunken); color: var(--text-2); border: 1px solid transparent; cursor: text; transition: background 0.12s, box-shadow 0.12s; }
 	.searchpill:focus-within { background: var(--pane); border-color: var(--pane-border); box-shadow: var(--shadow); }
 	.searchpill input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 15px; color: var(--text); }

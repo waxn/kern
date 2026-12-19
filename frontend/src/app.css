@@ -70,6 +70,14 @@
 	--pane: var(--surface);
 	--pane-border: color-mix(in srgb, var(--border) 75%, transparent);
 	--pane-radius: 16px;
+	/* Each service's mark (Search, Notes, Mail, Files, Calendar, Apps): told apart by hue and shape, never
+	   by the accent, which stays the one color for things you can click (lib/state/parts.ts). */
+	--part-search: var(--c-pink);
+	--part-notes: var(--c-yellow);
+	--part-mail: var(--c-red);
+	--part-files: var(--c-green);
+	--part-calendar: var(--c-blue);
+	--part-apps: var(--c-purple);
 }
 
 :root[data-density='compact'] {

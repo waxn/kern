@@ -10,8 +10,12 @@ const backend = process.env.KERN_BACKEND ?? 'http://127.0.0.1:8421';
 const gateway = process.env.KERN_APPS_GATEWAY ?? 'http://127.0.0.1:8100';
 // (src and node_modules are Vite's own, in dev.)
 const notKern = [...KERN_ROUTES, ...KERN_SYSTEM, 'src', 'node_modules'].join('|');
+// Dev only: KERN_DEV_SURFACE=home|notes|mail previews one of the separate addresses (Settings → Server →
+// Addresses) by sending the header the web container sets in production (frontend/nginx/kern.conf.template).
+const devSurface = process.env.KERN_DEV_SURFACE;
+const kern = devSurface ? { target: backend, headers: { 'X-Kern-Surface': devSurface } } : backend;
 const proxy = {
-	'/api': backend, '/media': backend, '^/git/[^/]+\\.git/': backend,
+	'/api': kern, '/media': kern, '^/git/[^/]+\\.git/': kern,
 	[`^/(?!(?:${notKern})(?:/|$))[a-z0-9][a-z0-9-]*(?:/|$)`]: { target: gateway, ws: true },
 	'^/_apps/': gateway
 };

@@ -37,5 +37,10 @@ for (const [name, sel] of [['dark', ":root[data-theme='dark']"], ['light', ":roo
 		it('text on the accent reads', () => expect(ratio(t['on-accent'], t.accent)).toBeGreaterThanOrEqual(4.5));
 		it('the accent stands out from the page', () => expect(ratio(t.accent, t.bg)).toBeGreaterThanOrEqual(3));
 		it('danger reads on the page', () => expect(ratio(t.danger, t.bg)).toBeGreaterThanOrEqual(4.5));
+		// The service marks (--part-* in app.css) are drawn in these: an icon needs 3:1 (WCAG 1.4.11).
+		for (const c of ['c-pink', 'c-yellow', 'c-red', 'c-green', 'c-blue', 'c-purple'])
+			it(`the ${c} mark stands out`, () => {
+				for (const g of ['bg', 'bg-side', 'surface']) expect(ratio(t[c], t[g]), g).toBeGreaterThanOrEqual(3);
+			});
 	});
 }
