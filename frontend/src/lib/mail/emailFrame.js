@@ -34,8 +34,8 @@ export function frameCsp(origin) {
 // color-scheme matches Kern's theme: a frame whose scheme differs from the page gets an opaque
 // backdrop, and emails with their own dark mode (prefers-color-scheme) pick theirs from it.
 const THEMES = {
-  dark: { text: '#e7e5e0', link: '#8ab4f8', quote: '#3a3a40', muted: '#a5a39d' },
-  light: { text: '#23221f', link: '#2f4ad0', quote: '#d3cfc6', muted: '#696761' },
+  dark: { text: '#e7e9ec', link: '#8ab4f8', quote: '#363b44', muted: '#a9afb8' },
+  light: { text: '#1a1d21', link: '#2a5fd8', quote: '#cbd1d9', muted: '#545c67' },
   original: { text: '#222222', link: '#2f4ad0', quote: '#c9c9cf', muted: '#555555' },
 };
 

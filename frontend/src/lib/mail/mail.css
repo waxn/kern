@@ -34,11 +34,7 @@
 	--shadow-lg: var(--shadow);
 	--card-border: 1px solid var(--border);
 	--radius-lg: 12px;
-	/* The rounded panel the mail sits in, on the sidebar's color, with a pill search field above it. */
-	--pane: var(--surface);
-	--pane-sunken: color-mix(in srgb, var(--text) 6%, var(--bg-side));
-	--pane-border: color-mix(in srgb, var(--border) 75%, transparent);
-	--pane-radius: 16px;
+	/* The panel tokens (--pane…) live in app.css; Files and Calendar share them. */
 	/* An open message: a soft tinted card on the panel. */
 	--msg-bg: color-mix(in srgb, var(--text) 3%, var(--pane));
 	--msg-radius: 14px;

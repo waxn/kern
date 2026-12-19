@@ -1,0 +1,41 @@
+// The color themes in app.css read well: body text at least 4.5:1 (WCAG AA) on every background it sits on,
+// faint text at least 3.5:1, and text on the accent at least 4.5:1.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { luminance } from './accent.ts';
+
+const css = readFileSync(resolve(process.cwd(), 'src/app.css'), 'utf8');
+
+function theme(selector: string): Record<string, string> {
+	const at = css.indexOf(selector + ' {');
+	if (at < 0) throw new Error(`no ${selector} in app.css`);
+	const body = css.slice(at, css.indexOf('}', at));
+	const out: Record<string, string> = {};
+	for (const m of body.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{3,6})\b/gi)) out[m[1]] = m[2];
+	return out;
+}
+const ratio = (a: string, b: string) => {
+	const [x, y] = [luminance(a)!, luminance(b)!].sort((p, q) => q - p);
+	return (x + 0.05) / (y + 0.05);
+};
+
+for (const [name, sel] of [['dark', ":root[data-theme='dark']"], ['light', ":root[data-theme='light']"]] as const) {
+	describe(`${name} theme`, () => {
+		const t = theme(sel);
+		const grounds = ['bg', 'bg-side', 'surface', 'surface-2'];
+		it('has every color it needs', () => {
+			for (const k of [...grounds, 'text', 'text-2', 'text-3', 'accent', 'on-accent', 'danger']) expect(t[k], k).toBeTruthy();
+		});
+		for (const g of grounds) {
+			it(`text reads on ${g}`, () => {
+				expect(ratio(t.text, t[g])).toBeGreaterThanOrEqual(7);
+				expect(ratio(t['text-2'], t[g])).toBeGreaterThanOrEqual(4.5);
+				expect(ratio(t['text-3'], t[g])).toBeGreaterThanOrEqual(3.5);
+			});
+		}
+		it('text on the accent reads', () => expect(ratio(t['on-accent'], t.accent)).toBeGreaterThanOrEqual(4.5));
+		it('the accent stands out from the page', () => expect(ratio(t.accent, t.bg)).toBeGreaterThanOrEqual(3));
+		it('danger reads on the page', () => expect(ratio(t.danger, t.bg)).toBeGreaterThanOrEqual(4.5));
+	});
+}

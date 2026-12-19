@@ -305,8 +305,8 @@
 					<div><b>Accent color</b><span>Used for links, selection and highlights.</span></div>
 					<div class="accents">
 						{#each accents as a (a)}<button class="sw" class:on={prefs.accent === a} style:background={a} title={a} aria-label="Accent {a}" onclick={() => (prefs.accent = a)}></button>{/each}
-						<input type="color" title="Custom color" value={prefs.accent || '#e2a85a'} oninput={(e) => (prefs.accent = e.currentTarget.value)} />
-						<button class="btn ghost" disabled={!prefs.accent} onclick={() => (prefs.accent = '')}>Reset</button>
+						<input type="color" title="Custom color" value={prefs.accent || '#2a5fd8'} oninput={(e) => (prefs.accent = e.currentTarget.value)} />
+						<button class="btn ghost" disabled={!prefs.accent} onclick={() => (prefs.accent = '')}>Default</button>
 					</div>
 				</div>
 				<div class="item"><div><b>Editor font</b><span>Typeface for page content.</span></div>{@render seg('font', [['sans', 'Sans'], ['serif', 'Serif'], ['mono', 'Mono']])}</div>

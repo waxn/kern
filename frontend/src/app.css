@@ -11,52 +11,64 @@
 	--block-gap: 1px;
 	--editor-size: 15.5px;
 	--ease: cubic-bezier(0.2, 0, 0, 1);
-	--on-accent: #17130c; /* text on the accent; the layout recomputes it for a custom accent */
 }
 
+/* Colors. Each theme has its own neutral ramp (dark is not light turned upside down): the page sits on a
+   tinted canvas (--bg-side), content on surfaces that get lighter as they rise, one accent kept for what
+   you can act on, and danger only for danger. Token names stay put; app.test checks the contrast. */
 :root,
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg: #0f0f11;
-	--bg-side: #131315;
-	--surface: #19191c;
-	--surface-2: #212125;
-	--hover: rgba(255, 255, 255, 0.055);
-	--active: rgba(255, 255, 255, 0.09);
-	--border: #26262b;
-	--border-strong: #37373d;
-	--text: #e7e5e0;
-	--text-2: #a5a39d;
-	--text-3: #706e69;
-	--accent: #e2a85a;
-	--danger: #e8695f;
-	--shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
-	--code-bg: rgba(255, 255, 255, 0.07);
-	--c-gray: #9b9a97; --c-brown: #c39b82; --c-orange: #e69a5b; --c-yellow: #dcc06a;
-	--c-green: #7fbf8f; --c-blue: #74a9e0; --c-purple: #a996e0; --c-pink: #dc8fb9; --c-red: #e8776e;
+	--bg-side: #0f1114;
+	--bg: #131519;
+	--surface: #191c21;
+	--surface-2: #21252b;
+	--hover: rgba(205, 220, 245, 0.06);
+	--active: rgba(205, 220, 245, 0.1);
+	--border: #272b32;
+	--border-strong: #363b44;
+	--text: #e7e9ec;
+	--text-2: #a9afb8;
+	--text-3: #858d98;
+	--accent: #84abff;
+	--on-accent: #0b1633;
+	--danger: #f2766b;
+	--shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(205, 220, 245, 0.07);
+	--code-bg: rgba(205, 220, 245, 0.07);
+	--c-gray: #9aa0a8; --c-brown: #c39b82; --c-orange: #e9a065; --c-yellow: #dcc06a;
+	--c-green: #7cc495; --c-blue: #7fb0ec; --c-purple: #ab98ea; --c-pink: #e08fbe; --c-red: #ef7b70;
 	--tint: 18%;
 }
 
 :root[data-theme='light'] {
 	color-scheme: light;
-	--bg: #fcfbf9;
-	--bg-side: #f5f3ef;
+	--bg-side: #f2f4f7;
+	--bg: #fcfcfd;
 	--surface: #ffffff;
-	--surface-2: #f1efea;
-	--hover: rgba(30, 25, 15, 0.055);
-	--active: rgba(30, 25, 15, 0.09);
-	--border: #e6e3dc;
-	--border-strong: #d3cfc6;
-	--text: #23221f;
-	--text-2: #696761;
-	--text-3: #9a978f;
-	--accent: #b4721f;
-	--danger: #c9443a;
-	--shadow: 0 8px 28px rgba(40, 30, 10, 0.14), 0 0 0 1px rgba(40, 30, 10, 0.08);
-	--code-bg: rgba(30, 25, 15, 0.065);
-	--c-gray: #787774; --c-brown: #8f6248; --c-orange: #c26a1c; --c-yellow: #a37c0a;
-	--c-green: #3d8253; --c-blue: #2f74b8; --c-purple: #7557c4; --c-pink: #b84a86; --c-red: #cc4b40;
+	--surface-2: #eef1f5;
+	--hover: rgba(25, 40, 70, 0.05);
+	--active: rgba(25, 40, 70, 0.09);
+	--border: #e1e5ea;
+	--border-strong: #cbd1d9;
+	--text: #1a1d21;
+	--text-2: #545c67;
+	--text-3: #6d7581;
+	--accent: #2a5fd8;
+	--on-accent: #ffffff;
+	--danger: #cf3a30;
+	--shadow: 0 8px 28px rgba(20, 35, 65, 0.13), 0 0 0 1px rgba(20, 35, 65, 0.07);
+	--code-bg: rgba(25, 40, 70, 0.06);
+	--c-gray: #737a84; --c-brown: #8f6248; --c-orange: #c2621a; --c-yellow: #a37c0a;
+	--c-green: #2f7f4c; --c-blue: #2a6fc0; --c-purple: #7154cc; --c-pink: #b8457f; --c-red: #cc4237;
 	--tint: 14%;
+}
+
+/* A page that is one rounded panel on the canvas, with a pill search above it (mail, Files, Calendar). */
+:root {
+	--pane: var(--surface);
+	--pane-sunken: color-mix(in srgb, var(--text) 6%, var(--bg-side));
+	--pane-border: color-mix(in srgb, var(--border) 75%, transparent);
+	--pane-radius: 16px;
 }
 
 :root[data-density='compact'] {
