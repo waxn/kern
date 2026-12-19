@@ -43,11 +43,14 @@ export interface EventForm {
 	interval: number;
 }
 
-export function blankForm(day: Date = new Date()): EventForm {
+/** A new event's form. `at` (minutes after midnight) is the slot clicked in a time grid; without it a day
+ *  other than today opens at 9:00 and today at the next whole hour. */
+export function blankForm(day: Date = new Date(), at?: number): EventForm {
 	const now = new Date();
-	// A day other than today opens at 9:00; today opens at the next whole hour.
 	const same = localKey(day) === localKey(now);
-	const start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), same ? Math.min(now.getHours() + 1, 22) : 9, 0);
+	const start = at != null
+		? new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(at / 60), at % 60)
+		: new Date(day.getFullYear(), day.getMonth(), day.getDate(), same ? Math.min(now.getHours() + 1, 22) : 9, 0);
 	return { title: '', all_day: false, start: localDateTime(start), end: localDateTime(new Date(start.getTime() + 3600000)), location: '', notes: '', freq: '', interval: 1 };
 }
 

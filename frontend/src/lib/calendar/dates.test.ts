@@ -24,4 +24,9 @@ describe('calendar dates', () => {
 		expect(bodyFor({ ...blankForm(), title: ' ' }).error).toMatch(/title/i);
 		expect(bodyFor({ ...blankForm(), title: 'x', start: '2026-12-10T10:00', end: '2026-12-10T09:00' }).error).toMatch(/end/i);
 	});
+
+	it('opens a new event at the slot clicked in a time grid', () => {
+		const f = blankForm(new Date(2026, 11, 10), 14 * 60 + 30);
+		expect([f.start, f.end]).toEqual(['2026-12-10T14:30', '2026-12-10T15:30']);
+	});
 });
