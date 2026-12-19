@@ -119,7 +119,7 @@
 
 			{#if apps.length}
 				<div class="toolbar">
-					<div class="filters" role="tablist" aria-label="Show apps">
+					{#if worker}<div class="filters" role="tablist" aria-label="Show apps">
 						{#each FILTERS as [f, label] (f)}
 							{#if f === 'all' || counts[f]}
 								<button role="tab" aria-selected={filter === f} class:on={filter === f} class="f-{f}" onclick={() => (filter = f)}>
@@ -127,7 +127,7 @@
 								</button>
 							{/if}
 						{/each}
-					</div>
+					</div>{/if}
 					<span class="grow"></span>
 					{#if apps.length > 3}
 						<label class="search"><Search size={15} /><input bind:value={q} placeholder="Filter apps" aria-label="Filter apps" /></label>
@@ -257,7 +257,15 @@
 	@keyframes pulse { 50% { opacity: 0.35; } }
 	@container (max-width: 820px) { .row { grid-template-columns: 40px minmax(0, 1.3fr) minmax(100px, 0.9fr) minmax(0, 1.1fr) auto; } .res { display: none; } }
 	@container (max-width: 600px) { .row { grid-template-columns: 40px minmax(0, 1.4fr) minmax(100px, 1fr) auto; } .deploy { display: none; } }
-	@container (max-width: 480px) { .row { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; } .status { grid-column: 2; grid-row: 2; flex-direction: row; gap: 8px; } .who { grid-row: 1; } .acts { grid-column: 3; grid-row: 1 / 3; } .status small { display: none; } }
+	@container (max-width: 480px) {
+		.row { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 2px 12px; }
+		.tile { grid-column: 1; grid-row: 1 / 3; }
+		.who { grid-column: 2; grid-row: 1; }
+		.status { grid-column: 2; grid-row: 2; }
+		.status small { display: none; }
+		.acts { grid-column: 3; grid-row: 1 / 3; }
+	}
+	@media (max-width: 600px) { .toolbar .grow { display: none; } .search { width: 100%; } }
 
 	.start { display: flex; flex-direction: column; }
 	.hero { display: flex; gap: 16px; align-items: center; text-align: left; padding: 20px 22px; border-radius: 18px; background: color-mix(in srgb, var(--part-apps) 10%, var(--surface)); color: var(--text-2); font-size: 13.5px; line-height: 1.45; transition: background 0.15s; }

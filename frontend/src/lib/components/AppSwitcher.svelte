@@ -24,6 +24,8 @@
 	const list = $derived(open ? services() : []);
 	const here = $derived(partOf(page.url.pathname));
 	const unread = $derived((mailToday as { data?: { unread?: number } }).data?.unread ?? 0);
+	// Unread mail shows on the button too, so new mail is noticed from Notes (as the old Notes | Mail switch did).
+	const showDot = $derived(!!unread && here !== 'mail' && session.site?.allow_mail !== false);
 	const COLS = 3;
 
 	async function toggle() {
@@ -59,8 +61,9 @@
 <svelte:window onpointerdown={outside} />
 
 <div class="switcher" class:aside>
-	<button bind:this={btn} class="icon-btn trigger" class:on={open} title="Kern apps" aria-label="Kern apps" aria-haspopup="true" aria-expanded={open} onclick={toggle}>
+	<button bind:this={btn} class="icon-btn trigger" class:on={open} title="Kern apps" aria-label="Kern apps{showDot ? ` · ${unread} unread mail` : ''}" aria-haspopup="dialog" aria-expanded={open} onclick={toggle}>
 		<LayoutGrid size={17} strokeWidth={1.9} />
+		{#if showDot}<i class="dot on-trigger" aria-hidden="true"></i>{/if}
 	</button>
 	{#if open}
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -82,7 +85,7 @@
 	.switcher { position: relative; flex: none; }
 	.switcher.aside { display: none; }
 	@media (max-width: 760px) { .switcher.aside { display: block; } }
-	.trigger { width: 36px; height: 36px; border-radius: 50%; color: var(--text-2); }
+	.trigger { position: relative; width: 36px; height: 36px; border-radius: 50%; color: var(--text-2); }
 	.trigger.on, .trigger:hover { color: var(--text); background: var(--hover); }
 	.panel { position: absolute; top: calc(100% + 6px); z-index: 60; width: 292px; padding: 10px 10px 12px; border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); outline: none;
 		animation: pop 0.14s var(--ease, ease-out); }
@@ -97,6 +100,7 @@
 	.tile[aria-current='page'] .l { font-weight: 600; }
 	.m { position: relative; display: inline-grid; }
 	.dot { position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
+	.dot.on-trigger { top: 5px; right: 5px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--bg-side); }
 	@keyframes pop { from { opacity: 0; transform: scale(0.96); } }
 	@media (prefers-reduced-motion: reduce) { .panel { animation: none; } }
 	@media (max-width: 400px) { .panel { width: min(292px, calc(100vw - 24px)); } }

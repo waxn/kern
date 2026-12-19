@@ -286,7 +286,7 @@
 				<p class="clock"><b>{now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</b> {now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</p>
 			</div>
 			{@render searchBox(true)}
-			<p class="private">Searched through {name}'s own search engine. Sites see {name}, never you.</p>
+			<p class="private">Searched through {name}'s own search engine: search engines see {name}, not you.</p>
 
 			<div class="day">
 				<section class="card agenda" aria-labelledby="h-today">
