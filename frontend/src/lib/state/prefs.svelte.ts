@@ -130,6 +130,9 @@ export async function loadRemotePrefs() {
 	try {
 		const all = await api.get<{ prefs?: Partial<Prefs>; timezone?: string }>('/settings');
 		if (all.prefs) for (const k of SYNCED) if (k in all.prefs) (prefs as any)[k] = all.prefs[k];
+		// Nothing saved yet (an account from before, or a new one): this browser's choices become the account's,
+		// so Kern's other addresses open looking the same.
+		if (!all.prefs || !('theme' in all.prefs)) pushRemote();
 		// The server works out "today" (task ticks, today() in formulas, the agenda) in this time zone.
 		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 		if (tz && all.timezone !== tz) api.patch('/settings', { timezone: tz }).catch(() => {});

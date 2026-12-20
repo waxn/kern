@@ -5,6 +5,7 @@
 	import { api, qs } from '#lib/api.ts';
 	import { prefs } from '#lib/state/prefs.svelte.ts';
 	import { open } from '#lib/state/tabs.ts';
+	import { addresses } from '#lib/state/surface.ts';
 	import { ui, type MenuItem } from '#lib/state/ui.svelte.ts';
 	import { ws } from '#lib/state/workspace.svelte.ts';
 	import type { BlockType, Suggestion } from '#lib/types.ts';
@@ -662,7 +663,15 @@
 			}
 			if (a.dataset.ref) {
 				if (!a.classList.contains('broken') && href) open(href, e);
-			} else if (href) window.open(a.href, '_blank', 'noopener');
+			} else if (href) {
+				// A link into Kern itself (this address or another of Kern's) stays in this tab, like any
+				// other click in Kern; only the outside web opens a new one.
+				const u = new URL(a.href);
+				const kern = u.origin === location.origin || Object.values(addresses()).some((x) => x && new URL(x).origin === u.origin);
+				if (!kern || e.ctrlKey || e.metaKey) window.open(a.href, '_blank', 'noopener');
+				else if (u.origin === location.origin) open(u.pathname + u.search + u.hash, e);
+				else location.assign(a.href);
+			}
 			return;
 		}
 		const span = t.closest<HTMLElement>('.math');

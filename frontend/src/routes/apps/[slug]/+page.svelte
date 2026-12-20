@@ -110,7 +110,7 @@
 						<span class="state {v.tone}" title={v.detail}><i></i>{v.label}</span>
 					</div>
 					<div class="sub">
-						<a class="path" href={appUrl(app.path)} target="_blank" rel="noopener">{appHost(app.path)}<ArrowUpRight size={12} /></a>
+						<a class="path" href={appUrl(app.path)}>{appHost(app.path)}<ArrowUpRight size={12} /></a>
 						<span title="Who can open it"><AccessIcon size={12} />{ACCESS_LABEL[app.access]}</span>
 						{#if app.runtime}<span>{RUNTIME_LABEL[app.runtime] ?? app.runtime}</span>{/if}
 						{#if app.metrics?.running && app.metrics.pid}
@@ -129,7 +129,7 @@
 						<button class="btn" disabled={!!busy} onclick={() => act('start')}><Play size={13} />Start</button>
 					{/if}
 					<button class="btn ghost" disabled={!!busy} onclick={() => act('deploy')} title="Build and deploy the newest commit of {app.branch}"><Rocket size={14} /><span class="hide-sm">Deploy</span></button>
-					<a class="btn primary" href={appUrl(app.path)} target="_blank" rel="noopener"><ArrowUpRight size={14} />Open</a>
+					<a class="btn primary" href={appUrl(app.path)}><ArrowUpRight size={14} />Open</a>
 				</div>
 			</header>
 
@@ -154,7 +154,7 @@
 							<div class="pbar">
 								<button class="icon-btn" title="Reload" onclick={() => frameKey++}><RefreshCw size={13} /></button>
 								<span class="url mono truncate">{appHost(app.path)}</span>
-								<a class="icon-btn" href={appUrl(app.path)} target="_blank" rel="noopener" title="Open in a new tab"><ArrowUpRight size={14} /></a>
+								<a class="icon-btn" href={appUrl(app.path)} title="Open the app"><ArrowUpRight size={14} /></a>
 							</div>
 							{#key frameKey}
 								<iframe bind:this={frame} src={appUrl(app.path)} title="{app.name} preview"></iframe>

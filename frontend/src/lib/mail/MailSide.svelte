@@ -9,6 +9,7 @@
   import { goto } from '$app/navigation';
   import SidebarHead from '#lib/components/SidebarHead.svelte';
   import { prefs } from '#lib/state/prefs.svelte.ts';
+  import { surface } from '#lib/state/surface.ts';
   import { ui as kernUi } from '#lib/state/ui.svelte.ts';
   import { loadFolders, loadInfo, loadPackages, loadScheduled } from './state.svelte.js';
   import { openCompose } from './compose.svelte.js';
@@ -41,7 +42,8 @@
   <SidebarHead mode="mail" />
   <div class="top">
     <button class="compose" onclick={compose} title="Compose (c)"><PenSquare size={17} strokeWidth={1.9} /><span>Compose</span></button>
-    <a class="nav" class:active={path === '/'} href="/" onclick={home}><House size={15} strokeWidth={1.75} /><span>Home</span></a>
+    <!-- On the mail address "/" is the inbox: Home would go nowhere (Kern's other parts are in the app switcher). -->
+    {#if surface() !== 'mail'}<a class="nav" class:active={path === '/'} href="/" onclick={home}><House size={15} strokeWidth={1.75} /><span>Home</span></a>{/if}
   </div>
   <div class="mail-app boxes"><Sidebar wide={true} embedded={true} /></div>
 </aside>

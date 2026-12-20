@@ -19,7 +19,7 @@
 	import { flushAll, syncPending } from '#lib/editor/doc.svelte.ts';
 	import { CloudOff } from '@lucide/svelte';
 	import { counts } from '#lib/learn/util.svelte.ts';
-	import { comboOf, loadRemotePrefs, persistPrefs, prefs, shortcut } from '#lib/state/prefs.svelte.ts';
+	import { comboOf, prefs, shortcut } from '#lib/state/prefs.svelte.ts';
 	import { closeTab, syncTabs } from '#lib/state/tabs.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { ws } from '#lib/state/workspace.svelte.ts';
@@ -33,7 +33,6 @@
 	const notesHere = surface() !== 'mail';
 
 	onMount(() => {
-		loadRemotePrefs();
 		if (notesHere) {
 			ws.load().catch(() => {});
 			counts.load();
@@ -79,7 +78,6 @@
 		};
 	});
 
-	$effect(() => persistPrefs());
 
 	afterNavigate(() => {
 		syncTabs(page.url.pathname);
@@ -90,6 +88,9 @@
 	const mode = $derived(modeFor(path));
 	// Pages with their own header put the corner control there (DocView, mail's top bar).
 	// Mail draws its own top bar (with this corner in it) on every mail page.
+	// Calendar and Files are services of their own (own top bar, own panel, the app switcher), like Google's:
+	// no Notes sidebar beside them on a desktop. On a phone the menu still opens it.
+	const ownApp = $derived(path === '/calendar' || path === '/files');
 	const ownHeader = $derived(path.startsWith('/doc/') || path === '/mail' || path.startsWith('/mail/') || path === '/files' || path === '/calendar');
 	const showTabs = $derived(prefs.tabs.length > 1);
 
@@ -143,7 +144,7 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="app" class:side-closed={!prefs.sidebarOpen || ui.focusMode} class:focus={ui.focusMode} class:mobile-nav={ui.mobileNav}>
+<div class="app" class:own-app={ownApp} class:side-closed={!prefs.sidebarOpen || ui.focusMode} class:focus={ui.focusMode} class:mobile-nav={ui.mobileNav}>
 	<div class="side">{#if mode === 'mail'}<MailSide />{:else}<Sidebar />{/if}</div>
 	<!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
 	<div class="scrim" onclick={() => (ui.mobileNav = false)}></div>
@@ -181,6 +182,7 @@
 	.app { display: flex; height: 100dvh; }
 	.side { flex: none; height: 100%; transition: margin-left 0.18s var(--ease); }
 	.side-closed .side { display: none; }
+	.own-app .side { display: none; }
 	.focus .side { display: none !important; }
 	main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 	.content { flex: 1; min-height: 0; position: relative; }
@@ -188,7 +190,7 @@
 	.scrim { display: none; }
 	.corner-float { position: absolute; z-index: 20; top: 6px; left: 10px; max-width: calc(100% - 20px); padding: 1px 2px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(6px); }
 	@media (max-width: 760px) {
-		.side, .side-closed .side { display: block; position: fixed; z-index: 700; inset: 0 auto 0 0; transform: translateX(-102%); transition: transform 0.2s var(--ease); box-shadow: var(--shadow); }
+		.side, .side-closed .side, .own-app .side { display: block; position: fixed; z-index: 700; inset: 0 auto 0 0; transform: translateX(-102%); transition: transform 0.2s var(--ease); box-shadow: var(--shadow); }
 		.side :global(.sidebar), .side :global(.mail-side) { width: min(300px, 86vw) !important; }
 		.mobile-nav .side { transform: none; }
 		.mobile-nav .scrim { display: block; position: fixed; inset: 0; z-index: 699; background: rgba(0, 0, 0, 0.45); animation: fade 0.15s; }

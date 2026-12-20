@@ -166,7 +166,7 @@
 								<span title="Who can open it"><AccessIcon size={12} />{a.access === 'private' ? 'Only you' : a.access === 'users' ? 'Signed in' : 'Public'}</span>
 							</div>
 							<div class="acts">
-								<a class="icon-btn" href={appUrl(a.path)} target="_blank" rel="noopener" onclick={(e) => e.stopPropagation()} title="Open {a.path} in a new tab" aria-label="Open {a.name}"><ArrowUpRight size={16} /></a>
+								<a class="icon-btn" href={appUrl(a.path)} onclick={(e) => e.stopPropagation()} title="Open {a.path}" aria-label="Open {a.name}"><ArrowUpRight size={16} /></a>
 								<button class="icon-btn" title={a.enabled ? 'Stop' : 'Start'} aria-label="{a.enabled ? 'Stop' : 'Start'} {a.name}" onclick={(e) => toggle(a, e)}>
 									{#if a.enabled}<Square size={14} />{:else}<Play size={14} />{/if}
 								</button>

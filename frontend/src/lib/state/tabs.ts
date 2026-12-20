@@ -3,6 +3,7 @@ import { newPage } from '#lib/actions.ts';
 import { modeFor } from './mode.ts';
 import { prefs } from './prefs.svelte';
 import { ws } from './workspace.svelte';
+import { surface } from './surface.ts';
 
 export function tabInfo(path: string): { title: string; icon: string } {
 	const doc = path.match(/^\/doc\/([^/]+)/);
@@ -26,6 +27,8 @@ export function tabInfo(path: string): { title: string; icon: string } {
 		'/web': 'Bookmarks', '/apps': 'Apps'
 	};
 	if (path.startsWith('/apps/')) return { title: 'Apps', icon: '' };
+	// On separate addresses Home is the search page (kern.…); notes' own start page is Notes.
+	if (path === '/' && surface() === 'notes') return { title: 'Notes', icon: '' };
 	return { title: names[path] ?? 'Kern', icon: '' };
 }
 

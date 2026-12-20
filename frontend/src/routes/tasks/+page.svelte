@@ -101,9 +101,14 @@
 			if (!p.due && view === 'today') body.due = today;
 			if (project) body.project = project;
 			if (tag && !tags.includes(tag)) body.tags = [...tags, tag];
-			await api.post('/tasks', body);
+			const made = await api.post<Task>('/tasks', body);
 			counts.refresh();
-			load();
+			await load();
+			// Added somewhere this view doesn't show (due another day, another project): say where it went.
+			if (made?.id && !list.some((t) => t.id === made.id))
+				ui.toast(`Added “${made.title || 'Untitled task'}”${made.due ? ` · ${fmtDue(made.due, today)}` : ''}`, {
+					action: { label: 'Show', run: () => goto(`/tasks?view=${made.due ? 'upcoming' : 'inbox'}&task=${made.id}`) }
+				});
 		} catch (e) {
 			if (!draft) draft = typed;
 			ui.error(e);

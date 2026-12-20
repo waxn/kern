@@ -17,7 +17,9 @@
 	/** inBar: in a page's own top bar (Mail, Files, Calendar), where it steps aside while the sidebar,
 	 *  which has one of its own at the top, is showing. */
 	let { align = 'right', inBar = false }: { align?: 'left' | 'right'; inBar?: boolean } = $props();
-	const aside = $derived(inBar && prefs.sidebarOpen && !ui.focusMode);
+	// Calendar and Files show no sidebar on a desktop (AppShell, ownApp): their bar keeps the switcher.
+	const ownApp = $derived(page.url.pathname === '/calendar' || page.url.pathname === '/files');
+	const aside = $derived(inBar && prefs.sidebarOpen && !ui.focusMode && !ownApp);
 	let open = $state(false);
 	let btn = $state<HTMLButtonElement>();
 	let panel = $state<HTMLDivElement>();

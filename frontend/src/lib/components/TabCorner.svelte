@@ -17,7 +17,7 @@
 
 <div class="corner">
 	{#if menu}<button class="icon-btn mobile-only" title="Menu" aria-label="Menu" onclick={() => (ui.mobileNav = true)}><Menu size={16} /></button>{/if}
-	{#if menu && !prefs.sidebarOpen}
+	{#if menu && !prefs.sidebarOpen && path !== '/calendar' && path !== '/files'}
 		<button class="icon-btn desktop-only" title="Show sidebar ({modKey}+\)" aria-label="Show sidebar" onclick={() => (prefs.sidebarOpen = true)}><PanelLeft size={15} /></button>
 	{/if}
 	{#if location}

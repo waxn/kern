@@ -29,6 +29,12 @@
 		...(session.user?.is_admin ? ([['users', 'Users'], ['server', 'Server']] as [Section, string][]) : [])
 	] as [Section, string][]).filter(([s]) => here !== 'mail' || MAIL_ONLY.includes(s)));
 
+	// Mail's settings live with mail: on the notes address its tab goes there (same tab), not to a notice.
+	function pick(s: Section) {
+		if (s === 'mail' && here === 'notes' && addresses().mail) location.assign(addresses().mail + '/settings?s=mail');
+		else goto(`/settings?s=${s}`, { replace: true });
+	}
+
 	// ----- AI: a list of models (one is the default) and a form to add more
 	let aiForm = $state({ provider: '', model: '', base_url: '', api_key: '' });
 	let aiAddDefault = $state(false);
@@ -294,7 +300,7 @@
 	<div class="page settings">
 		<h1>Settings</h1>
 		<nav class="tabs">
-			{#each sections as [s, label] (s)}<button class:on={section === s} onclick={() => goto(`/settings?s=${s}`, { replace: true })}>{label}</button>{/each}
+			{#each sections as [s, label] (s)}<button class:on={section === s} onclick={() => pick(s)}>{label}</button>{/each}
 		</nav>
 
 		{#if section === 'appearance'}
@@ -309,9 +315,11 @@
 						<button class="btn ghost" disabled={!prefs.accent} onclick={() => (prefs.accent = '')}>Default</button>
 					</div>
 				</div>
+				{#if here !== 'mail'}<!-- pages only: the mail address has no editor -->
 				<div class="item"><div><b>Editor font</b><span>Typeface for page content.</span></div>{@render seg('font', [['sans', 'Sans'], ['serif', 'Serif'], ['mono', 'Mono']])}</div>
 				<div class="item"><div><b>Text size</b><span>Size of page content.</span></div>{@render seg('editorSize', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']])}</div>
 				<div class="item"><div><b>Editor width</b><span>Maximum line length of pages.</span></div>{@render seg('editorWidth', [['narrow', 'Narrow'], ['normal', 'Normal'], ['wide', 'Wide'], ['full', 'Full']])}</div>
+				{/if}
 				<div class="item"><div><b>Density</b><span>Compact fits more on screen.</span></div>{@render seg('density', [['comfortable', 'Comfortable'], ['compact', 'Compact']])}</div>
 			</div>
 		{:else if section === 'editor'}

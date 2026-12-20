@@ -9,7 +9,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, tick } from 'svelte';
-	import { ArrowUpRight, Check, ChevronDown, LogOut, MapPin, Package, Search, Settings, X } from '@lucide/svelte';
+	import { ArrowUpRight, Check, ChevronDown, ChevronRight, LogOut, MapPin, Package, Search, Settings, X } from '@lucide/svelte';
 	import { api, ApiError } from '#lib/api.ts';
 	import AppSwitcher from '#lib/components/AppSwitcher.svelte';
 	import PartMark from '#lib/components/PartMark.svelte';
@@ -209,7 +209,7 @@
 	{#each f.answers as ans, i (i)}<div class="answer">{ans}</div>{/each}
 	{#if f.infobox}
 		<div class="infobox"><b>{f.infobox.title}</b><p>{f.infobox.content}</p>
-			{#if f.infobox.url}<a href={f.infobox.url} rel="noopener noreferrer" target="_blank">{host(f.infobox.url)}<ArrowUpRight size={12} /></a>{/if}</div>
+			{#if f.infobox.url}<a href={f.infobox.url} rel="noreferrer">{host(f.infobox.url)}<ArrowUpRight size={12} /></a>{/if}</div>
 	{/if}
 {/snippet}
 
@@ -237,7 +237,7 @@
 					{#if category === 'images'}
 						<div class="images">
 							{#each found.results as r, i (r.url)}
-								<a data-result href={r.url} rel="noopener noreferrer" target="_blank" title={r.title} class:active={i === active} onfocus={() => (active = i)}>
+								<a data-result href={r.url} rel="noreferrer" title={r.title} class:active={i === active} onfocus={() => (active = i)}>
 									{#if r.thumbnail}<img src={r.thumbnail} alt={r.title} loading="lazy" referrerpolicy="no-referrer" />{:else}<span class="noimg">{r.title}</span>{/if}
 									<span class="cap truncate">{host(r.url)}</span>
 								</a>
@@ -247,11 +247,11 @@
 						{#each found.results as r, i (r.url)}
 							{@const h = host(r.url)}
 							<article data-result class:active={i === active}>
-								<a class="src" href={r.url} rel="noopener noreferrer" target="_blank" tabindex="-1">
+								<a class="src" href={r.url} rel="noreferrer" tabindex="-1">
 									<span class="badge" style="--hue: {hueOf(h)}" aria-hidden="true">{h.slice(0, 1).toUpperCase()}</span>
 									<span class="where"><span class="h truncate">{h}</span>{#if crumbs(r.url).length}<span class="path truncate">{crumbs(r.url).join(' › ')}</span>{/if}</span>
 								</a>
-								<a class="title" href={r.url} rel="noopener noreferrer" target="_blank" onfocus={() => (active = i)}>{r.title}</a>
+								<a class="title" href={r.url} rel="noreferrer" onfocus={() => (active = i)}>{r.title}</a>
 								{#if r.content || r.published}<p>{#if r.published}<span class="date">{r.published.slice(0, 10)} — </span>{/if}{r.content}</p>{/if}
 							</article>
 						{:else}
@@ -290,7 +290,7 @@
 
 			<div class="day">
 				<section class="card agenda" aria-labelledby="h-today">
-					<div class="head"><h2 id="h-today"><PartMark part="calendar" size={24} />Today</h2><a class="link" href={a.notes + '/calendar'}>Calendar<ArrowUpRight size={13} /></a></div>
+					<div class="head"><h2 id="h-today"><PartMark part="calendar" size={24} />Today</h2><a class="link" href={a.notes + '/calendar'}>Calendar<ChevronRight size={14} /></a></div>
 					{#if today}
 						{#if allDay.length}<div class="allday">{#each allDay as e (e.id + e.occurrence_start)}<a href={a.notes + '/calendar'} class="truncate">{e.title}</a>{/each}</div>{/if}
 						{#if timed.length}
@@ -345,7 +345,7 @@
 
 				{#if session.site?.allow_mail !== false}
 					<section class="card mail" aria-labelledby="h-mail">
-						<div class="head"><h2 id="h-mail"><PartMark part="mail" size={24} />Mail</h2><a class="link" href={a.mail + '/mail/inbox'}>Inbox<ArrowUpRight size={13} /></a></div>
+						<div class="head"><h2 id="h-mail"><PartMark part="mail" size={24} />Mail</h2><a class="link" href={a.mail + '/mail/inbox'}>Inbox<ChevronRight size={14} /></a></div>
 						{#if mail?.connected}
 							<div class="count"><b>{mail.unread ?? 0}</b><span>unread</span></div>
 							{#each threads as m (m.threadId)}

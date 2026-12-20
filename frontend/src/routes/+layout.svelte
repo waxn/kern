@@ -10,10 +10,12 @@
 	import Setup from '#lib/auth/Setup.svelte';
 	import Landing from '#lib/landing/Landing.svelte';
 	import Logo from '#lib/components/Logo.svelte';
-	import { prefs, resolvedTheme } from '#lib/state/prefs.svelte.ts';
+	import { loadRemotePrefs, persistPrefs, prefs, resolvedTheme } from '#lib/state/prefs.svelte.ts';
 	import { onAccent } from '#lib/state/accent.ts';
 	import { loadSession, session } from '#lib/state/session.svelte.ts';
 	import { elsewhere, surface } from '#lib/state/surface.ts';
+	import { setFaviconPart } from '#lib/state/favicon.ts';
+	import { partOf } from '#lib/state/parts.ts';
 	import Homepage from '#lib/home/Homepage.svelte';
 
 	let { children } = $props();
@@ -57,6 +59,22 @@
 	});
 
 	let path = $derived(page.url.pathname);
+	// Your theme, accent and the rest follow you to every address (each keeps its own browser storage).
+	let prefsFor: number | null = null;
+	$effect(() => {
+		const id = session.site?.user?.id ?? null;
+		if (session.ready && id !== null && id !== prefsFor) {
+			prefsFor = id;
+			loadRemotePrefs();
+		}
+	});
+	$effect(() => {
+		if (session.site?.user) persistPrefs();
+	});
+	// Each service's own tab icon (favicon.ts); before the session is known, the page's own.
+	$effect(() => {
+		if (session.ready && session.site?.user) setFaviconPart(partOf(path));
+	});
 	let site = $derived(session.site);
 
 	// Separate addresses: a page that belongs to another of Kern's addresses opens there, and on notes or
