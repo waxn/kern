@@ -11,6 +11,7 @@ from kern import tenancy
 import concurrent.futures
 import hashlib
 import html as htmllib
+import io
 import os
 import re
 import shutil
@@ -46,6 +47,18 @@ FONT_TYPES = {
     "application/x-font-ttf": "ttf", "application/x-font-otf": "otf", "application/vnd.ms-fontobject": "eot",
 }
 FONT_EXT = re.compile(r"\.(woff2?|ttf|otf|eot)$", re.I)
+
+# Photos are kept at reading size: a JPEG, PNG or WebP over SHRINK_SIDE px or SHRINK_BYTES is scaled to fit
+# SHRINK_SIDE and saved as WebP, if that is smaller. SVG, GIF, icons and fonts are never touched; neither is
+# a strip (a CSS sprite, a long infographic or screenshot) longer than SHRINK_RATIO times its width. Pictures
+# a stylesheet uses keep their size (a sprite sheet's offsets are in pixels): they are only re-encoded.
+SHRINK_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+SHRINK_SIDE = 1200
+SHRINK_BYTES = 300_000
+SHRINK_QUALITY = 80
+SHRINK_RATIO = 4
+SHRINK_MAX_PIXELS = 50_000_000  # larger than this (a decompression bomb, or near enough) is kept as it came
+SHRINK_AT_ONCE = 4  # images decoded at once, across every snapshot and crawl: each can take a few hundred MB
 
 DROP_WITH_CONTENT = {"script", "iframe", "frame", "frameset", "object", "embed", "applet", "portal", "noembed"}
 DROP_TAG = {"base", "param"}  # dropped, children (if any) kept
@@ -176,6 +189,42 @@ def best_from_srcset(srcset: str, base: str) -> str | None:
     return cands[0] if cands else None
 
 
+_shrink_slots = threading.BoundedSemaphore(SHRINK_AT_ONCE)
+
+
+def shrink_image(data: bytes, ctype: str, resize: bool = True) -> tuple[bytes, str]:
+    """A large photo at reading size, as WebP: (bytes, content type). Anything else, anything Pillow can't
+    read, and any result that isn't smaller comes back as it was. resize=False re-encodes at the same size."""
+    if ctype not in SHRINK_TYPES:
+        return data, ctype
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        return data, ctype
+    Image.MAX_IMAGE_PIXELS = SHRINK_MAX_PIXELS
+    try:
+        with _shrink_slots, Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as im:
+            w, h = im.size
+            if w * h > SHRINK_MAX_PIXELS or getattr(im, "is_animated", False) or max(w, h) > SHRINK_RATIO * min(w, h):
+                return data, ctype
+            if max(w, h) <= SHRINK_SIDE and len(data) <= SHRINK_BYTES:
+                return data, ctype
+            if im.format == "JPEG" and resize:
+                im.draft("RGB", (SHRINK_SIDE, SHRINK_SIDE))  # decoded at a fraction of its size: far faster
+            icc = im.info.get("icc_profile") if im.mode in ("RGB", "RGBA") else None
+            alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info  # an alpha channel, or a colour key
+            out = ImageOps.exif_transpose(im)  # WebP keeps no EXIF: a camera's rotation goes into the pixels
+            out = out.convert("RGBA" if alpha else "RGB")
+            if resize:
+                out.thumbnail((SHRINK_SIDE, SHRINK_SIDE), Image.LANCZOS)
+            buf = io.BytesIO()
+            out.save(buf, "WEBP", quality=SHRINK_QUALITY, **({"icc_profile": icc} if icc else {}))
+    except Exception:  # truncated, corrupt, a bomb, a mode WebP can't take: the original is kept
+        return data, ctype
+    small = buf.getvalue()
+    return (small, "image/webp") if len(small) < len(data) else (data, ctype)
+
+
 class Store:
     """What the pages of one crawl share. Each asset and stylesheet is fetched once, and a file is kept
     once per content: two URLs that serve the same bytes (a logo with a cache-busting query) share one file."""
@@ -246,6 +295,7 @@ class Snapshot:
         self.store = store or Store()
         self.assets = self.store.urls  # remote url -> local url (or data: uri); shared by a crawl's pages
         self.wanted: set[str] = set()
+        self.css_assets: set[str] = set()  # wanted by a stylesheet or style attribute: kept at their own size
         self.styles: dict[str, str] = {}  # stylesheet url -> rewritten css (filled later)
         self.fallbacks: dict[str, str] = {}  # a srcset's best candidate -> the next one, fetched only if it fails
 
@@ -261,6 +311,7 @@ class Snapshot:
             u = absolute(m.group(1) or m.group(2) or m.group(3) or "", base)
             if u:
                 self.wanted.add(u)
+                self.css_assets.add(u)
         return imports
 
     def rewrite_css(self, css: str, base: str, depth: int = 0) -> str:
@@ -396,6 +447,7 @@ class Snapshot:
             # Inline: an SVG file served from Kern's own address could run scripts if opened directly.
             local = "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
         else:
+            data, ctype = shrink_image(data, ctype, resize=url not in self.css_assets)
             ext = IMAGE_TYPES.get(ctype) or FONT_TYPES.get(ctype)
             if not ext and ctype in ("application/octet-stream", "binary/octet-stream", ""):
                 m = FONT_EXT.search(urlparse(final).path)

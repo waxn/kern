@@ -107,6 +107,168 @@ class SnapshotFidelityTests(TestCase):
         self.assertEqual(len(re.findall(r"/media/web-pages/9/", out)), 1)
 
 
+
+def photo(w, h, fmt="JPEG", mode="RGB", **save):
+    """A photo-like picture (a gradient with grain) of w x h, encoded as fmt."""
+    import io
+    from PIL import Image
+    grad = Image.linear_gradient("L").resize((w, h))
+    grain = Image.effect_noise((w, h), 40)
+    im = Image.merge("RGB", (grad, grain, grad.transpose(Image.Transpose.FLIP_LEFT_RIGHT)))
+    if mode == "RGBA":
+        im.putalpha(grad.transpose(Image.Transpose.FLIP_TOP_BOTTOM))
+    buf = io.BytesIO()
+    im.save(buf, fmt, **save)
+    return buf.getvalue()
+
+
+class PhotoShrinkTests(TestCase):
+    """Large photos are kept at reading size as WebP; everything else is saved as it came."""
+
+    serve = SnapshotFidelityTests.serve
+
+    def saved_file(self, ext):
+        import os
+        names = [n for n in self.saved if n.endswith("." + ext)]
+        self.assertEqual(len(names), 1, self.saved)
+        with open(os.path.join(self.media_dir, names[0]), "rb") as f:
+            return f.read()
+
+    def image(self, data):
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        im.load()
+        return im
+
+    def test_a_large_photo_is_saved_at_reading_size_as_webp(self):
+        big = photo(3000, 2000, quality=95)
+        out = self.serve({"https://x.test/big.jpg": ("image/jpeg", big)}, "https://x.test/", '<img src="/big.jpg">')
+        self.assertRegex(out, r'<img[^>]*src="/media/web-pages/9/[0-9a-f]{20}\.webp"')
+        data = self.saved_file("webp")
+        im = self.image(data)
+        self.assertEqual((im.format, im.size), ("WEBP", (1200, 800)))
+        self.assertLess(len(data), len(big) / 3)
+
+    def test_a_small_photo_is_saved_as_it_came(self):
+        small = photo(800, 600)
+        self.assertLess(len(small), 300_000)
+        out = self.serve({"https://x.test/s.jpg": ("image/jpeg", small)}, "https://x.test/", '<img src="/s.jpg">')
+        self.assertRegex(out, r'src="/media/web-pages/9/[0-9a-f]{20}\.jpg"')
+        self.assertEqual(self.saved_file("jpg"), small)
+
+    def test_a_heavy_photo_within_reading_size_is_recompressed(self):
+        heavy = photo(1100, 1000, quality=100)
+        self.assertGreater(len(heavy), 300_000)
+        self.serve({"https://x.test/h.jpg": ("image/jpeg", heavy)}, "https://x.test/", '<img src="/h.jpg">')
+        self.assertEqual(self.image(self.saved_file("webp")).size, (1100, 1000))  # never enlarged
+
+    def test_transparency_is_kept(self):
+        png = photo(2400, 1600, "PNG", "RGBA")
+        self.serve({"https://x.test/t.png": ("image/png", png)}, "https://x.test/", '<img src="/t.png">')
+        im = self.image(self.saved_file("webp"))
+        self.assertEqual((im.mode, im.size), ("RGBA", (1200, 800)))
+        self.assertLess(im.getextrema()[3][0], 50)  # still see-through somewhere
+
+    def test_camera_rotation_is_applied_before_exif_is_dropped(self):
+        from PIL import Image
+        exif = Image.Exif()
+        exif[0x0112] = 6  # Orientation: rotate 90 degrees clockwise to display
+        jpg = photo(3000, 2000, quality=95, exif=exif.tobytes())
+        self.serve({"https://x.test/r.jpg": ("image/jpeg", jpg)}, "https://x.test/", '<img src="/r.jpg">')
+        self.assertEqual(self.image(self.saved_file("webp")).size, (800, 1200))
+
+    def test_gif_svg_and_fonts_are_never_touched(self):
+        import io
+        from PIL import Image
+        frames = [Image.new("RGB", (1600, 1600), c) for c in ("red", "blue")]
+        buf = io.BytesIO()
+        frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:])
+        gif = buf.getvalue()
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="4000"/>'
+        font = b"wOF2" * 100_000
+        out = self.serve({"https://x.test/a.gif": ("image/gif", gif), "https://x.test/v.svg": ("image/svg+xml", svg),
+                          "https://x.test/f.woff2": ("font/woff2", font)}, "https://x.test/",
+                         '<style>@font-face{src:url(/f.woff2)}</style><img src="/a.gif"><img src="/v.svg">')
+        self.assertEqual(self.saved_file("gif"), gif)
+        self.assertEqual(self.saved_file("woff2"), font)
+        self.assertIn("data:image/svg+xml;base64,", out)
+
+    def test_an_animated_webp_is_kept_as_it_came(self):
+        import io
+        from PIL import Image
+        frames = [Image.effect_noise((1600, 1600), 60).convert("RGB") for _ in range(2)]
+        buf = io.BytesIO()
+        frames[0].save(buf, "WEBP", save_all=True, append_images=frames[1:], quality=95)
+        anim = buf.getvalue()
+        self.serve({"https://x.test/a.webp": ("image/webp", anim)}, "https://x.test/", '<img src="/a.webp">')
+        self.assertEqual(self.saved_file("webp"), anim)
+
+    def test_bytes_pillow_cannot_read_are_kept_as_they_came(self):
+        junk = b"\xff\xd8" + b"not really a jpeg" * 30_000
+        self.serve({"https://x.test/j.jpg": ("image/jpeg", junk)}, "https://x.test/", '<img src="/j.jpg">')
+        self.assertEqual(self.saved_file("jpg"), junk)
+
+    def test_a_decompression_bomb_is_kept_as_it_came(self):
+        from unittest import mock
+        from notes import snapshot
+        big = photo(3000, 2000)
+        with mock.patch.object(snapshot, "SHRINK_MAX_PIXELS", 1_000_000):
+            self.assertEqual(snapshot.shrink_image(big, "image/jpeg"), (big, "image/jpeg"))
+
+    def test_a_result_that_is_not_smaller_is_not_used(self):
+        from unittest import mock
+        from PIL import Image
+        from notes import snapshot
+        big = photo(3000, 2000, quality=60)
+
+        def bloated(im, fp, fmt=None, **kw):
+            fp.write(b"x" * (len(big) + 1))
+        with mock.patch.object(Image.Image, "save", bloated):
+            self.assertEqual(snapshot.shrink_image(big, "image/jpeg"), (big, "image/jpeg"))
+
+    def test_a_colour_key_transparency_is_kept(self):
+        # A grey PNG whose black is see-through (a tRNS colour key, no alpha channel).
+        import io
+        from PIL import Image
+        im = Image.effect_noise((2400, 1600), 60)
+        im.paste(0, (0, 0, 2400, 400))
+        buf = io.BytesIO()
+        im.save(buf, "PNG", transparency=0)
+        self.serve({"https://x.test/k.png": ("image/png", buf.getvalue())}, "https://x.test/", '<img src="/k.png">')
+        out = self.image(self.saved_file("webp"))
+        self.assertEqual(out.mode, "RGBA")
+        self.assertEqual(out.getpixel((10, 10))[3], 0)        # the keyed band: still see-through
+        self.assertEqual(out.getpixel((600, 700))[3], 255)    # the rest: solid
+
+    def test_strips_are_never_resized(self):
+        # A CSS sprite strip and a long infographic: scaled to 1200px they would be wrong or unreadable.
+        sprite = photo(64, 3000, "PNG")
+        tall = photo(800, 5000, quality=95)
+        self.assertGreater(len(tall), 300_000)
+        self.serve({"https://x.test/sprite.png": ("image/png", sprite), "https://x.test/tall.jpg": ("image/jpeg", tall)},
+                   "https://x.test/", '<i style="background:url(/sprite.png) 0 -64px"></i><img src="/tall.jpg">')
+        self.assertEqual(self.saved_file("png"), sprite)
+        self.assertEqual(self.saved_file("jpg"), tall)
+
+    def test_a_stylesheet_picture_keeps_its_size(self):
+        # A sprite sheet's icons are found by pixel offsets: a picture a stylesheet uses is only re-encoded.
+        sheet = photo(2000, 2000, "PNG")
+        self.serve({"https://x.test/s.css": ("text/css", b".i{background:url(sheet.png) -64px 0}"),
+                    "https://x.test/sheet.png": ("image/png", sheet)}, "https://x.test/",
+                   '<link rel="stylesheet" href="/s.css"><i class="i"></i>')
+        data = self.saved_file("webp")
+        self.assertEqual(self.image(data).size, (2000, 2000))
+        self.assertLess(len(data), len(sheet))
+
+    def test_one_photo_under_two_urls_is_stored_once(self):
+        import re
+        big = photo(2400, 1600, quality=95)
+        out = self.serve({"https://x.test/a.jpg": ("image/jpeg", big), "https://x.test/a.jpg?v=2": ("image/jpeg", big)},
+                         "https://x.test/", '<img src="/a.jpg"><img src="/a.jpg?v=2">')
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(len(set(re.findall(r"/media/web-pages/9/[0-9a-f]{20}\.webp", out))), 1)
+
 class CrawlBudgetTests(TestCase):
     """A crawl shares what its pages have in common, keeps its pages small, and stops at its budget."""
 
