@@ -217,6 +217,13 @@ class GatewayAddressTests(SimpleTestCase):
         status, h = self.run_gw({}, "/mail/inbox", "home")
         self.assertEqual((status, h.get("X-Accel-Redirect"), h.get("X-Kern-Noapp")), (404, "/_kern_spa", "1"))
 
+    def test_no_app_on_the_apps_port_is_a_plain_404_before_addresses_are_set(self):
+        # The apps port has no Kern page: a redirect to one made nginx loop (a 500 at its root).
+        for path in ("/", "/nothing/"):
+            status, h = self.run_gw({}, path, "apps")
+            self.assertEqual(status, 404)
+            self.assertNotIn("X-Accel-Redirect", h)
+
     def test_separate_addresses_serve_apps_only_on_the_apps_address(self):
         rt = mock.Mock(app={**self.a, "owner_ok": True})
         status, h = self.run_gw(self.ADDR, "/hens/", "home", find=rt)  # an app path on the home address

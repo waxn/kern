@@ -224,7 +224,7 @@ class Gateway:
         on_apps = request.headers.get("X-Kern-Surface") == "apps"
         if addrs and not on_apps:
             return _no_app()  # separate addresses: apps only on the apps address
-        spa = not (addrs and on_apps)
+        spa = not on_apps  # the apps port has no Kern page to fall back to, with or without separate addresses
         if addrs:
             request["kern_frame_ancestors"] = f"'self' {addrs['notes']} {addrs['home']}"
         m = re.match(r"^/([a-z0-9][a-z0-9-]{0,39})(/.*)?$", path)
