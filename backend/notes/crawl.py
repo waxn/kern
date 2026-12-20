@@ -50,7 +50,8 @@ MAX_PAGES = _env_int("KERN_CRAWL_MAX_PAGES", 5000)
 LINKS_PER_PAGE = {1: 1000, 2: 200, 3: 60}
 PAGE_SECONDS = 30  # for a crawled page's stylesheets and assets (a bookmark gets snapshot.TIME_BUDGET)
 PAGE_BYTES = 10_000_000  # new files one page may add (a bookmark gets snapshot.MAX_TOTAL)
-MAX_CRAWL_ASSET = 2_000_000  # one image, font or stylesheet of a linked page (a bookmark gets snapshot.MAX_ASSET)
+MAX_CRAWL_ASSET = 2_000_000  # one image, font or stylesheet of a linked page as saved (a bookmark gets snapshot.MAX_ASSET)
+MAX_CRAWL_DOWNLOAD = 15_000_000  # one file as fetched: a camera-sized photo, saved once it is shrunk under MAX_CRAWL_ASSET
 MAX_CRAWL_BYTES = _env_int("KERN_CRAWL_MAX_BYTES", 5_000_000_000)  # files plus compressed html; stops before going over
 MIN_FREE_BYTES = 1_000_000_000  # never fill the disk: the crawl stops while this much is still free
 CRAWL_IMAGE_WIDTH = 1100  # the widest image a crawled page takes from a srcset (a bookmark: 1600)
@@ -226,9 +227,11 @@ def _fetch_page(url: str, pacer: _Pacer, a_id, store: snapshot.Store, layer: int
     page = snapshot.decode_html(data, header)
     if "html" not in ctype and not page.lstrip()[:200].lower().startswith(("<!doctype html", "<html")):
         return "skip", None, final  # not a page (a file behind an ordinary-looking link): nothing to save
-    # The last layers keep stylesheets and small images only (see snapshot.LEAN_IMAGE_BYTES).
+    # The last layers keep stylesheets and small images only (see snapshot.LEAN_IMAGE_BYTES): a photo is
+    # fetched up to snapshot.LEAN_DOWNLOAD and kept if it shrinks under that.
     snap = snapshot.Snapshot(key(a_id), final, keep=True, seconds=PAGE_SECONDS, max_bytes=PAGE_BYTES,
-                             max_asset=MAX_CRAWL_ASSET, lean=layer >= 2, store=store, widest=CRAWL_IMAGE_WIDTH)
+                             max_asset=MAX_CRAWL_ASSET, lean=layer >= 2, store=store, widest=CRAWL_IMAGE_WIDTH,
+                             max_download=MAX_CRAWL_DOWNLOAD)
     try:
         html = snap.build(page)
     except Exception as e:

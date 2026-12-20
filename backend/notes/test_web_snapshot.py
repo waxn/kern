@@ -261,6 +261,41 @@ class PhotoShrinkTests(TestCase):
         self.assertEqual(self.image(data).size, (2000, 2000))
         self.assertLess(len(data), len(sheet))
 
+    def test_a_photo_over_the_saved_limit_is_fetched_and_kept_once_shrunk(self):
+        # A crawled page saves files up to 2 MB, but fetches up to 15 MB: a camera photo fits once shrunk.
+        big = photo(4000, 3000, quality=98)
+        self.assertGreater(len(big), 2_000_000)
+        out = self.serve({"https://x.test/cam.jpg": ("image/jpeg", big)}, "https://x.test/", '<img src="/cam.jpg">',
+                         max_asset=2_000_000, max_download=15_000_000)
+        self.assertRegex(out, r'src="/media/web-pages/9/[0-9a-f]{20}\.webp"')
+        self.assertLess(len(self.saved_file("webp")), 2_000_000)
+
+    def test_a_crawls_last_layer_keeps_photos_that_shrink_under_its_limit(self):
+        from notes import snapshot
+        mid = photo(2400, 1600, quality=85)
+        self.assertTrue(snapshot.LEAN_IMAGE_BYTES < len(mid) < snapshot.LEAN_DOWNLOAD)
+        self.serve({"https://x.test/m.jpg": ("image/jpeg", mid)}, "https://x.test/", '<img src="/m.jpg">',
+                   max_asset=2_000_000, max_download=15_000_000, lean=True)
+        self.assertLessEqual(len(self.saved_file("webp")), snapshot.LEAN_IMAGE_BYTES)
+
+    def test_what_does_not_shrink_under_the_saved_limit_is_refused(self):
+        # A GIF (never shrunk) over the saved limit: fetched, refused, and not asked for again.
+        from notes import snapshot
+        gif = b"GIF89a" + b"\x00" * 2_500_000
+        store = snapshot.Store()
+        out = self.serve({"https://x.test/a.gif": ("image/gif", gif)}, "https://x.test/", '<img src="/a.gif">',
+                         max_asset=2_000_000, max_download=15_000_000, store=store)
+        self.assertEqual(self.saved, [])
+        self.assertNotIn("/media/", out)
+        self.assertEqual(store.failed, {("https://x.test/a.gif", 2_000_000)})
+
+    def test_a_pages_byte_budget_counts_what_it_saves(self):
+        # Two photos fetch 2 x 1.9 MB but save a few hundred KB: both fit a 1 MB page budget.
+        files = {f"https://x.test/{n}.jpg": ("image/jpeg", photo(2400, 1600, quality=85)) for n in "ab"}
+        out = self.serve(files, "https://x.test/", '<img src="/a.jpg"><img src="/b.jpg">',
+                         max_bytes=1_000_000, max_asset=2_000_000, max_download=15_000_000)
+        self.assertEqual(out.count('.webp"'), 2)
+
     def test_one_photo_under_two_urls_is_stored_once(self):
         import re
         big = photo(2400, 1600, quality=95)
@@ -368,7 +403,7 @@ class CrawlBudgetTests(TestCase):
         self.assertIn("https://ext.test/deep.css", self.fetched)       # stylesheets kept
         self.assertIn("https://ext.test/small.png", self.fetched)      # small images kept
         self.assertNotIn("https://ext.test/f2.woff2", self.fetched)    # fonts skipped on the last layer
-        # The large image is requested, but refused on its size (headers only): nothing of it is kept.
+        # The large image is fetched, but it is no photo that shrinks under the lean limit: nothing of it is kept.
         import os
         d = os.path.join(self.media, "web-pages", f"c{self.a.id}")
         self.assertTrue(all(os.path.getsize(os.path.join(d, n)) <= 300_000 for n in os.listdir(d)))

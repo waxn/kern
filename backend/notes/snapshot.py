@@ -29,7 +29,9 @@ FOLDER = "web-pages"
 MAX_HTML = 5_000_000
 MAX_CSS = 2_000_000
 MAX_ASSET = 10_000_000
-LEAN_IMAGE_BYTES = 300_000  # a crawl's last layers: no fonts, and no image larger than this
+LEAN_IMAGE_BYTES = 300_000  # a crawl's last layers: no fonts, and no image larger than this as saved
+LEAN_DOWNLOAD = 3_000_000  # ...but a photo up to this is fetched: shrunk, it usually fits (see shrink_image)
+DOWNLOAD_FACTOR = 4  # one capture fetches at most this many times what it may save
 MAX_TOTAL = 60_000_000
 MAX_ASSETS = 300
 TIME_BUDGET = 40  # seconds for all stylesheets and assets
@@ -76,7 +78,8 @@ CSS_IMPORT = re.compile(r"""@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?\
 class Budget:
     def __init__(self, seconds: float = TIME_BUDGET):
         self.deadline = time.monotonic() + seconds
-        self.bytes = 0
+        self.bytes = 0  # saved
+        self.downloaded = 0
         self.count = 0
 
     def left(self) -> float:
@@ -276,12 +279,14 @@ class Store:
 class Snapshot:
     """keep=True adds to the folder instead of starting it afresh, and stylesheets go in it as files: the
     pages of one crawl share a folder and a Store, so each asset and stylesheet is fetched and kept once.
-    seconds and max_bytes bound this one capture; max_asset caps one file; lean (a crawl's last layers)
-    skips fonts and large images. Crawled pages get less than a bookmark."""
+    seconds and max_bytes bound this one capture; max_asset caps one file as saved, and max_download (at
+    least max_asset) one file as fetched, so a large photo can be fetched and kept once shrink_image has
+    made it small enough. lean (a crawl's last layers) skips fonts and large images. Crawled pages get less
+    than a bookmark."""
 
     def __init__(self, archive_id, page_url: str, keep: bool = False, seconds: float = TIME_BUDGET,
                  max_bytes: int = MAX_TOTAL, max_asset: int = MAX_ASSET, lean: bool = False,
-                 store: Store | None = None, widest: int = 1600):
+                 store: Store | None = None, widest: int = 1600, max_download: int | None = None):
         self.dir = os.path.join(str(tenancy.media_root()), FOLDER, str(archive_id))
         self.url_prefix = f"{settings.MEDIA_URL}{FOLDER}/{archive_id}/"
         self.page_url = page_url
@@ -289,6 +294,7 @@ class Snapshot:
         self.keep = keep
         self.max_bytes = max_bytes
         self.max_asset = max_asset
+        self.max_download = max(max_asset, max_download or 0)
         self.lean = lean  # no fonts, and only small images (a crawl's last layers)
         self.widest = widest  # the widest image taken from a srcset (smaller for a crawl's pages)
         self.budget = Budget(seconds)
@@ -400,12 +406,13 @@ class Snapshot:
             done = self.assets.get(url)
         if done:  # saved already (by this page or an earlier page of the same crawl)
             return done
-        limit = self.max_asset
+        limit, download = self.max_asset, self.max_download
         if self.lean:
             if FONT_EXT.search(urlparse(url).path):
                 return None
-            limit = min(limit, LEAN_IMAGE_BYTES)
-        if self.budget.left() <= 0 or self.budget.bytes > self.max_bytes:
+            limit, download = min(limit, LEAN_IMAGE_BYTES), min(download, max(LEAN_DOWNLOAD, LEAN_IMAGE_BYTES))
+        if self.budget.left() <= 0 or self.budget.bytes > self.max_bytes \
+                or self.budget.downloaded > self.max_bytes * DOWNLOAD_FACTOR:
             return None
         with self.store.lock:
             if (url, limit) in self.store.failed:
@@ -418,7 +425,7 @@ class Snapshot:
                 return self.assets.get(url)
         refused = False
         try:
-            local, refused = self._fetch_asset(url, limit)
+            local, refused = self._fetch_asset(url, limit, download)
         finally:
             self.store.release(claim)
         if refused:  # gone, too big or not a picture: no other page of the crawl asks again
@@ -426,11 +433,12 @@ class Snapshot:
                 self.store.failed.add((url, limit))
         return local
 
-    def _fetch_asset(self, url, limit) -> tuple[str | None, bool]:
+    def _fetch_asset(self, url, limit, download=None) -> tuple[str | None, bool]:
         """(local url or None, whether the file itself was refused: too big, gone, not allowed; a timeout,
-        a busy server or this page's budget running out is not, so another page may still get it)."""
+        a busy server or this page's budget running out is not, so another page may still get it).
+        Fetched up to `download` bytes; kept only if it is at most `limit` once shrink_image is done."""
         try:
-            final, ctype, data, _h = self.fetch(url, "image/*,font/*,*/*;q=0.1", limit)
+            final, ctype, data, _h = self.fetch(url, "image/*,font/*,*/*;q=0.1", max(limit, download or 0))
         except ValueError:  # too large, an address that isn't allowed, too many redirects
             return None, True
         except requests.HTTPError as e:
@@ -438,16 +446,20 @@ class Snapshot:
             return None, code in (400, 401, 403, 404, 410, 451)
         except Exception:
             return None, False
+        self.budget.downloaded += len(data)
+        if self.lean and ctype in FONT_TYPES:
+            return None, False
+        if ctype != "image/svg+xml":
+            data, ctype = shrink_image(data, ctype, resize=url not in self.css_assets)
+        if len(data) > limit:  # too large even shrunk (or not a photo that shrinks): refused for its size
+            return None, True
         self.budget.bytes += len(data)
         if self.budget.bytes > self.max_bytes:
-            return None, False
-        if self.lean and ctype in FONT_TYPES:
             return None, False
         if ctype == "image/svg+xml":
             # Inline: an SVG file served from Kern's own address could run scripts if opened directly.
             local = "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
         else:
-            data, ctype = shrink_image(data, ctype, resize=url not in self.css_assets)
             ext = IMAGE_TYPES.get(ctype) or FONT_TYPES.get(ctype)
             if not ext and ctype in ("application/octet-stream", "binary/octet-stream", ""):
                 m = FONT_EXT.search(urlparse(final).path)
