@@ -16,3 +16,9 @@ try {
 		}
 	}
 } catch (e) {}
+// This address's own tab icon (Notes, Mail…), remembered by lib/state/favicon.ts, instead of Kern's.
+try {
+	var f = localStorage.getItem('kern:favicon');
+	var l = document.querySelector('link[rel="icon"]');
+	if (l && f && f.indexOf('data:image/svg+xml,') === 0) l.href = f;
+} catch (e) {}
