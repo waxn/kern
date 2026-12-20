@@ -183,7 +183,18 @@ class MailPushService : Service() {
             if (since != null) append("?since=").append(since)
             if (wait != null) append("&wait=").append(wait)
         }
-        val req = Request.Builder().url(api.base + "/api/mail/changes" + q).header("X-Kern", "1").header("Accept", "application/json").build()
+        val sent = System.currentTimeMillis()
+        return try {
+            fetchChanges(q, wait)
+        } catch (e: ApiError) {
+            // Not signed in on the mail address yet: take the home address's sign-in over, once.
+            if (e.status == 401 && api.separate && api.connect(api.mailBase, sent)) fetchChanges(q, wait) else throw e
+        }
+    }
+
+    private suspend fun fetchChanges(q: String, wait: Int?): MailChanges {
+        val api = app.api
+        val req = Request.Builder().url(api.mailBase + "/api/mail/changes" + q).header("X-Kern", "1").header("Accept", "application/json").build()
         val client = api.http.newBuilder().readTimeout((wait ?: 0) + 30L, TimeUnit.SECONDS).build()
         val call = client.newCall(req)
         val text = suspendCancellableCoroutine { cont ->

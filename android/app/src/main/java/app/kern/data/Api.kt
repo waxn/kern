@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -105,21 +107,88 @@ class Api(context: Context, private val settings: Settings) {
     private val _signedOut = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val signedOut = _signedOut.asSharedFlow()
 
-    val base: String get() = settings.serverUrl.trimEnd('/')
+    // ---- Kern's addresses
+    // A server can keep each part of Kern on its own address (home, notes, mail; /api/site says which).
+    // Each address answers only its own routes and has its own sign-in: the app signs in on the home
+    // address, and the others take that sign-in over the way a browser does (accounts/handoff.py).
+    // On a single address every one of these is the address you typed.
+
+    /** The address of one part of Kern: "home", "notes" or "mail". */
+    fun address(part: String): String = settings.addresses[part] ?: settings.serverUrl.trimEnd('/')
+
+    /** Whether this server keeps its parts on separate addresses. */
+    val separate: Boolean get() = settings.addresses.isNotEmpty()
+
+    /** Notes, files, bookmarks, git: most of what the app shows. */
+    val base: String get() = address("notes")
+    val mailBase: String get() = address("mail")
+
+    /** Which address answers a server path such as `/api/mail/threads` or `/media/…`. */
+    fun hostFor(path: String): String = address(partFor(path))
 
     /** Absolute URL for a server path such as `/media/…`; leaves full URLs alone. */
     fun abs(path: String?): String? {
         if (path.isNullOrBlank()) return null
         if (path.startsWith("http://") || path.startsWith("https://")) return path
-        return base + (if (path.startsWith("/")) path else "/$path")
+        val p = if (path.startsWith("/")) path else "/$path"
+        return hostFor(p) + p
+    }
+
+    /** Keep the addresses a server's /api/site (or sign-in) answer names. */
+    fun learn(site: SiteInfo) {
+        if (site.addresses.isNotEmpty() || settings.addresses.isNotEmpty()) settings.addresses = site.addresses
+    }
+
+    private val connectLock = Mutex()
+    private val connectedAt = mutableMapOf<String, Long>()
+
+    /**
+     * Sign one of the other addresses in from the home address's session, as a browser would: its
+     * /api/auth/start sends us to home for a one-time ticket and back, ending on its /api/health.
+     * True when that address now has its own session, false when home isn't signed in either (it sent us
+     * to its sign-in page). Unreachable: ApiError(0), the usual offline path, so a dropped connection never
+     * signs anyone out. Requests that failed before another one connected it ([since]) don't connect it again.
+     */
+    suspend fun connect(host: String, since: Long = System.currentTimeMillis()): Boolean = connectLock.withLock {
+        if ((connectedAt[host] ?: 0L) >= since) return@withLock true
+        val ok = withContext(Dispatchers.IO) {
+            try {
+                val req = Request.Builder().url("$host/api/auth/start?next=%2Fapi%2Fhealth").header("Accept", "application/json").build()
+                http.newCall(req).execute().use { r ->
+                    r.isSuccessful && r.request.url.toString().startsWith("$host/api/health")
+                }
+            } catch (e: IOException) {
+                throw ApiError(0, "Cannot reach the server.")
+            } catch (e: IllegalArgumentException) {
+                false
+            }
+        }
+        if (ok) connectedAt[host] = System.currentTimeMillis()
+        ok
+    }
+
+    /**
+     * Ask the server again where its parts are (after it answered "not on this address": it was moved to
+     * separate addresses, or the app hasn't asked yet). True when that changed where requests go.
+     */
+    private fun relearn(): Boolean = try {
+        val before = settings.addresses
+        val req = Request.Builder().url(address("home") + "/api/site").header("Accept", "application/json").build()
+        http.newCall(req).execute().use { r ->
+            if (r.isSuccessful) learn(decode<SiteInfo>(r.body?.string().orEmpty()))
+        }
+        settings.addresses != before
+    } catch (e: Exception) {
+        false
     }
 
     suspend fun raw(method: String, path: String, body: RequestBody? = null): String = withContext(Dispatchers.IO) {
         if (base.isBlank()) throw ApiError(0, "Set your server address first.")
-        val res = try {
+        var host = hostFor("/api$path")
+        fun send() = try {
             // Built inside the try: a malformed server address makes url() throw IllegalArgumentException.
             val req = Request.Builder()
-                .url(base + "/api" + path)
+                .url(host + "/api" + path)
                 .header("X-Kern", "1")
                 .header("Accept", "application/json")
                 .method(method, body ?: if (method == "GET" || method == "DELETE") null else "{}".toRequestBody(JSON))
@@ -130,9 +199,25 @@ class Api(context: Context, private val settings: Settings) {
         } catch (e: IllegalArgumentException) {
             throw ApiError(0, "That server address is not valid.")
         }
+        val sent = System.currentTimeMillis()
+        var res = send()
+        if (res.code == 404 && !AUTH_PATHS.containsMatchIn(path) && res.peekBody(4096).string().contains("\"wrong_surface\"")) {
+            res.close()
+            if (relearn()) host = hostFor("/api$path")
+            res = send()
+        }
+        // Not signed in on this address yet (or its session ended): take the home address's sign-in over, once.
+        if (res.code == 401 && host != address("home") && !AUTH_PATHS.containsMatchIn(path)) {
+            res.close()
+            if (!connect(host, sent)) {
+                _signedOut.tryEmit(Unit)
+                throw ApiError(401, "Signed out. Sign in again.")
+            }
+            res = send()
+        }
         res.use {
             val text = it.body?.string().orEmpty()
-            if (it.code == 401 && !Regex("^/(auth|setup|site)").containsMatchIn(path)) _signedOut.tryEmit(Unit)
+            if (it.code == 401 && !AUTH_PATHS.containsMatchIn(path)) _signedOut.tryEmit(Unit)
             if (!it.isSuccessful) {
                 val data = runCatching { KernJson.parseToJsonElement(text) }.getOrNull()
                 val detail = (data as? JsonObject)?.get("detail")?.jsonPrimitive?.contentOrNull
@@ -177,6 +262,17 @@ class Api(context: Context, private val settings: Settings) {
 
     companion object {
         val JSON = "application/json".toMediaType()
+        /** Signing in and what the sign-in page needs: never a reason to sign out. */
+        private val AUTH_PATHS = Regex("^/(auth|setup|site)")
+        /** Answered by the home address (where you sign in) on a server with separate addresses. */
+        private val HOME_PATHS = Regex("^/api/(home/|auth/|site/?$|health/?$|setup)")
+
+        /** Which part of Kern answers a server path: "mail", "home" or "notes" (the server's kern/middleware.py). */
+        fun partFor(path: String): String = when {
+            path.startsWith("/api/mail/") -> "mail"
+            HOME_PATHS.containsMatchIn(path) -> "home"
+            else -> "notes"
+        }
     }
 }
 

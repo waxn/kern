@@ -11,7 +11,23 @@ class Settings(context: Context) {
 
     var serverUrl: String
         get() = p.getString("server", "") ?: ""
-        set(v) = p.edit().putString("server", v.trim().trimEnd('/')).apply()
+        set(v) {
+            val url = v.trim().trimEnd('/')
+            if (url != serverUrl) p.edit().remove("addresses").apply() // another server: its own addresses
+            p.edit().putString("server", url).apply()
+        }
+
+    /**
+     * Where each part of Kern answers ("home", "notes", "mail"), as the server's /api/site said; empty
+     * when it all runs on the one address (see Api.address).
+     */
+    var addresses: Map<String, String>
+        get() = runCatching { KernJson.decodeFromString<Map<String, String>>(p.getString("addresses", null) ?: "{}") }.getOrDefault(emptyMap())
+        set(v) {
+            val ok = listOf("home", "notes", "mail").all { k -> v[k].orEmpty().let { it.startsWith("https://") || it.startsWith("http://") } }
+            val keep = if (ok) v.filterKeys { it in setOf("home", "notes", "mail") }.mapValues { it.value.trimEnd('/') } else emptyMap()
+            if (keep != addresses) p.edit().putString("addresses", KernJson.encodeToString(keep)).apply()
+        }
 
     private val _theme = MutableStateFlow(p.getString("theme", "system") ?: "system")
     val theme: StateFlow<String> = _theme

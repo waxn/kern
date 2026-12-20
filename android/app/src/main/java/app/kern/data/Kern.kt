@@ -44,11 +44,11 @@ fun toJson(v: Any?): JsonElement = when (v) {
 /** Every endpoint the app uses, mirroring the web client. */
 class Kern(val api: Api) {
     // ---- accounts
-    suspend fun site(): SiteInfo = api.get("/site")
+    suspend fun site(): SiteInfo = api.get<SiteInfo>("/site").also { api.learn(it) }
     /** With two-factor sign-in on, the server answers 401 + needs_code until a code (or recovery code) is sent. */
     suspend fun login(username: String, password: String, code: String = ""): SiteInfo =
-        api.post("/auth/login", if (code.isBlank()) jsonOf("username" to username, "password" to password)
-                                else jsonOf("username" to username, "password" to password, "code" to code.trim()))
+        api.post<SiteInfo>("/auth/login", if (code.isBlank()) jsonOf("username" to username, "password" to password)
+                                else jsonOf("username" to username, "password" to password, "code" to code.trim())).also { api.learn(it) }
     suspend fun signup(username: String, email: String, password: String): SiteInfo =
         api.post("/auth/signup", jsonOf("username" to username, "email" to email, "password" to password))
     suspend fun logout() { runCatching { api.raw("POST", "/auth/logout") }; api.cookieJar.clear() }
@@ -152,7 +152,7 @@ class Kern(val api: Api) {
     suspend fun webVersions(id: Long): List<WebVersion> = api.get("/web/$id/versions")
     suspend fun saveWebVersion(id: Long): WebVersion = api.post("/web/$id/versions")
     /** A saved version as HTML (served sandboxed, like the snapshot), for a WebView. */
-    fun webVersionPage(id: Long, version: Long) = api.base + "/api/web/$id/versions/$version/page"
+    fun webVersionPage(id: Long, version: Long) = api.abs("/api/web/$id/versions/$version/page")!!
     suspend fun webItem(id: Long): WebItem = api.get("/web/$id")
     suspend fun addWeb(url: String, title: String = "", notes: String = ""): WebItem = api.post("/web/archive", jsonOf("url" to url, "title" to title, "notes" to notes))
     suspend fun updateWeb(id: Long, vararg fields: Pair<String, Any?>): WebItem = api.patch("/web/$id", jsonOf(*fields))

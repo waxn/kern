@@ -155,7 +155,7 @@ fun SettingsScreen(ws: Workspace, nav: Nav) {
                     app.kern.ui.components.Divider()
                     Item("Open web app") { openUrl(ctx, s.serverUrl) }
                     app.kern.ui.components.Divider()
-                    Item("Server, AI, backups and import (web)") { openUrl(ctx, s.serverUrl + "/settings") }
+                    Item("Server, AI, backups and import (web)") { openUrl(ctx, ws.kern.api.base + "/settings") }
                     app.kern.ui.components.Divider()
                     Item("Sign out", danger = true) { confirmOut = true }
                 }

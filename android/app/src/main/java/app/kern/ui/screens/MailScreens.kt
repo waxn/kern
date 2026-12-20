@@ -1300,7 +1300,7 @@ private fun Attachments(m: MailMessage, files: List<app.kern.data.MailAttachment
     val snack = LocalSnack.current
     val k = kern
     var opening by remember { mutableStateOf<Long?>(null) }
-    val base = ctx.app.api.base
+    val base = ctx.app.api.mailBase
     androidx.compose.foundation.layout.FlowRow(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1345,7 +1345,7 @@ private suspend fun openAttachment(ctx: android.content.Context, message: Long, 
         val name = a.filename.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimStart('.').ifBlank { "attachment" }.take(120)
         val f = java.io.File(dir, name)
         if (!f.exists() || f.length() == 0L) {
-            val req = okhttp3.Request.Builder().url("${api.base}/api/mail/messages/$message/attachments/${a.id}").build()
+            val req = okhttp3.Request.Builder().url("${api.mailBase}/api/mail/messages/$message/attachments/${a.id}").build()
             try {
                 api.http.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) throw ApiError(r.code, "Couldn't download ${a.filename}.")
@@ -1386,7 +1386,7 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
     val ctx = LocalContext.current
     val k = kern
     val api = ctx.app.api
-    val server = remember(api.base) { runCatching { android.net.Uri.parse(api.base) }.getOrNull() }
+    val server = remember(api.mailBase) { runCatching { android.net.Uri.parse(api.mailBase) }.getOrNull() }
     val origin = server?.let { "${it.scheme}://${it.encodedAuthority}" } ?: ""
     val prefix = server?.encodedPath?.trimEnd('/') ?: ""
     // Plain text keeps its line breaks, tabs and runs of spaces (pre-wrap); text laid out in columns
@@ -1508,7 +1508,7 @@ private fun EmailView(b: MailBody, original: Boolean = false) {
                             return refused()
                         }
                         return try {
-                            val url = api.base + path + (u.encodedQuery?.let { "?$it" } ?: "")
+                            val url = api.mailBase + path + (u.encodedQuery?.let { "?$it" } ?: "")
                             val res = api.imageHttp.newCall(okhttp3.Request.Builder().url(url).header("Accept", "image/*").build()).execute()
                             var type = res.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() ?: ""
                             // Inline pictures attached with a generic type: trust the bytes, like a browser does.

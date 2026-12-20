@@ -278,7 +278,7 @@ fun MailSettingsScreen(ws: Workspace, nav: Nav) {
             group("Account") {
                 Column(Modifier.padding(16.dp)) {
                     Text((user as? Session.SignedIn)?.user?.username ?: "", style = MaterialTheme.typography.bodyLarge)
-                    Text(ws.kern.api.base, style = MaterialTheme.typography.bodySmall, color = k.text3)
+                    Text(ws.kern.api.mailBase, style = MaterialTheme.typography.bodySmall, color = k.text3)
                     Spacer(Modifier.height(4.dp))
                     Text("Folders, filters, signatures, templates and blocked senders are in Kern's web settings (Settings → Mail).",
                         style = MaterialTheme.typography.bodySmall, color = k.text3)

@@ -34,6 +34,8 @@ data class SiteInfo(
     @SerialName("allow_mail") val allowMail: Boolean = true,
     val user: User? = null,
     val pending: Boolean = false,
+    /** Separate addresses for home, notes, mail and apps; empty on a single address. */
+    val addresses: Map<String, String> = emptyMap(),
 )
 
 @Serializable

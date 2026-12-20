@@ -146,7 +146,7 @@ internal object ContactPictures {
         }
         if (version == null) return null
         // "u" keeps two accounts' pictures apart in the image cache.
-        return "${ctx.app.api.base}/api/mail/avatar?a=${Uri.encode(key)}&v=$version&u=${Uri.encode(ctx.app.settings.user?.username ?: "")}"
+        return "${ctx.app.api.mailBase}/api/mail/avatar?a=${Uri.encode(key)}&v=$version&u=${Uri.encode(ctx.app.settings.user?.username ?: "")}"
     }
 }
 
