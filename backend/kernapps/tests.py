@@ -216,6 +216,8 @@ class GatewayAddressTests(SimpleTestCase):
     def test_no_app_on_a_single_address_shows_kern(self):
         status, h = self.run_gw({}, "/mail/inbox", "home")
         self.assertEqual((status, h.get("X-Accel-Redirect"), h.get("X-Kern-Noapp")), (404, "/_kern_spa", "1"))
+        # nginx serves index.html with this Content-Type: it must be HTML, or the page shows as text.
+        self.assertTrue(h.get("Content-Type", "").startswith("text/html"), h.get("Content-Type"))
 
     def test_no_app_on_the_apps_port_is_a_plain_404_before_addresses_are_set(self):
         # The apps port has no Kern page: a redirect to one made nginx loop (a 500 at its root).

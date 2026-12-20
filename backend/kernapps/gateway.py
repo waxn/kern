@@ -107,7 +107,11 @@ def _no_app(spa: bool = True) -> web.Response:
     headers = {"X-Kern-Noapp": "1", "Cache-Control": "no-store"}
     if spa:
         headers["X-Accel-Redirect"] = SPA
-    resp = web.Response(status=404, text="Not an app.", headers=headers)
+        # nginx keeps this response's Content-Type for the page it serves instead: text/plain here made
+        # browsers show Kern's page as source text (nosniff), on every address but the root.
+        resp = web.Response(status=404, body=b"", content_type="text/html", charset="utf-8", headers=headers)
+    else:
+        resp = web.Response(status=404, text="Not an app.", headers=headers)
     resp._kern_own = True  # the one response allowed to carry X-Accel-* (see _finish)
     return resp
 
