@@ -175,6 +175,7 @@ class Deadline:
 class Fetched:
     content_type: str
     body: bytes
+    url: str = ""  # where it came from in the end, after redirects
 
 
 def fetch(url: str, *, resolver=resolve_public, types=None, limit: int | None = None,
@@ -231,7 +232,7 @@ def fetch(url: str, *, resolver=resolve_public, types=None, limit: int | None = 
                 ctype = sniff(body) or ""
                 if not ctype:
                     raise ProxyError("not a picture")
-            return Fetched(ctype, body)
+            return Fetched(ctype, body, url)
         except (OSError, http.client.HTTPException) as exc:
             if dog.fired:
                 raise ProxyError("too slow") from exc

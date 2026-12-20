@@ -117,7 +117,7 @@ def suggest(q: str, limit: int = 12) -> list:
 
 
 def photo_versions(addresses=None) -> dict[str, int]:
-    qs = ContactPhoto.objects.exclude(source="")
+    qs = ContactPhoto.objects.exclude(source="").exclude(address__startswith="~")  # ~: per-domain store
     if addresses is not None:
         qs = qs.filter(address__in=list(addresses))
     return dict(qs.values_list("address", "version"))

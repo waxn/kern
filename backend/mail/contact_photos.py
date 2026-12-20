@@ -9,7 +9,9 @@ Where a picture can come from, best first:
    passes DMARC (mail/brand.py). Kept per domain under ``@<domain>`` and only shown next to a
    message that itself passed (the message's ``from.brand``).
 4. **gravatar** (opt-in): gravatar.com is asked for the SHA-256 of the address.
-5. **site** (opt-in): the icon of the company's website, for addresses at their own domain.
+5. **site** (on unless turned off): the icon of the company's own website (mail/siteicon.py), for
+   addresses at a company domain that have no other picture and no company logo. Looked up once per
+   domain and kept under ``~<domain>``; never for gmail.com-style providers.
 
 (Profile pictures that Gmail or Outlook show are not part of the email: Google and Microsoft
 only give them to someone signed in to their own accounts.)
@@ -21,9 +23,10 @@ SECURITY (review carefully):
 * Outside lookups are off until you turn them on, and run only in the mail worker.
 * Every fetch goes through the image proxy's guard (mail/imgproxy.py): public addresses only,
   pinned, redirects re-checked, no cookies.
-* A website is only contacted for senders you wrote to, added, or whose mail you read, never for
-  junk or suspicious mail, and only at the registrable domain, so a per-recipient subdomain in a
-  spam address can't be used to learn that your address is live.
+* A website is only contacted for senders you wrote to, added, whose mail you read, or whose mail
+  passed DMARC for their own domain (when a company logo is looked up too), never for junk or
+  suspicious mail, and only at the registrable domain, so a per-recipient subdomain in a spam
+  address can't be used to learn that your address is live.
 * Only small raster pictures, identified by their bytes (never SVG), are stored.
 * A card or header only sets the picture of the address the mail is from.
 """
@@ -40,7 +43,7 @@ from datetime import timedelta
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
-from . import brand, imgproxy, preferences, spam
+from . import brand, imgproxy, preferences, siteicon, spam
 from .identity import my_addresses
 from .models import ContactPhoto, Correspondent, FolderRole, Message
 from .parsing import normalize_addr
@@ -208,7 +211,39 @@ def _may_visit(c: Correspondent) -> bool:
     mail = Message.objects.filter(from_addr=c.address)
     if mail.filter(Q(folder__role=FolderRole.JUNK) | Q(risk_level__in=("medium", "high"))).exists():
         return bool(c.sent_count or c.saved)
-    return bool(c.sent_count or c.saved or mail.filter(seen=True).exclude(folder__role=FolderRole.TRASH).exists())
+    if c.sent_count or c.saved or mail.filter(seen=True).exclude(folder__role=FolderRole.TRASH).exists():
+        return True
+    # Unread, but it really came from that company (as for its logo, mail/brand.py).
+    passed = mail.filter(auth_results__dmarc="pass").exclude(folder__role__in=NOT_FROM)
+    return any(brand.authenticated(m) for m in passed[:5])
+
+
+def _has_logo(address: str) -> bool:
+    """The company has its own logo (BIMI), which beats its website's icon."""
+    dom = brand.domain_of(address)
+    return bool(dom) and ContactPhoto.objects.filter(address=brand.key(dom), source="bimi").exists()
+
+
+def site_key(domain: str) -> str:
+    return "~" + domain
+
+
+def site_icon(domain: str) -> bytes | None:
+    """The website's icon, looked up once per domain and month (kept under ``~<domain>``).
+    Raises Unreachable, and then remembers nothing, so the next lookup tries again."""
+    k = site_key(domain)
+    p = ContactPhoto.objects.filter(address=k).first()
+    if p and p.checked_at and p.checked_at > timezone.now() - RECHECK:
+        return bytes(p.data) if p.source == "site" and p.data else None
+    try:
+        data = siteicon.find(domain)
+    except siteicon.Unreachable as exc:
+        raise Unreachable(str(exc)) from exc
+    if data and store(k, "site", data):
+        return data
+    remove(k)
+    ContactPhoto.objects.update_or_create(address=k, defaults={"checked_at": timezone.now()})
+    return None
 
 
 def look_up(c: Correspondent, prefs: dict) -> bool:
@@ -218,19 +253,10 @@ def look_up(c: Correspondent, prefs: dict) -> bool:
         if data and store(c.address, "gravatar", data):
             return True
     dom = site_domain(c.address) if prefs["photos_site_icons"] else ""
-    if dom and _may_visit(c):
-        failed = None
-        for url in (f"https://{dom}/apple-touch-icon.png", f"https://www.{dom}/apple-touch-icon.png",
-                    f"https://{dom}/favicon.ico", f"https://www.{dom}/favicon.ico"):
-            try:
-                data = _get(url)
-            except Unreachable as exc:
-                failed = exc
-                continue
-            if data and store(c.address, "site", data):
-                return True
-        if failed:
-            raise failed
+    if dom and _may_visit(c) and not _has_logo(c.address):
+        data = site_icon(dom)
+        if data and store(c.address, "site", data):
+            return True
     return False
 
 
@@ -333,7 +359,11 @@ def refresh_brands(limit: int = BATCH, stop=None) -> int:
             ContactPhoto.objects.update_or_create(
                 address=k, defaults={"checked_at": timezone.now() - RECHECK + RETRY, "wanted_at": None})
         else:
-            if not (data and store(k, "bimi", data)):
+            if data and store(k, "bimi", data):
+                # The logo stands in for this domain's mail now (the frontend shows an address's own
+                # picture first), so their website's icon steps aside.
+                ContactPhoto.objects.filter(source="site", address__iendswith="@" + dom).delete()
+            else:
                 remove(k)  # none (any more): they may have taken it down
             ContactPhoto.objects.update_or_create(address=k, defaults={"checked_at": timezone.now(), "wanted_at": None})
         done += 1

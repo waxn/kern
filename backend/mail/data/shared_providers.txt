@@ -116,3 +116,18 @@ telia.com
 bredband.net
 spray.se
 bahnhof.se
+# Alias relays: each address forwards to a different person.
+simplelogin.com
+simplelogin.co
+slmail.me
+aleeas.com
+8alias.com
+anonaddy.com
+anonaddy.me
+addy.io
+passmail.net
+passinbox.com
+passfwd.com
+mozmail.com
+privaterelay.appleid.com
+relay.firefox.com

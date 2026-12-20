@@ -1,18 +1,23 @@
 """Contacts (mail/contacts.py) and contact pictures (mail/contact_photos.py)."""
 import base64
+import struct
 from datetime import timedelta
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
-from mail import brand, contact_photos, contacts, imgproxy, lifecycle, preferences, spamfilter
+from mail import brand, contact_photos, contacts, imgproxy, lifecycle, preferences, siteicon, spamfilter
 from mail.models import ContactPhoto, Correspondent, Folder, FolderRole, Message
 from mail.testing import corpus
 
 pytestmark = pytest.mark.django_db
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==")
+ICON = __import__("resvg_py").svg_to_bytes(  # a 64px website icon
+    svg_string='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="28" fill="#f60"/></svg>',
+    width=64, height=64)
+ICON = bytes(ICON)
 
 
 def mail(n, sender, to=corpus.ME, extra=()):
@@ -143,7 +148,10 @@ def test_upload_wins_and_svg_is_refused(mailbox, api):
     assert api.delete(url).json()["photoSource"] == ""
 
 
-def test_outside_lookups_are_off_by_default(mailbox, monkeypatch):
+def test_outside_lookups_need_their_setting(mailbox, monkeypatch):
+    defaults = preferences.get()
+    assert not defaults["photos_gravatar"] and defaults["photos_site_icons"]  # company icons: on, like logos
+    preferences.update({"photos_site_icons": False})
     monkeypatch.setattr(imgproxy, "fetch", lambda *a, **k: pytest.fail("went outside"))
     monkeypatch.setattr(brand, "_txt", lambda *a, **k: pytest.fail("went outside"))
     assert contact_photos.refresh() == 0
@@ -153,13 +161,15 @@ def test_outside_lookups_are_off_by_default(mailbox, monkeypatch):
 def fake_web(monkeypatch, pictures):
     asked = []
 
-    def fetch(url):
+    def fetch(url, **k):
         asked.append(url)
         for part, answer in pictures.items():
             if part in url:
                 if isinstance(answer, Exception):
                     raise answer
-                return imgproxy.Fetched("image/png", answer)
+                if isinstance(answer, imgproxy.Fetched):
+                    return answer
+                return imgproxy.Fetched("image/png", answer, url)
         raise imgproxy.ProxyError("upstream status 404", 404)
 
     monkeypatch.setattr(imgproxy, "fetch", fetch)
@@ -169,20 +179,80 @@ def fake_web(monkeypatch, pictures):
 
 def test_gravatar_sends_only_a_hash_and_remembers_misses(mailbox, monkeypatch):
     asked = fake_web(monkeypatch, {})
-    preferences.update({"photos_gravatar": True})
+    preferences.update({"photos_gravatar": True, "photos_site_icons": False})
     assert contact_photos.refresh() == 3                      # businesses too: their pictures help most
     assert asked and all(u.startswith("https://gravatar.com/avatar/") and "@" not in u for u in asked)
     assert contact_photos.refresh() == 0                      # not again for a month
 
 
 def test_websites_only_for_senders_you_engaged_with(mailbox, monkeypatch):
-    asked = fake_web(monkeypatch, {"acme.test/apple": PNG})
-    preferences.update({"photos_site_icons": True})
+    asked = fake_web(monkeypatch, {"acme.test/apple": ICON})
     contact_photos.refresh()
-    assert ContactPhoto.objects.get(address="friend@acme.test").source == "site"
+    p = ContactPhoto.objects.get(address="friend@acme.test")
+    assert p.source == "site" and bytes(p.data).startswith(b"\x89PNG")  # redrawn here, as one clean PNG
     assert not any("other.test" in u or "shop.test" in u for u in asked)  # unread, never written to
-    assert contact_photos.site_domain("a@gmail.com") == ""
+    assert "~acme.test" not in contacts.photo_versions()  # the per-domain copy isn't anyone's picture
+    for shared in ("a@gmail.com", "a@proton.me", "a@outlook.com", "x7@simplelogin.com", "x@privaterelay.appleid.com"):
+        assert contact_photos.site_domain(shared) == ""
     assert contact_photos.site_domain("a@tracking123.mail.acme.com") == "acme.com"
+
+
+def test_one_lookup_per_company(mailbox, engine, monkeypatch):
+    mailbox.deliver("INBOX", mail(5, "billing@acme.test"))
+    engine.sync_all()
+    contacts.change(row("billing@acme.test"), {"saved": True})
+    asked = fake_web(monkeypatch, {"acme.test/apple": ICON})
+    contact_photos.refresh()
+    assert {ContactPhoto.objects.get(address=a).source for a in ("friend@acme.test", "billing@acme.test")} == {"site"}
+    assert sum("acme.test/apple" in u for u in asked) == 1
+
+
+def test_unread_mail_that_really_came_from_the_company(loaded, server, engine, monkeypatch):
+    server.deliver("INBOX", signed(5, "receipts@brandco.test"))
+    server.deliver("INBOX", signed(6, "spoof@fakeco.test", result="fail"))
+    engine.sync_all()
+    asked = fake_web(monkeypatch, {"brandco.test/apple": ICON})
+    for a in ("receipts@brandco.test", "spoof@fakeco.test"):
+        contact_photos.want(a)                                # opened, so first in line
+    contact_photos.refresh(limit=2)
+    assert ContactPhoto.objects.get(address="receipts@brandco.test").source == "site"
+    assert not any("fakeco.test" in u for u in asked)
+
+
+def test_company_logo_beats_the_website_icon(mailbox, monkeypatch):
+    contact_photos.store(brand.key("acme.test"), "bimi", PNG)
+    asked = fake_web(monkeypatch, {"acme.test/apple": ICON})
+    contact_photos.refresh()
+    assert not ContactPhoto.objects.filter(address="friend@acme.test", source="site").exists()
+    assert not any("acme.test" in u for u in asked)
+    # A logo found later takes the website icon's place.
+    ContactPhoto.objects.filter(address=brand.key("acme.test")).delete()
+    contact_photos.store("friend@acme.test", "site", ICON)
+    monkeypatch.setattr(contact_photos, "_brand_due", lambda limit: ["acme.test"])
+    monkeypatch.setattr(brand, "look_up", lambda d: PNG)
+    contact_photos.refresh_brands()
+    assert not ContactPhoto.objects.filter(address="friend@acme.test", source="site").exists()
+
+
+def test_icons_a_home_page_names_best_first():
+    page = ('<html><head><link rel="icon" href="/f16.png" sizes="16x16"><link rel="apple-touch-icon" href="/t.png">'
+            '<link rel="icon" type="image/svg+xml" href="/i.svg"><link rel="mask-icon" href="/m.svg">'
+            '<link rel="icon" href="http://acme.test/plain.png" sizes="64x64"></head>'
+            '<body><link rel="icon" href="/late.png"></body></html>')
+    assert siteicon.from_page("https://acme.test/", page) == [
+        ("https://acme.test/i.svg", False), ("https://acme.test/t.png", True), ("https://acme.test/f16.png", False)]
+
+
+def test_icons_are_redrawn_or_refused():
+    ico = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 64, 64, 0, 0, 1, 32, len(ICON), 22) + ICON
+    assert siteicon._from_ico(ico) == ICON
+    assert siteicon.picture(ico, "image/x-icon", False).startswith(b"\x89PNG")
+    bitmap_ico = ico[:22] + b"BM" + ICON[2:]
+    assert siteicon.picture(bitmap_ico, "image/x-icon", False) == bitmap_ico  # browsers draw those
+    assert siteicon.picture(PNG, "image/png", False) is None                   # 1px: not an icon
+    assert siteicon.picture(SVG, "image/svg+xml", False).startswith(b"\x89PNG")
+    assert siteicon.picture(b'<svg xmlns="http://www.w3.org/2000/svg"><image href="https://x.test/a.png"/></svg>',
+                            "image/svg+xml", False) is None                    # reaches outside itself
 
 
 def test_turning_a_source_off_deletes_its_pictures(mailbox, api):
@@ -304,7 +374,8 @@ def test_opening_a_message_puts_its_sender_first(mailbox, api, monkeypatch):
     assert not contact_photos.has_wanted(pass_started)        # nothing new: the worker can sleep
 
 
-def test_wanting_with_default_settings_doesnt_keep_the_worker_awake(mailbox, monkeypatch):
+def test_wanting_with_lookups_off_doesnt_keep_the_worker_awake(mailbox, monkeypatch):
+    preferences.update({"photos_site_icons": False})
     monkeypatch.setattr(imgproxy, "fetch", lambda *a, **k: pytest.fail("went outside"))
     before = timezone.now()
     contact_photos.want("stranger@other.test")                # gravatar and site icons are off

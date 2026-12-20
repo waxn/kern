@@ -19,7 +19,7 @@ DEFAULTS = {
     "after_action": "next",     # after archive/trash/...: "next" conversation or back to "list"
     "load_images": False,       # load remote images in every message (through the image proxy)
     "photos_gravatar": False,    # look contact pictures up on gravatar.com (sends a hash of the address)
-    "photos_site_icons": False,  # use a company's website icon for its addresses
+    "photos_site_icons": True,   # a company's website icon for its addresses that have no other picture
     "photos_brand_logos": True,  # company logos published for authenticated mail (BIMI, as Gmail shows them)
     "mark_read": "open",        # "open" (immediately), "delay" (after 2s), "manual"
 }
