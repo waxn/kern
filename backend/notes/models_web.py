@@ -132,9 +132,10 @@ class WebPage(models.Model):
     url = models.URLField(max_length=2048)  # the link as found (normalised)
     final_url = models.URLField(max_length=2048, blank=True, default="")  # after redirects
     title = models.CharField(max_length=500, blank=True, default="")
-    html = models.TextField(blank=True, default="")
+    html = models.TextField(blank=True, default="")  # older crawls; new pages keep html_z (see crawl.page_html)
+    html_z = models.BinaryField(null=True, blank=True)  # the page's html, zlib-compressed
     text = models.TextField(blank=True, default="")
-    size = models.PositiveIntegerField(default=0)
+    size = models.PositiveIntegerField(default=0)  # bytes of html as stored
     status = models.CharField(max_length=16, default="done")  # done, error
     error = models.CharField(max_length=500, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)

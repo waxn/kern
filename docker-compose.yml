@@ -54,6 +54,9 @@ services:
       # Any value turns off checking watched bookmarks for changes. Empty: on.
       KERN_NO_MONITOR: ${KERN_NO_MONITOR:-}
       KERN_RELEASE_MAX_BYTES: ${KERN_RELEASE_MAX_BYTES:-2147483648}
+      # A bookmark's linked pages: at most this many pages and bytes per bookmark (notes/crawl.py).
+      KERN_CRAWL_MAX_PAGES: ${KERN_CRAWL_MAX_PAGES:-5000}
+      KERN_CRAWL_MAX_BYTES: ${KERN_CRAWL_MAX_BYTES:-5000000000}
       # The home page's search secret (empty: one is made on first start and kept in searxng_config).
       KERN_SEARXNG_SECRET: ${KERN_SEARXNG_SECRET:-}
     volumes:

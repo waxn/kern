@@ -155,7 +155,8 @@ class CrawlBudgetTests(TestCase):
         self.media = media.name
         for target, kw in (("notes.snapshot.fetch", {"side_effect": self.fake_fetch}),
                            ("notes.views_web.check_url", {"return_value": None}),
-                           ("notes.crawl.HOST_DELAY", {"new": 0})):
+                           ("notes.crawl.HOST_DELAY", {"new": 0}),
+                           ("notes.crawl.MAX_CRAWL_ASSET", {"new": 2_000_000})):  # the fixtures' sizes are set by it
             p = mock.patch(target, **kw)
             p.start()
             self.addCleanup(p.stop)
@@ -190,8 +191,9 @@ class CrawlBudgetTests(TestCase):
         self.crawl.crawl(self.a, 1)
         pages = list(self.a.pages.filter(status="done", depth=1))
         self.assertTrue(pages)
-        self.assertFalse(any("marker-zz" in p.html for p in pages))  # the CSS text is not repeated in each page
-        html = pages[0].html
+        self.assertFalse(any("marker-zz" in self.crawl.page_html(p) for p in pages))  # the CSS text is not repeated in each page
+        self.assertFalse(any(p.html for p in pages))  # kept compressed (html_z)
+        html = self.crawl.page_html(pages[0])
         self.assertIn("<link", html)
         served = self_contained(f"c{self.a.id}", html)
         self.assertIn("marker-zz", served)  # ...and it is still shown: inlined when the page is served
@@ -236,6 +238,38 @@ class CrawlBudgetTests(TestCase):
         self.assertEqual(sum("/dup/" in u for u in titles), 1)           # the same article: one copy
         self.assertEqual(sum("/shell/" in u for u in titles), 2)         # empty shells: each kept
         self.assertEqual(self.a.crawl_progress["duplicates"], 1)
+
+    def test_a_crawl_can_be_stopped_and_keeps_what_it_saved(self):
+        self.a.crawl_status = "running"
+        self.a.save(update_fields=["crawl_status"])
+        self.crawl.stop(self.a)
+        self.crawl.crawl(self.a, 2)
+        self.assertEqual(self.a.crawl_progress["stopped"], "asked")
+        self.assertGreater(self.a.crawl_progress["skipped"], 0)  # what was left, said as such
+
+    def test_links_over_a_pages_limit_count_as_skipped(self):
+        from unittest import mock
+        with mock.patch.object(self.crawl, "LINKS_PER_PAGE", {1: 1, 2: 1, 3: 1}):
+            self.crawl.crawl(self.a, 1)
+        self.assertEqual(self.a.pages.filter(status="done").count(), 1)
+        self.assertGreater(self.a.crawl_progress["skipped"], 0)
+
+    def test_crawled_pages_take_reading_sized_images_from_a_srcset(self):
+        cands = "https://x.test/a-400.jpg 400w, https://x.test/a-800.jpg 800w, https://x.test/a-1600.jpg 1600w"
+        self.assertEqual(self.snapshot.srcset_candidates(cands, "https://x.test/")[0], "https://x.test/a-1600.jpg")
+        self.assertEqual(self.snapshot.srcset_candidates(cands, "https://x.test/", self.crawl.CRAWL_IMAGE_WIDTH)[0],
+                         "https://x.test/a-800.jpg")
+
+    def test_a_timeout_does_not_drop_a_file_for_the_rest_of_the_crawl(self):
+        from unittest import mock
+        store = self.snapshot.Store()
+        snap = self.snapshot.Snapshot("c1", "https://blog.test/", keep=True, store=store)
+        with mock.patch.object(snap, "fetch", side_effect=TimeoutError("slow")):
+            self.assertIsNone(snap._get_asset("https://blog.test/img/a.png"))
+        self.assertFalse(store.failed)                      # asked again by the next page
+        with mock.patch.object(snap, "fetch", side_effect=ValueError("too large")):
+            self.assertIsNone(snap._get_asset("https://blog.test/img/b.png"))
+        self.assertEqual(len(store.failed), 1)              # refused for what it is: not asked again
 
     def saved_names(self):
         import os

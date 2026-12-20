@@ -1,7 +1,7 @@
 <script lang="ts">
 	/* The pages saved with a bookmark: the ones it links to, and theirs, as a tree. Shown inside
 	   Kern when clicked (and links between saved pages keep you inside the archive). */
-	import { ChevronRight, Layers, RefreshCw, Search, TriangleAlert } from '@lucide/svelte';
+	import { ChevronRight, Layers, RefreshCw, Search, Square, TriangleAlert } from '@lucide/svelte';
 	import { api } from '#lib/api.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { fileSize } from '#lib/util.ts';
@@ -44,9 +44,19 @@
 	$effect(() => {
 		clearInterval(poll);
 		// Hidden tab: skip the poll; the next tick after it is shown again brings the list up to date.
-		if (crawl.status === 'running') poll = setInterval(() => document.visibilityState === 'visible' && load(true), 2000);
+		if (busy) poll = setInterval(() => document.visibilityState === 'visible' && load(true), 2000);
 		return () => clearInterval(poll);
 	});
+
+	// Stop a crawl that is running: what it saved so far stays.
+	async function stop() {
+		try {
+			const d = await api.post<{ crawl: Crawl }>(`/web/${id}/pages`, { stop: true });
+			onupdate(d.crawl);
+		} catch (e) {
+			ui.error(e);
+		}
+	}
 
 	async function start() {
 		starting = true;
@@ -81,6 +91,10 @@
 		if (cur) ontitle?.(cur.title || cur.url);
 	});
 	let p = $derived(crawl.progress);
+	let busy = $derived(crawl.status === 'running' || crawl.status === 'stopping');
+	const WHY: Record<string, string> = {
+		asked: 'stopped by you', pages: 'page limit reached', bytes: 'size limit reached', disk: 'stopped to keep disk space free'
+	};
 </script>
 
 {#snippet row(pg: SavedPage, level: number)}
@@ -106,18 +120,22 @@
 		<b>Linked pages</b>
 		{#if crawl.pages}<span class="faint">{crawl.pages} saved</span>{/if}
 		<span class="grow"></span>
-		<select bind:value={depth} aria-label="How deep to save" disabled={crawl.status === 'running'}>
+		<select bind:value={depth} aria-label="How deep to save" disabled={busy}>
 			{#each DEPTHS.slice(1) as [d, label] (d)}<option value={d}>{label}</option>{/each}
 		</select>
-		<button class="btn" disabled={starting || crawl.status === 'running'} onclick={start}>
-			<RefreshCw size={13} />{crawl.status === 'running' ? 'Saving…' : crawl.pages || crawl.status ? 'Save again' : 'Save them'}
-		</button>
+		{#if busy}
+			<button class="btn" disabled={crawl.status === 'stopping'} onclick={stop}><Square size={12} />{crawl.status === 'stopping' ? 'Stopping…' : 'Stop'}</button>
+		{:else}
+			<button class="btn" disabled={starting} onclick={start}>
+				<RefreshCw size={13} />{crawl.pages || crawl.status ? 'Save again' : 'Save them'}
+			</button>
+		{/if}
 	</div>
 
-	{#if crawl.status === 'running'}
+	{#if busy}
 		<div class="prog">
 			<div class="bar"><div style:width="{p.done ? Math.min(100, (100 * (p.done ?? 0)) / ((p.done ?? 0) + (p.queued ?? 1))) : 3}%"></div></div>
-			<span class="faint small truncate">{p.done ?? 0} saved{p.failed ? `, ${p.failed} failed` : ''} · layer {p.depth ?? 1} · {p.current ? host(p.current) + path(p.current) : 'starting…'}</span>
+			<span class="faint small truncate">{p.done ?? 0} saved{p.failed ? `, ${p.failed} failed` : ''}{p.queued ? ` · ${p.queued} to go` : ''}{p.bytes ? ` · ${fileSize(p.bytes)}` : ''} · layer {p.depth ?? 1} · {p.current ? host(p.current) + path(p.current) : 'starting…'}</span>
 		</div>
 	{:else if crawl.status === 'error'}
 		<p class="small err">Stopped early: {p.error}</p>
@@ -137,7 +155,7 @@
 			{#each top as pg (pg.id)}{@render row(pg, flat ? 0 : 1)}{/each}
 			{#if !pages.length}<p class="small faint pad">Nothing matches.</p>{/if}
 		</div>
-		{#if crawl.status === 'done' && p.bytes}<p class="small faint">{fileSize(p.bytes)} on disk{p.skipped ? ` · ${p.skipped} more links not followed (limit reached)` : ''}</p>{/if}
+		{#if crawl.status === 'done' && p.bytes}<p class="small faint">{fileSize(p.bytes)} on disk{p.skipped ? ` · ${p.skipped} more links not followed (${WHY[p.stopped ?? ''] ?? 'limit reached'})` : ''}</p>{/if}
 	{/if}
 </section>
 

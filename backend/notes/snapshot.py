@@ -33,6 +33,7 @@ MAX_TOTAL = 60_000_000
 MAX_ASSETS = 300
 TIME_BUDGET = 40  # seconds for all stylesheets and assets
 WORKERS = 8
+HOST_FILES = 6  # a page's (or a crawl's) files fetched at once from one host
 
 # Content type -> file extension. Only these are saved; the URL's own extension is never trusted.
 IMAGE_TYPES = {
@@ -69,6 +70,28 @@ class Budget:
         return self.deadline - time.monotonic()
 
 
+_session = None
+_session_lock = threading.Lock()
+
+
+def session() -> requests.Session:
+    """One connection pool for every snapshot and crawl: a site's pages and files reuse open
+    connections instead of a new connection and TLS handshake each. Cookies are never kept, so
+    nothing a site sets is sent back to it (or anyone) later."""
+    global _session
+    with _session_lock:
+        if _session is None:
+            from http.cookiejar import DefaultCookiePolicy
+
+            s = requests.Session()
+            s.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+            adapter = requests.adapters.HTTPAdapter(pool_connections=64, pool_maxsize=16, max_retries=0)
+            s.mount("http://", adapter)
+            s.mount("https://", adapter)
+            _session = s
+        return _session
+
+
 def fetch(url: str, accept: str, limit: int, budget: Budget | None = None):
     """GET url, re-checking every redirect hop against the SSRF guard. Returns (final url, type, bytes)."""
     from .views_web import USER_AGENT, check_url
@@ -77,8 +100,8 @@ def fetch(url: str, accept: str, limit: int, budget: Budget | None = None):
         if err:
             raise ValueError(err)
         timeout = 20 if budget is None else max(1.0, min(15.0, budget.left()))
-        r = requests.get(url, timeout=timeout, stream=True, allow_redirects=False,
-                         headers={"User-Agent": USER_AGENT, "Accept": accept})
+        r = session().get(url, timeout=timeout, stream=True, allow_redirects=False,
+                          headers={"User-Agent": USER_AGENT, "Accept": accept})
         try:
             if r.is_redirect and r.headers.get("location"):
                 url = urljoin(url, r.headers["location"])
@@ -125,8 +148,8 @@ def safe_href(url: str, base: str) -> str:
     return full if urlparse(full).scheme in ("http", "https") else "#"
 
 
-def srcset_candidates(srcset: str, base: str) -> list[str]:
-    """A srcset's candidates in order of preference: the largest up to 1600px, then the smallest above."""
+def srcset_candidates(srcset: str, base: str, widest: int = 1600) -> list[str]:
+    """A srcset's candidates in order of preference: the largest up to `widest` px, then the smallest above."""
     cands = []
     for part in srcset.split(","):
         bits = part.strip().split()
@@ -142,8 +165,8 @@ def srcset_candidates(srcset: str, base: str) -> list[str]:
         u = absolute(bits[0], base)
         if u:
             cands.append((w, u))
-    under = sorted((c for c in cands if c[0] <= 1600), reverse=True)
-    over = sorted(c for c in cands if c[0] > 1600)
+    under = sorted((c for c in cands if c[0] <= widest), reverse=True)
+    over = sorted(c for c in cands if c[0] > widest)
     return [u for _w, u in under + over]
 
 
@@ -162,6 +185,10 @@ class Store:
         self.urls: dict[str, str] = {}  # asset url -> local url (or a data: uri)
         self.css: dict[str, str] = {}  # stylesheet url -> its text as fetched
         self.files: set[str] = set()  # file names written to the folder
+        self.bytes = 0  # what those files hold
+        self.failed: set[tuple[str, int]] = set()  # (url, size limit) that could not be saved: not asked again
+        self.busy: dict[str, threading.Event] = {}  # being fetched right now, for another page
+        self.hosts: dict[str, threading.BoundedSemaphore] = {}  # files fetched at once from one host
 
     def save(self, folder: str, data: bytes, ext: str) -> str:
         name = hashlib.sha1(data).hexdigest()[:20] + "." + ext
@@ -170,7 +197,31 @@ class Store:
                 with open(os.path.join(folder, name), "wb") as f:
                     f.write(data)
                 self.files.add(name)
+                self.bytes += len(data)
         return name
+
+    def claim(self, key: str) -> threading.Event | None:
+        """None: fetch `key` yourself, then call ``release``. An event: another page is fetching it;
+        wait on the event, then look in the store."""
+        with self.lock:
+            ev = self.busy.get(key)
+            if ev is None:
+                self.busy[key] = threading.Event()
+            return ev
+
+    def host(self, url: str) -> threading.BoundedSemaphore:
+        h = (urlparse(url).hostname or "").lower()
+        with self.lock:
+            sem = self.hosts.get(h)
+            if sem is None:
+                sem = self.hosts[h] = threading.BoundedSemaphore(HOST_FILES)
+            return sem
+
+    def release(self, key: str) -> None:
+        with self.lock:
+            ev = self.busy.pop(key, None)
+        if ev is not None:
+            ev.set()
 
 
 class Snapshot:
@@ -181,7 +232,7 @@ class Snapshot:
 
     def __init__(self, archive_id, page_url: str, keep: bool = False, seconds: float = TIME_BUDGET,
                  max_bytes: int = MAX_TOTAL, max_asset: int = MAX_ASSET, lean: bool = False,
-                 store: Store | None = None):
+                 store: Store | None = None, widest: int = 1600):
         self.dir = os.path.join(str(tenancy.media_root()), FOLDER, str(archive_id))
         self.url_prefix = f"{settings.MEDIA_URL}{FOLDER}/{archive_id}/"
         self.page_url = page_url
@@ -190,6 +241,7 @@ class Snapshot:
         self.max_bytes = max_bytes
         self.max_asset = max_asset
         self.lean = lean  # no fonts, and only small images (a crawl's last layers)
+        self.widest = widest  # the widest image taken from a srcset (smaller for a crawl's pages)
         self.budget = Budget(seconds)
         self.store = store or Store()
         self.assets = self.store.urls  # remote url -> local url (or data: uri); shared by a crawl's pages
@@ -251,24 +303,39 @@ class Snapshot:
                             pending.append((imp, d + 1))
 
     def fetch(self, url: str, accept: str, limit: int):
-        """Where the page's stylesheets and assets come from (the web; a subclass may look elsewhere)."""
-        return fetch(url, accept, limit, self.budget)
+        """Where the page's stylesheets and assets come from (the web; a subclass may look elsewhere).
+        At most HOST_FILES at once from one host, across all the pages of a crawl."""
+        sem = self.store.host(url)
+        if not sem.acquire(timeout=max(0.1, self.budget.left())):
+            raise TimeoutError("busy")
+        try:
+            return fetch(url, accept, limit, self.budget)
+        finally:
+            sem.release()
 
     def _get_css(self, url):
         with self.store.lock:
             cached = self.store.css.get(url)
         if cached is not None:  # an earlier page of the same crawl already has it
             return cached
+        busy = self.store.claim("css " + url)
+        if busy is not None:  # another page of the crawl is fetching it now
+            busy.wait(max(0.0, self.budget.left()))
+            with self.store.lock:
+                return self.store.css.get(url)
         try:
-            _final, ctype, data, _h = self.fetch(url, "text/css,*/*;q=0.1", MAX_CSS)
-        except Exception:
-            return None
-        if ctype not in ("text/css", "text/plain", ""):
-            return None
-        text = data.decode("utf-8", errors="replace")
-        with self.store.lock:
-            self.store.css[url] = text
-        return text
+            try:
+                _final, ctype, data, _h = self.fetch(url, "text/css,*/*;q=0.1", MAX_CSS)
+            except Exception:
+                return None
+            if ctype not in ("text/css", "text/plain", ""):
+                return None
+            text = data.decode("utf-8", errors="replace")
+            with self.store.lock:
+                self.store.css[url] = text
+            return text
+        finally:
+            self.store.release("css " + url)
 
     def fetch_assets(self):
         urls = list(self.wanted)[:MAX_ASSETS]
@@ -289,15 +356,42 @@ class Snapshot:
             limit = min(limit, LEAN_IMAGE_BYTES)
         if self.budget.left() <= 0 or self.budget.bytes > self.max_bytes:
             return None
+        with self.store.lock:
+            if (url, limit) in self.store.failed:
+                return None
+        claim = f"{limit} {url}"  # a lean page's smaller limit can't stand in for a page that takes more
+        busy = self.store.claim(claim)
+        if busy is not None:  # another page of the crawl is fetching it now: use its copy
+            busy.wait(max(0.0, self.budget.left()))
+            with self.store.lock:
+                return self.assets.get(url)
+        refused = False
+        try:
+            local, refused = self._fetch_asset(url, limit)
+        finally:
+            self.store.release(claim)
+        if refused:  # gone, too big or not a picture: no other page of the crawl asks again
+            with self.store.lock:
+                self.store.failed.add((url, limit))
+        return local
+
+    def _fetch_asset(self, url, limit) -> tuple[str | None, bool]:
+        """(local url or None, whether the file itself was refused: too big, gone, not allowed; a timeout,
+        a busy server or this page's budget running out is not, so another page may still get it)."""
         try:
             final, ctype, data, _h = self.fetch(url, "image/*,font/*,*/*;q=0.1", limit)
+        except ValueError:  # too large, an address that isn't allowed, too many redirects
+            return None, True
+        except requests.HTTPError as e:
+            code = e.response.status_code if e.response is not None else 0
+            return None, code in (400, 401, 403, 404, 410, 451)
         except Exception:
-            return None
+            return None, False
         self.budget.bytes += len(data)
         if self.budget.bytes > self.max_bytes:
-            return None
+            return None, False
         if self.lean and ctype in FONT_TYPES:
-            return None
+            return None, False
         if ctype == "image/svg+xml":
             # Inline: an SVG file served from Kern's own address could run scripts if opened directly.
             local = "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
@@ -307,14 +401,14 @@ class Snapshot:
                 m = FONT_EXT.search(urlparse(final).path)
                 ext = m.group(1).lower() if m else None
             if not ext:
-                return None
+                return None, True
             try:
                 local = self.url_prefix + self.store.save(self.dir, data, ext)
             except OSError:
-                return None
+                return None, False
         with self.store.lock:
             self.assets[url] = local
-        return local
+        return local, False
 
     def stylesheet_tag(self, css: str, media: str | None) -> str:
         """A stylesheet as the page holds it. In a crawl (keep) it is a file in the shared folder, so the
@@ -410,7 +504,7 @@ class _Pass(HTMLParser):
                     break
         if a.get("srcset"):
             # The two best candidates: the second is fetched (see Snapshot.build) only if the first cannot be saved.
-            cands = srcset_candidates(a["srcset"], self.s.base)[:2]
+            cands = srcset_candidates(a["srcset"], self.s.base, self.s.widest)[:2]
             if self.collect:
                 if cands:
                     self.s.wanted.add(cands[0])

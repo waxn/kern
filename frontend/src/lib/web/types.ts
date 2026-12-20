@@ -59,8 +59,9 @@ export function priceDirection(c: Change | Record<string, never> | null | undefi
 
 /** Linked pages saved with a bookmark, a few layers deep (see backend/notes/crawl.py). */
 export interface Crawl {
-	depth: number; status: '' | 'running' | 'done' | 'error'; pages: number;
-	progress: { done?: number; failed?: number; queued?: number; skipped?: number; depth?: number; current?: string; bytes?: number; error?: string };
+	depth: number; status: '' | 'running' | 'stopping' | 'done' | 'error'; pages: number;
+	/** stopped: why it ended before every link was saved ('asked', 'pages', 'bytes', 'disk'). */
+	progress: { done?: number; failed?: number; queued?: number; skipped?: number; depth?: number; current?: string; bytes?: number; error?: string; stopped?: string };
 }
 export interface SavedPage {
 	id: number; parent: number | null; depth: number; url: string; title: string; status: 'done' | 'error'; error: string; size: number; created_at: string;

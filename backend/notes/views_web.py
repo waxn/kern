@@ -186,7 +186,8 @@ def crawl_detail(a: WebArchive) -> dict:
     running = crawl.is_running(a)
     return {
         "depth": a.crawl_depth,
-        "status": "running" if running else ("error" if a.crawl_status == "error" else ("done" if a.crawl_status else "")),
+        "status": ("stopping" if a.crawl_status == "stopping" else "running") if running
+        else ("error" if a.crawl_status == "error" else ("done" if a.crawl_status else "")),
         "progress": a.crawl_progress or {},
         "pages": a.pages.filter(status="done").count(),
     }
@@ -752,9 +753,14 @@ def page_json(p) -> dict:
 
 @api_view(["GET", "POST"])
 def web_pages(request, archive_id):
-    """The pages saved with a bookmark (its links, and theirs). POST {depth} archives them (again)."""
+    """The pages saved with a bookmark (its links, and theirs). POST {depth} archives them (again);
+    POST {stop: true} stops a crawl that is running, keeping what it saved."""
     from . import crawl
     a = get_archive(archive_id)
+    if request.method == "POST" and request.data.get("stop"):
+        crawl.stop(a)
+        a.refresh_from_db()
+        return Response(detail(a))
     if request.method == "POST":
         if a.kind not in ("web", "mixed"):
             return bad("Only web pages have linked pages to save.")
@@ -764,22 +770,23 @@ def web_pages(request, archive_id):
             return bad("Save the page itself first (Re-fetch).")
         start_crawl(a, request.data.get("depth", crawl.DEFAULT_DEPTH))
         return Response(detail(a), status=202)
-    rows = a.pages.defer("html", "text")
+    rows = a.pages.defer("html", "html_z", "text")
     q = request.query_params.get("q", "").strip()
     if q:
-        rows = a.pages.filter(Q(title__icontains=q) | Q(url__icontains=q) | Q(text__icontains=q)).defer("html", "text")
+        rows = a.pages.filter(Q(title__icontains=q) | Q(url__icontains=q) | Q(text__icontains=q)).defer("html", "html_z", "text")
     return Response({"crawl": crawl_detail(a), "pages": [page_json(p) for p in rows]})
 
 
 def web_page(request, archive_id, page_id):
     """One saved linked page, for the bookmark view's iframe (sandboxed like the snapshot)."""
-    from .crawl import key
+    from .crawl import key, page_html
     from .models_web import WebPage
     a = get_archive(archive_id)
     try:
         p = a.pages.get(id=int(page_id), status="done")
     except (WebPage.DoesNotExist, ValueError):
         raise Http404
-    if request.method != "GET" or not p.html:
+    html = page_html(p) if request.method == "GET" else ""
+    if not html:
         raise Http404
-    return _serve_page(p.html, key(a.id), a)
+    return _serve_page(html, key(a.id), a)

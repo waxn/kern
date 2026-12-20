@@ -5,16 +5,27 @@ Bookmark a blog's home page with depth 2 and Kern saves the home page, each post
 (see snapshot.py) stored as a ``WebPage``; links between saved pages are rewritten when served,
 so clicking through the archive stays inside Kern.
 
-Limits keep a crawl small: at most MAX_DEPTH layers and MAX_PAGES pages, and a few links per page
-below the first layer. Before the last layer only links on the bookmark's own site are followed.
-On the last layer pages on other sites are saved too, but their links are not followed.
+Several pages are saved at once (PAGE_WORKERS), a few per site at a time and spaced a little apart,
+over one shared connection pool; every file they share (stylesheets, logos, fonts) is fetched and
+stored once. Crawled pages take images no wider than CRAWL_IMAGE_WIDTH from a srcset, and their html
+is kept compressed.
+
+Limits are generous and only there so a crawl can't fill the disk: MAX_DEPTH layers, MAX_PAGES pages,
+MAX_CRAWL_BYTES, and always MIN_FREE_BYTES left free (KERN_CRAWL_MAX_PAGES and KERN_CRAWL_MAX_BYTES
+change the first two). Before the last layer only links on the bookmark's own site are followed. On
+the last layer pages on other sites are saved too, but their links are not followed.
 """
+import collections
+import concurrent.futures
+import contextvars
 import hashlib
 import html as htmllib
 import os
 import re
 import shutil
+import threading
 import time
+import zlib
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from django.db import close_old_connections
@@ -25,17 +36,28 @@ from kern import tenancy
 from . import snapshot
 from .models_web import WebArchive, WebPage
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name) or default))
+    except ValueError:
+        return default
+
+
 MAX_DEPTH = 3
 DEFAULT_DEPTH = 2
-MAX_PAGES = 100
+MAX_PAGES = _env_int("KERN_CRAWL_MAX_PAGES", 5000)
 # Links taken from each page, by the layer they lead to: the bookmark's own links are most of the point.
-LINKS_PER_PAGE = {1: 60, 2: 15, 3: 8}
-PAGE_SECONDS = 15  # for a crawled page's stylesheets and assets (a bookmark gets snapshot.TIME_BUDGET)
-PAGE_BYTES = 5_000_000  # new files one page may add (a bookmark gets snapshot.MAX_TOTAL)
+LINKS_PER_PAGE = {1: 1000, 2: 200, 3: 60}
+PAGE_SECONDS = 30  # for a crawled page's stylesheets and assets (a bookmark gets snapshot.TIME_BUDGET)
+PAGE_BYTES = 10_000_000  # new files one page may add (a bookmark gets snapshot.MAX_TOTAL)
 MAX_CRAWL_ASSET = 2_000_000  # one image, font or stylesheet of a linked page (a bookmark gets snapshot.MAX_ASSET)
-MAX_CRAWL_BYTES = 100_000_000  # the crawl's folder plus its pages' html; the crawl stops before going over
+MAX_CRAWL_BYTES = _env_int("KERN_CRAWL_MAX_BYTES", 5_000_000_000)  # files plus compressed html; stops before going over
+MIN_FREE_BYTES = 1_000_000_000  # never fill the disk: the crawl stops while this much is still free
+CRAWL_IMAGE_WIDTH = 1100  # the widest image a crawled page takes from a srcset (a bookmark: 1600)
 DUPLICATE_MIN_TEXT = 300  # pages with at least this much text, identical html, are saved once
-HOST_DELAY = 0.5  # seconds between requests to one site
+PAGE_WORKERS = 8  # pages saved at once
+PER_HOST = 3  # of them on one site at a time
+HOST_DELAY = 0.2  # seconds between page requests to one site
 STALE = 30 * 60  # a run that has not reported for this long died with its process
 
 SKIP_EXT = re.compile(
@@ -102,7 +124,7 @@ def worth_following(url: str) -> bool:
     return not SKIP_EXT.search(p.path) and not SKIP_PATH.search(p.path)
 
 
-def links(html: str, base: str, own_site: str, same_site_only: bool, limit: int) -> list[str]:
+def links(html: str, base: str, own_site: str, same_site_only: bool, limit: int, left_out: list | None = None) -> list[str]:
     """The links on a page worth saving, best first: those in its article or main content before the
     rest (menus, footers), posts before tag and category listings, the page's own address left out."""
     content = " ".join(m.group(0) for m in CONTENT.finditer(html))
@@ -119,21 +141,26 @@ def links(html: str, base: str, own_site: str, same_site_only: bool, limit: int)
             continue
         picked.append(u)
     picked.sort(key=lambda u: bool(LISTING_PATH.search(urlparse(u).path)))  # stable: keeps page order otherwise
+    if left_out is not None:
+        left_out.extend(picked[limit:])
     return picked[:limit]
 
 
 class _Pacer:
-    """Keeps requests to one site apart, so a crawl does not hammer it."""
+    """Keeps page requests to one site apart, so a crawl does not hammer it (safe across threads)."""
 
     def __init__(self):
-        self.last: dict[str, float] = {}
+        self.next: dict[str, float] = {}
+        self.lock = threading.Lock()
 
     def wait(self, url: str):
         host = site(urlparse(url).hostname or "")
-        gap = HOST_DELAY - (time.monotonic() - self.last.get(host, 0.0))
-        if gap > 0:
-            time.sleep(gap)
-        self.last[host] = time.monotonic()
+        with self.lock:  # each request takes the next free slot of its site
+            now = time.monotonic()
+            at = max(now, self.next.get(host, 0.0))
+            self.next[host] = at + HOST_DELAY
+        if at > now:
+            time.sleep(at - now)
 
 
 def _report(a: WebArchive, **progress):
@@ -142,7 +169,23 @@ def _report(a: WebArchive, **progress):
 
 
 def is_running(a: WebArchive) -> bool:
-    return a.crawl_status == "running" and time.time() - float((a.crawl_progress or {}).get("at") or 0) < STALE
+    return a.crawl_status in ("running", "stopping") and time.time() - float((a.crawl_progress or {}).get("at") or 0) < STALE
+
+
+def stop(a: WebArchive) -> None:
+    """Ask a running crawl to stop: it keeps what it saved."""
+    WebArchive.objects.filter(id=a.id, crawl_status="running").update(crawl_status="stopping")
+
+
+def _stop_asked(a: WebArchive) -> bool:
+    return WebArchive.objects.filter(id=a.id, crawl_status="stopping").exists()
+
+
+def page_html(p: WebPage) -> str:
+    """A saved page's html (kept compressed; older crawls kept it as text)."""
+    if p.html_z:
+        return zlib.decompress(bytes(p.html_z)).decode("utf-8", "replace")
+    return p.html
 
 
 def clear(a: WebArchive) -> None:
@@ -169,10 +212,44 @@ def run(archive_id: int, depth: int) -> None:
     close_old_connections()
 
 
-def crawl(a: WebArchive, depth: int) -> None:
+def _fetch_page(url: str, pacer: _Pacer, a_id, store: snapshot.Store, layer: int):
+    """One page, fetched and snapshotted (on a worker thread: no database here). Returns
+    ("error", message, final) | ("skip", None, final) | ("page", (html, title, text, digest), final)."""
     from .monitor import page_text
     from .views_web import meta_content, page_title
 
+    pacer.wait(url)
+    try:
+        final, ctype, data, header = snapshot.fetch(url, "text/html,application/xhtml+xml,*/*;q=0.5", snapshot.MAX_HTML)
+    except Exception as e:
+        return "error", str(e), ""
+    page = snapshot.decode_html(data, header)
+    if "html" not in ctype and not page.lstrip()[:200].lower().startswith(("<!doctype html", "<html")):
+        return "skip", None, final  # not a page (a file behind an ordinary-looking link): nothing to save
+    # The last layers keep stylesheets and small images only (see snapshot.LEAN_IMAGE_BYTES).
+    snap = snapshot.Snapshot(key(a_id), final, keep=True, seconds=PAGE_SECONDS, max_bytes=PAGE_BYTES,
+                             max_asset=MAX_CRAWL_ASSET, lean=layer >= 2, store=store, widest=CRAWL_IMAGE_WIDTH)
+    try:
+        html = snap.build(page)
+    except Exception as e:
+        return "error", str(e), final
+    text = page_text(html)[:200_000]
+    # The same page under another address is kept once. (Only pages with real text: empty JavaScript
+    # shells are all alike, and each of them is worth its own row.) Snapshot html has absolute links,
+    # so identical html means identical content.
+    digest = hashlib.sha256(html.encode("utf-8", "replace")).hexdigest() if len(text) >= DUPLICATE_MIN_TEXT else ""
+    title = (meta_content(page, "og:title", "twitter:title") or page_title(page))[:500]
+    return "page", (html, title, text, digest), final
+
+
+def _free(a: WebArchive) -> int:
+    try:
+        return shutil.disk_usage(str(tenancy.media_root())).free
+    except OSError:
+        return MIN_FREE_BYTES * 2
+
+
+def crawl(a: WebArchive, depth: int) -> None:
     depth = max(0, min(MAX_DEPTH, int(depth)))
     clear(a)
     if depth == 0 or not a.html_content:
@@ -183,74 +260,104 @@ def crawl(a: WebArchive, depth: int) -> None:
     seen = {normalize(root_url)}
     pacer = _Pacer()
     store = snapshot.Store()  # the pages share their stylesheets, images and fonts: each is fetched and kept once
-    html_bytes = 0  # the pages' html, stored in the database
+    html_bytes = 0  # the pages' html as stored (compressed), in the database
     saved_digests: set[str] = set()
     done = failed = duplicates = 0
+    left_out: list[str] = []  # links over a page's limit
     stopped = ""
     # (url, parent page or None for the bookmark, layer)
-    frontier: list[tuple[str, WebPage | None, int]] = [
-        (u, None, 1) for u in links(a.html_content, root_url, own, depth > 1, LINKS_PER_PAGE[1])
-    ]
+    frontier: collections.deque[tuple[str, WebPage | None, int]] = collections.deque(
+        (u, None, 1) for u in links(a.html_content, root_url, own, depth > 1, LINKS_PER_PAGE[1], left_out))
     seen.update(u for u, _p, _d in frontier)
-    while frontier:
-        if done + failed >= MAX_PAGES:
-            stopped = "pages"
-            break
-        if html_bytes + _folder_size(a) >= MAX_CRAWL_BYTES:
-            stopped = "bytes"
-            break
-        url, parent, layer = frontier.pop(0)
-        _report(a, done=done, failed=failed, queued=len(frontier) + 1, depth=layer, current=url)
-        pacer.wait(url)
-        try:
-            final, ctype, data, header = snapshot.fetch(url, "text/html,application/xhtml+xml,*/*;q=0.5", snapshot.MAX_HTML)
-        except Exception as e:
-            WebPage.objects.create(archive=a, parent=parent, depth=layer, url=url[:2048], status="error", error=str(e)[:500])
-            failed += 1
-            continue
-        page = snapshot.decode_html(data, header)
-        if "html" not in ctype and not page.lstrip()[:200].lower().startswith(("<!doctype html", "<html")):
-            continue  # not a page (a file behind an ordinary-looking link): nothing to save
-        nfinal = normalize(final)
-        if nfinal != url and nfinal in seen:
-            continue  # redirected to a page already saved
-        seen.add(nfinal)
-        # The last layer keeps stylesheets and small images only (see snapshot.LEAN_IMAGE_BYTES).
-        snap = snapshot.Snapshot(key(a.id), final, keep=True, seconds=PAGE_SECONDS, max_bytes=PAGE_BYTES,
-                                 max_asset=MAX_CRAWL_ASSET, lean=layer >= 2, store=store)
-        try:
-            html = snap.build(page)
-        except Exception as e:
-            WebPage.objects.create(archive=a, parent=parent, depth=layer, url=url[:2048], final_url=final[:2048],
-                                   status="error", error=str(e)[:500])
-            failed += 1
-            continue
-        text = page_text(html)[:200_000]
-        if len(text) >= DUPLICATE_MIN_TEXT:
-            # The same page under another address: one copy is kept. (Only pages with real text: empty
-            # JavaScript shells are all alike, and each of them is worth its own row.) Snapshot html
-            # has absolute links, so identical html means identical content.
-            digest = hashlib.sha256(html.encode("utf-8", "replace")).hexdigest()
-            if digest in saved_digests:
-                duplicates += 1
-                continue
-            saved_digests.add(digest)
-        size = len(html.encode("utf-8", "replace"))
-        html_bytes += size
-        p = WebPage.objects.create(
-            archive=a, parent=parent, depth=layer, url=url[:2048], final_url=final[:2048],
-            title=(meta_content(page, "og:title", "twitter:title") or page_title(page))[:500],
-            html=html, text=text, size=size,
-        )
-        done += 1
-        if layer < depth:
-            nxt = layer + 1
-            # Before the last layer, stay on the bookmark's site; the last layer may be anywhere.
-            for u in links(html, final, own, nxt < depth, LINKS_PER_PAGE.get(nxt, 8)):
-                if u not in seen:
-                    seen.add(u)
-                    frontier.append((u, p, nxt))
-    a.crawl_progress = {"done": done, "failed": failed, "duplicates": duplicates, "skipped": len(frontier),
+    running: dict[concurrent.futures.Future, tuple[str, WebPage | None, int]] = {}
+    order: dict[concurrent.futures.Future, int] = {}  # pages are saved in the order they were found...
+    finished_early: dict[int, tuple] = {}  # ...so one that finishes first waits for those before it
+    started = written = 0
+    per_host: collections.Counter[str] = collections.Counter()
+    last_report = checked = 0.0
+
+    def start_next(pool) -> bool:
+        """Start the first queued page whose site has room; False when none can start now."""
+        nonlocal started
+        for i, item in enumerate(frontier):
+            host = site(urlparse(item[0]).hostname or "")
+            if per_host[host] < PER_HOST:
+                del frontier[i]
+                per_host[host] += 1
+                ctx = contextvars.copy_context()  # the worker acts for the same user (tenancy)
+                f = pool.submit(ctx.run, _fetch_page, item[0], pacer, a.id, store, item[2])
+                running[f], order[f] = item, started
+                started += 1
+                return True
+        return False
+
+    with concurrent.futures.ThreadPoolExecutor(PAGE_WORKERS) as pool:
+        while frontier or running:
+            now = time.monotonic()
+            if not stopped and now - checked > 2:
+                checked = now
+                if _stop_asked(a):
+                    stopped = "asked"
+                elif _free(a) < MIN_FREE_BYTES:
+                    stopped = "disk"
+            if not stopped and done + failed + len(running) >= MAX_PAGES and frontier:
+                stopped = "pages"
+            if not stopped and html_bytes + store.bytes >= MAX_CRAWL_BYTES:
+                stopped = "bytes"
+            while not stopped and len(running) < PAGE_WORKERS and frontier and start_next(pool):
+                if done + failed + len(running) >= MAX_PAGES:
+                    break
+            if not running:
+                break  # stopped, or nothing can start
+            finished, _ = concurrent.futures.wait(running, timeout=1, return_when=concurrent.futures.FIRST_COMPLETED)
+            for f in finished:
+                item = running.pop(f)
+                per_host[site(urlparse(item[0]).hostname or "")] -= 1
+                try:
+                    result = f.result()
+                except Exception as e:  # a bug on one page doesn't end the crawl
+                    result = ("error", e, "")
+                finished_early[order.pop(f)] = (item, result)
+            while written in finished_early:
+                (url, parent, layer), (kind, got, final) = finished_early.pop(written)
+                written += 1
+                if kind == "error":
+                    WebPage.objects.create(archive=a, parent=parent, depth=layer, url=url[:2048],
+                                           final_url=final[:2048], status="error", error=str(got)[:500])
+                    failed += 1
+                    continue
+                nfinal = normalize(final)
+                if nfinal != url and nfinal in seen:
+                    continue  # redirected to a page already saved
+                seen.add(nfinal)
+                if kind == "skip":
+                    continue
+                html, title, text, digest = got
+                if digest:
+                    if digest in saved_digests:
+                        duplicates += 1
+                        continue
+                    saved_digests.add(digest)
+                packed = zlib.compress(html.encode("utf-8", "replace"), 6)
+                html_bytes += len(packed)
+                p = WebPage.objects.create(archive=a, parent=parent, depth=layer, url=url[:2048], final_url=final[:2048],
+                                           title=title, html_z=packed, text=text, size=len(packed))
+                done += 1
+                if layer < depth and not stopped:
+                    nxt = layer + 1
+                    # Before the last layer, stay on the bookmark's site; the last layer may be anywhere.
+                    for u in links(html, final, own, nxt < depth, LINKS_PER_PAGE.get(nxt, 60), left_out):
+                        if u not in seen:
+                            seen.add(u)
+                            frontier.append((u, p, nxt))
+            if time.monotonic() - last_report > 1 or not (frontier or running):
+                last_report = time.monotonic()
+                current = next(iter(running.values()))[0] if running else ""
+                _report(a, done=done, failed=failed, queued=len(frontier) + len(running), depth=min(
+                    (d for _u, _p, d in running.values()), default=depth), current=current,
+                    bytes=html_bytes + store.bytes)
+    skipped = len(frontier) + len({u for u in left_out if u not in seen})
+    a.crawl_progress = {"done": done, "failed": failed, "duplicates": duplicates, "skipped": skipped,
                         "stopped": stopped, "bytes": _folder_size(a) + html_bytes}
 
 
