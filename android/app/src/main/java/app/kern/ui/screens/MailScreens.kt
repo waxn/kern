@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -94,7 +95,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -107,6 +107,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -167,7 +171,14 @@ import java.time.ZonedDateTime
 // Setting up the account (and two-factor sign-in, which mail needs) happens in
 // Kern's web app: Settings → Account and Settings → Mail.
 
-/** Shown instead of mail when something is missing. Null when mail can be used. */
+/** Whether [MailGate] shows a notice instead of the mailbox. */
+private fun mailGated(status: MailStatus): Boolean {
+    val tf = status.twoFactor
+    return !tf.enabled || !tf.sessionVerified || (!status.allowed && !status.connected) ||
+        (!status.connected && status.account?.str("address").isNullOrBlank())
+}
+
+/** Shown instead of mail when something is missing. False when mail can be used. */
 @Composable
 private fun MailGate(ws: Workspace, status: MailStatus): Boolean {
     val tf = status.twoFactor
@@ -488,58 +499,21 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     ) {
     Box(Modifier.fillMaxSize().background(kern.bg)) {
         header.locked = { searching }
-        Column(Modifier.fillMaxSize().statusBarsPadding().nestedScroll(header)) {
-            Column(header.piece(0)) {
-                MailSearchBar(
-                    searching = searching, query = query, onQuery = { query = it },
-                    onOpenSearch = { searching = true },
-                    onSearch = { scope.launch { loading = true; load() } },
-                    onCloseSearch = ::closeSearch,
-                    onMenu = if (standalone) ({ openDrawer() }) else null,
-                    onBack = if (standalone) null else ({ nav.back() }),
-                    me = face,
-                    onAvatar = { if (standalone) nav.go("mail-settings") else openDrawer() },
-                )
-            }
-            val s = status
+        header.scrolled = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE }
+        val s = status
+        val gated = s != null && mailGated(s)
+        val top = with(LocalDensity.current) { header.height.toDp() }
+        val pull = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+        // The search field, folder line and tabs float over the list and slide with it, finger for finger
+        // (ui/components/CollapsingHeader.kt); the list starts under them and scrolls beneath them.
+        Box(Modifier.fillMaxSize().statusBarsPadding().clipToBounds().nestedScroll(header)) {
             when {
-                s == null && error == null -> Loading()
-                s == null -> ErrorState(error ?: "") { scope.launch { status = runCatching { ws.kern.mailStatus() }.getOrNull() } }
-                MailGate(ws, s) -> {}
-                else -> {
-                    if (!searching) Column(header.piece(1)) {
-                        DisposableEffect(Unit) { onDispose { header.gone(1) } }
-                        var more by remember { mutableStateOf(false) }
-                        MailFolderBar(
-                            title = title, count = titleCount, onFolders = ::openDrawer,
-                            filterable = view !in setOf("snoozed", "sent", "drafts"),
-                            unreadOnly = unreadOnly, onUnreadOnly = { unreadOnly = it; plainLoaded = false },
-                            onAsk = { nav.go("mail/ai") },
-                        ) {
-                            Box {
-                                IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = kern.text2) }
-                                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-                                    DropdownMenuItem(text = { Text("Packages" + if (parcels.isNotEmpty()) " (${parcels.size})" else "") },
-                                        leadingIcon = { Icon(Icons.Outlined.LocalShipping, null) }, onClick = { more = false; nav.go("mail/packages") })
-                                    DropdownMenuItem(text = { Text("Contacts") }, leadingIcon = { Icon(Icons.Outlined.ContactPage, null) },
-                                        onClick = { more = false; nav.go("mail/contacts") })
-                                    if (standalone) DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
-                                        onClick = { more = false; nav.go("mail-settings") })
-                                }
-                            }
-                        }
-                        if (view == "inbox") InboxCategoryChips(tab, tabs) { t ->
-                            if (t != tab) {
-                                threads.clear(); next = null; error = null; loading = true
-                                if (t == "all" && !unreadOnly) cachedInbox()?.let { threads.addAll(it) }
-                                tab = t
-                                ctx.app.settings.mailTab = t
-                            }
-                        }
-                    }
-                    PullToRefreshBox(
-                        isRefreshing = refreshing,
-                        onRefresh = {
+                s == null && error == null -> Loading(Modifier.padding(top = top))
+                s == null -> Box(Modifier.padding(top = top)) { ErrorState(error ?: "") { scope.launch { status = runCatching { ws.kern.mailStatus() }.getOrNull() } } }
+                gated -> Box(Modifier.padding(top = top)) { MailGate(ws, s!!) }
+                else -> PullToRefreshBox(
+                    isRefreshing = refreshing,
+                    onRefresh = {
                             scope.launch {
                                 refreshing = true
                                 runCatching { ws.kern.mailCheckNow() } // ask the server to look for new mail now
@@ -548,16 +522,24 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                 refreshing = false
                             }
                         },
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        when {
-                            loading && threads.isEmpty() -> Loading()
-                            error != null && threads.isEmpty() -> ErrorState(error!!) { scope.launch { loading = true; load() } }
-                            threads.isEmpty() -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { // still pulls to refresh
-                                val (head, line) = emptyText(view, searching, unreadOnly)
-                                EmptyState(if (view == "inbox" && !searching) Icons.Outlined.Inbox else Icons.Outlined.Email, head, line)
-                            }
-                            else -> LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                    modifier = Modifier.fillMaxSize(),
+                    state = pull,
+                    indicator = {
+                        androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                            state = pull, isRefreshing = refreshing,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = top),
+                            containerColor = kern.surface, color = kern.accent,
+                        )
+                    },
+                ) {
+                    when {
+                        loading && threads.isEmpty() -> Loading(Modifier.padding(top = top))
+                        error != null && threads.isEmpty() -> Box(Modifier.padding(top = top)) { ErrorState(error!!) { scope.launch { loading = true; load() } } }
+                        threads.isEmpty() -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = top)) { // still pulls to refresh
+                            val (head, line) = emptyText(view, searching, unreadOnly)
+                            EmptyState(if (view == "inbox" && !searching) Icons.Outlined.Inbox else Icons.Outlined.Email, head, line)
+                        }
+                        else -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = top)) {
                                 if (view == "inbox" && !searching && parcels.isNotEmpty()) item(key = "parcels") {
                                     ParcelStrip(parcels) { p -> nav.go(p.threadId?.let { "mail/thread/$it" } ?: "mail/packages") }
                                 }
@@ -608,11 +590,62 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                         modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp))
                                 }
-                                item { Spacer(Modifier.height(104.dp).navigationBarsPadding()) } // the last row clears the write button
-                            }
+                            item { Spacer(Modifier.height(104.dp).navigationBarsPadding()) } // the last row clears the write button
                         }
                     }
                 }
+            }
+            // The header itself: drawn over the list, moved without being measured again.
+            val lifted by remember {
+                androidx.compose.runtime.derivedStateOf {
+                    header.offset < 0f || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                }
+            }
+            Column(
+                Modifier.fillMaxWidth().onSizeChanged { header.height = it.height }
+                    .graphicsLayer { translationY = header.offset }.background(kern.bg),
+            ) {
+                MailSearchBar(
+                    searching = searching, query = query, onQuery = { query = it },
+                    onOpenSearch = { searching = true },
+                    onSearch = { scope.launch { loading = true; load() } },
+                    onCloseSearch = ::closeSearch,
+                    onMenu = if (standalone) ({ openDrawer() }) else null,
+                    onBack = if (standalone) null else ({ nav.back() }),
+                    me = face,
+                    onAvatar = { if (standalone) nav.go("mail-settings") else openDrawer() },
+                )
+                if (s != null && !gated && !searching) {
+                    var more by remember { mutableStateOf(false) }
+                        MailFolderBar(
+                            title = title, count = titleCount, onFolders = ::openDrawer,
+                            filterable = view !in setOf("snoozed", "sent", "drafts"),
+                            unreadOnly = unreadOnly, onUnreadOnly = { unreadOnly = it; plainLoaded = false },
+                            onAsk = { nav.go("mail/ai") },
+                        ) {
+                            Box {
+                                IconButton(onClick = { more = true }) { Icon(Icons.Outlined.MoreVert, "More", tint = kern.text2) }
+                                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                    DropdownMenuItem(text = { Text("Packages" + if (parcels.isNotEmpty()) " (${parcels.size})" else "") },
+                                        leadingIcon = { Icon(Icons.Outlined.LocalShipping, null) }, onClick = { more = false; nav.go("mail/packages") })
+                                    DropdownMenuItem(text = { Text("Contacts") }, leadingIcon = { Icon(Icons.Outlined.ContactPage, null) },
+                                        onClick = { more = false; nav.go("mail/contacts") })
+                                    if (standalone) DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Outlined.Settings, null) },
+                                        onClick = { more = false; nav.go("mail-settings") })
+                                }
+                            }
+                        }
+                        if (view == "inbox") InboxCategoryChips(tab, tabs) { t ->
+                            if (t != tab) {
+                                threads.clear(); next = null; error = null; loading = true
+                                if (t == "all" && !unreadOnly) cachedInbox()?.let { threads.addAll(it) }
+                                tab = t
+                                ctx.app.settings.mailTab = t
+                            }
+                        }
+                }
+                // A hairline under it once mail is scrolled beneath it.
+                Box(Modifier.fillMaxWidth().height(1.dp).background(if (lifted) kern.border else Color.Transparent))
             }
         }
         if (ready) {
