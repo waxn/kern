@@ -105,9 +105,10 @@
 	.lbl { font-size: 10.5px; font-weight: 550; line-height: 1; letter-spacing: 0.01em; }
 	/* The part you are in: the sidebar's own ground reaching out to the rail, with curved corners where
 	   the tab meets it. */
-	.part.on { margin-right: 0; border-radius: var(--r-md) 0 0 var(--r-md); background: var(--join, var(--bg-side)); color: var(--text); }
+	/* Same box as every other item, so the icon stays centred: the 6px to the sidebar is a shadow. */
+	.part.on { border-radius: var(--r-md) 0 0 var(--r-md); background: var(--join, var(--bg-side)); box-shadow: 6px 0 0 var(--join, var(--bg-side)); color: var(--text); }
 	.part.on :global(svg) { color: var(--accent); }
-	.part.on::before, .part.on::after { content: ''; position: absolute; right: 0; width: 10px; height: 10px; pointer-events: none; }
+	.part.on::before, .part.on::after { content: ''; position: absolute; right: -6px; width: 10px; height: 10px; pointer-events: none; }
 	.part.on::before { top: -10px; background: radial-gradient(circle at 0 0, transparent 9.5px, var(--join, var(--bg-side)) 10px); }
 	.part.on::after { bottom: -10px; background: radial-gradient(circle at 0 100%, transparent 9.5px, var(--join, var(--bg-side)) 10px); }
 	.n { position: absolute; top: 5px; left: calc(50% + 5px); min-width: 16px; height: 15px; padding: 0 4px; border-radius: 99px; font: 650 10px/15px var(--font-num); font-style: normal; text-align: center; color: var(--text); background: var(--surface-2); box-shadow: 0 0 0 2px var(--bg-rail); }

@@ -185,12 +185,15 @@ def test_gravatar_sends_only_a_hash_and_remembers_misses(mailbox, monkeypatch):
     assert contact_photos.refresh() == 0                      # not again for a month
 
 
-def test_websites_only_for_senders_you_engaged_with(mailbox, monkeypatch):
-    asked = fake_web(monkeypatch, {"acme.test/apple": ICON})
+def test_websites_for_senders_in_the_mailbox_but_not_junk(mailbox, engine, monkeypatch):
+    mailbox.deliver("Junk", mail(6, "deals@spammy.test"))
+    engine.sync_all()
+    asked = fake_web(monkeypatch, {"acme.test/apple": ICON, "shop.test/apple": ICON})
     contact_photos.refresh()
     p = ContactPhoto.objects.get(address="friend@acme.test")
     assert p.source == "site" and bytes(p.data).startswith(b"\x89PNG")  # redrawn here, as one clean PNG
-    assert not any("other.test" in u or "shop.test" in u for u in asked)  # unread, never written to
+    assert ContactPhoto.objects.get(address="news@shop.test").source == "site"  # unread: a list still shows it
+    assert not any("spammy.test" in u for u in asked)                          # junk: never contacted
     assert "~acme.test" not in contacts.photo_versions()  # the per-domain copy isn't anyone's picture
     for shared in ("a@gmail.com", "a@proton.me", "a@outlook.com", "x7@simplelogin.com", "x@privaterelay.appleid.com"):
         assert contact_photos.site_domain(shared) == ""
@@ -395,3 +398,40 @@ def test_a_dns_failure_is_retried_not_remembered_as_no_logo(monkeypatch):
     monkeypatch.setattr(brand, "_resolvers", lambda: [Broken(), Broken()])
     with pytest.raises(brand.Unreachable):
         brand.look_up("acme.test")
+
+
+def company(n, sender):
+    """Mail from a company sender (a name no contact has, so it isn't taken for an impersonation)."""
+    return corpus.msg([("From", f"Acme Team {n} <{sender}>"), ("To", corpus.ME), ("Subject", f"Notice {n}"),
+                       ("Message-ID", f"<co{n}@x.test>"), ("Date", "Mon, 16 Nov 2026 11:00:00 +0000")], "Body")
+
+
+def test_a_company_icon_stands_for_every_address_under_its_domain(mailbox, engine, api, monkeypatch):
+    for n, a in ((5, "noreply@eu.us.acme.test"), (6, "billing@acme.test")):
+        mailbox.deliver("INBOX", company(n, a))
+    mailbox.deliver("Junk", company(7, "security@acme.test"))
+    engine.sync_all()
+    asked = fake_web(monkeypatch, {"acme.test/apple": ICON})
+    contact_photos.site_icon("acme.test")                     # one lookup, at the registrable domain
+    assert sum("acme.test/apple" in u for u in asked) == 1 and not any("eu.us.acme.test" in u for u in asked)
+    shown = contacts.photo_versions()
+    assert shown["noreply@eu.us.acme.test"] == shown["billing@acme.test"]
+    assert "security@acme.test" not in shown                  # its mail went to Junk: no borrowed face
+    r = api.get(f"/api/mail/avatar?a=noreply%40eu.us.acme.test&v={shown['noreply@eu.us.acme.test']}")
+    assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
+    assert api.get("/api/mail/avatar?a=security%40acme.test").status_code == 404
+    # The company's own logo (BIMI) beats its website icon; turning icons off hides them.
+    contact_photos.store(brand.key("acme.test"), "bimi", PNG)
+    assert "billing@acme.test" not in contacts.photo_versions()
+    ContactPhoto.objects.filter(address=brand.key("acme.test")).delete()
+    preferences.update({"photos_site_icons": False})
+    assert "billing@acme.test" not in contacts.photo_versions()
+
+
+def test_known_company_icons_dont_wait_for_the_pause(mailbox, engine, monkeypatch):
+    for n in range(5, 9):
+        mailbox.deliver("INBOX", company(n, f"team{n}@acme.test"))
+    engine.sync_all()
+    asked = fake_web(monkeypatch, {"acme.test/apple": ICON})
+    assert contact_photos.refresh(limit=1) >= 5              # one website asked, then the rest of acme at once
+    assert sum("acme.test/apple" in u for u in asked) == 1

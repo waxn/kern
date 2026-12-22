@@ -365,7 +365,8 @@ def test_a_learned_rule_can_be_forgotten_and_typed_rules_stay(api):
 
 
 def test_only_rules_for_the_senders_domain_reach_the_model(loaded, on, api, monkeypatch):
-    """The model is shown the rule lines naming this sender's address or domain, before the email, and no others."""
+    """The model is shown the rule lines naming this sender's address or domain, and the lines naming no
+    sender at all, before the email; never a rule about another sender."""
     api.post("/api/private-ai", {"guidance": "Mail from myschool.edu is always inbox.\nAnything from shop.example is junk.\n"
                                              "Newsletters are junk."})
     prompts = []
@@ -375,7 +376,7 @@ def test_only_rules_for_the_senders_domain_reach_the_model(loaded, on, api, monk
     private_ai.classify(m, "Buy now")
     p = prompts[-1]
     assert "Mail from myschool.edu is always inbox." in p and p.index("myschool.edu is always") < p.index("From:")
-    assert "shop.example" not in p and "Newsletters are junk" not in p
+    assert "shop.example" not in p and p.index("Newsletters are junk") < p.index("From:")
     m.from_addr = "deals@elsewhere.example"
     private_ai.classify(m, "Buy now")
     assert "ALREADY TOLD YOU" not in prompts[-1] and "myschool" not in prompts[-1]
@@ -904,3 +905,33 @@ def test_presets_and_routers_have_no_price_ahead_of_time():
     assert mp.lookup("https://openrouter.ai/api/v1", "openrouter/auto", {}, items)["perCall"] == "router"
     # Off OpenRouter, a name with "@" is just a name.
     assert "perCall" not in mp.lookup("https://api.example.com/v1", "openai/gpt-5", {}, items)
+
+
+def test_the_model_knows_the_time_and_reads_general_rules(loaded, on, reachable, engine, server, api, monkeypatch):
+    """Rules about time ("codes older than an hour are junk") need the clock, and name no sender."""
+    api.post("/api/private-ai", {"guidance": "Login codes older than an hour are junk.\n"
+                                             "Mail from deals@shop.test is junk."})
+    seen = []
+    monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: seen.append((s, p)) or "VERDICT: inbox\nREASON: Fine.")
+    server.deliver("INBOX", mail(11, sender="codes@bank.test", subject="Your code"))
+    engine.sync_folder(inbox())
+    private_ai.sort_pending()
+    system, prompt = seen[-1]
+    assert "current time" in system
+    head = prompt.split("<email-")[0]                       # the trusted part, before the email itself
+    assert re.search(r"It is now \w+day \d{4}-\d\d-\d\d \d\d:\d\d \(", head)
+    assert re.search(r"The email arrived \w+day .* \((just now|\d+ \w+ ago)\)", head)
+    assert "Login codes older than an hour are junk." in head
+    assert "deals@shop.test" not in prompt                  # a rule about someone else stays out
+
+
+def test_general_rules_and_the_clock_line():
+    rules = "Codes older than a day are junk.\nAnything from bank.test stays.\n- About mail from <a@b.test>: junk\n"
+    assert private_ai.general_rules(rules) == ["Codes older than a day are junk."]
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    line = private_ai.clock_line(timezone.now() - timedelta(hours=3, minutes=5))
+    assert line.startswith("It is now ") and "(3 hours ago)" in line
+    assert "arrived" not in private_ai.clock_line()

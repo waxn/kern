@@ -1488,8 +1488,11 @@ def avatar_want(request):
 
 @api()
 def avatar(request):
-    p = ContactPhoto.objects.exclude(source="").filter(address=request.GET.get("a", "").lower()).first()
-    if p is None:
+    a = request.GET.get("a", "").lower()
+    p = ContactPhoto.objects.exclude(source="").filter(address=a).first() if not a.startswith("~") else None
+    if p is None and "@" in a and not a.startswith("@"):
+        p = contact_photos.shared_photo(a)  # its company's website icon
+    if p is None or not p.data:
         return HttpResponse(status=404)
     resp = HttpResponse(bytes(p.data), content_type=p.content_type)
     resp["Content-Security-Policy"] = "sandbox; default-src 'none'"

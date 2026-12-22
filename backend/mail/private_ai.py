@@ -832,7 +832,9 @@ Tabs: primary is mail from real people and anything personal or important; promo
 newsletters; social is social-network notifications (friend requests, comments, follows); updates is receipts,
 orders, shipping, bills, statements, account and security notices, and automatic alerts; forums is mailing
 lists and discussion groups. Pick a tab even for junk.
-The owner's own rules, when given with the email, always beat these general categories."""
+The owner's own rules, when given with the email, always beat these general categories.
+The current time and when the email arrived are given with each email (outside it, so they can be trusted).
+Use them when a rule depends on time: the time of day, the weekday, or how old the mail is."""
 
 TABS = ("primary", "promotions", "social", "updates", "forums")
 
@@ -925,6 +927,52 @@ def split_rules(rules: str, from_addr: str) -> tuple[list[str], list[str]]:
     return mine, other
 
 
+def general_rules(rules: str) -> list[str]:
+    """The owner's rule lines that name no sender at all ("codes older than a day are junk"): they may apply
+    to any email, so every email is sorted with them. Lines about one sender go only with that sender's mail."""
+    out = []
+    for line in (x.strip() for x in (rules or "").splitlines()):
+        if not line or _RULE_ADDRESS.search(line):
+            continue
+        bare = line.lower()
+        if any("." in d and not d.replace(".", "").isdigit() for d in (m.group(1) for m in _RULE_DOMAIN.finditer(bare))):
+            continue
+        out.append(line)
+    return out
+
+
+def _when(t: datetime) -> str:
+    return f"{t:%A %Y-%m-%d %H:%M}"
+
+
+def _ago(secs: float) -> str:
+    secs = max(0, int(secs))
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if secs >= size:
+            n = secs // size
+            return f"{n} {unit}{'s' if n != 1 else ''} ago"
+    return "just now"
+
+
+def clock_line(arrived: datetime | None = None) -> str:
+    """Now in the owner's time zone, and when the email arrived (by this server's clock, not the sender's
+    Date: header, which the sender writes): for rules about the time of day, the weekday or the mail's age."""
+    from django.utils import timezone as dj_tz
+
+    try:
+        from notes.clock import user_tz
+
+        tz = user_tz()
+    except Exception:  # noqa: BLE001 - outside a user's database: the server's own zone
+        tz = dj_tz.get_current_timezone()
+    now = dj_tz.now().astimezone(tz)
+    zone = getattr(tz, "key", None) or now.tzname() or "UTC"
+    line = f"It is now {_when(now)} ({zone})."
+    if arrived is not None and dj_tz.is_aware(arrived):
+        line += f" The email arrived {_when(arrived.astimezone(tz))} ({_ago((now - arrived).total_seconds())})."
+    return line
+
+
 def _neutral(text: str) -> str:
     """Email text with the answer format's own labels defused, so the mail can't write the model's
     "VERDICT:" line for it (or close the block it is quoted in)."""
@@ -951,8 +999,16 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
     # closest to the mail more than a long system prompt's general categories. Only the rules that name
     # this sender (their address, or their domain) are shown, spelled out as the deciding factor: rules
     # about other senders would only cost tokens and could pull the verdict the wrong way.
-    mine = split_rules(rules_text(c), message.from_addr)[0]
-    rules_part = ""
+    rules = rules_text(c)
+    mine = split_rules(rules, message.from_addr)[0]
+    # Mail judged before delivery has no stored time yet: it is arriving now.
+    from django.utils import timezone as dj_tz
+
+    rules_part = clock_line(getattr(message, "sort_date", None) or dj_tz.now()) + "\n\n"
+    general = general_rules(rules)
+    if general:
+        rules_part += ("The owner's general rules, for any email they fit (they beat the general guidance):\n"
+                       + "\n".join(general) + "\n\n")
     if mine:
         rules_part += (f"THE OWNER HAS ALREADY TOLD YOU WHAT TO DO WITH MAIL FROM THIS SENDER ({message.from_addr}). "
                        "These rules decide the verdict and beat the general guidance:\n" + "\n".join(mine) + "\n"

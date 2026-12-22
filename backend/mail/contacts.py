@@ -116,11 +116,15 @@ def suggest(q: str, limit: int = 12) -> list:
     return list(_scored(qs).order_by("-starred", "automated", "-score", F("last_seen").desc(nulls_last=True), "address")[:limit])
 
 
-def photo_versions(addresses=None) -> dict[str, int]:
+def photo_versions(addresses=None) -> dict[str, int | str]:
+    """address -> picture version: each address's own picture, else its company's website icon."""
+    from .contact_photos import site_shared
+
     qs = ContactPhoto.objects.exclude(source="").exclude(address__startswith="~")  # ~: per-domain store
     if addresses is not None:
-        qs = qs.filter(address__in=list(addresses))
-    return dict(qs.values_list("address", "version"))
+        addresses = list(addresses)
+        qs = qs.filter(address__in=addresses)
+    return {**site_shared(addresses), **dict(qs.values_list("address", "version"))}
 
 
 def as_json(c: Correspondent, photos: dict[str, int]) -> dict:

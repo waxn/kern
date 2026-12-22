@@ -226,10 +226,7 @@ def _tokens(c: dict) -> int:
 
 
 def _today_line() -> str:
-    from notes.clock import user_today
-
-    d = user_today()
-    return f"Today is {d:%A %Y-%m-%d}."
+    return private_ai.clock_line()
 
 
 def _model(model_id: str | None = None) -> dict:

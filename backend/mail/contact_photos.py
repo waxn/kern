@@ -11,7 +11,8 @@ Where a picture can come from, best first:
 4. **gravatar** (opt-in): gravatar.com is asked for the SHA-256 of the address.
 5. **site** (on unless turned off): the icon of the company's own website (mail/siteicon.py), for
    addresses at a company domain that have no other picture and no company logo. Looked up once per
-   domain and kept under ``~<domain>``; never for gmail.com-style providers.
+   registrable domain and kept under ``~<domain>``; every address at that domain or under it
+   (noreply@eu.us.example.com: example.com) shows it (``site_shared``). Never for gmail.com-style providers.
 
 (Profile pictures that Gmail or Outlook show are not part of the email: Google and Microsoft
 only give them to someone signed in to their own accounts.)
@@ -23,10 +24,13 @@ SECURITY (review carefully):
 * Outside lookups are off until you turn them on, and run only in the mail worker.
 * Every fetch goes through the image proxy's guard (mail/imgproxy.py): public addresses only,
   pinned, redirects re-checked, no cookies.
-* A website is only contacted for senders you wrote to, added, whose mail you read, or whose mail
-  passed DMARC for their own domain (when a company logo is looked up too), never for junk or
-  suspicious mail, and only at the registrable domain, so a per-recipient subdomain in a spam
-  address can't be used to learn that your address is live.
+* A website is only contacted for senders whose mail is in your mailbox and not junk or suspicious
+  (or whom you wrote to or added), and only at the registrable domain, so a per-recipient subdomain in
+  a spam address can't be used to learn that your address is live. The server asks from its own
+  address, for the site's home page and icon only: nothing says which address it is for or whether
+  the mail was read.
+* A company's icon never stands for an address whose mail went to Junk or looked suspicious, so a
+  spoofed sender can't borrow a real company's face.
 * Only small raster pictures, identified by their bytes (never SVG), are stored.
 * A card or header only sets the picture of the address the mail is from.
 """
@@ -34,6 +38,7 @@ SECURITY (review carefully):
 from __future__ import annotations
 
 import base64
+import functools
 import binascii
 import hashlib
 import logging
@@ -198,6 +203,7 @@ def gravatar_url(address: str) -> str:
     return f"https://gravatar.com/avatar/{hashlib.sha256(address.strip().lower().encode()).hexdigest()}?s=160&d=404&r=g"
 
 
+@functools.lru_cache(maxsize=16384)
 def site_domain(address: str) -> str:
     """The company domain whose icon may stand for this address, or "" (gmail.com and friends)."""
     dom = address.rpartition("@")[2].lower()
@@ -206,16 +212,56 @@ def site_domain(address: str) -> str:
     return to_ascii(org_domain(dom))
 
 
+def _suspect() -> Q:
+    """Mail that may not be from who it says: in Junk, marked suspicious, or failed DMARC for its domain."""
+    return Q(folder__role=FolderRole.JUNK) | Q(risk_level__in=("medium", "high")) | Q(auth_results__dmarc="fail")
+
+
 def _may_visit(c: Correspondent) -> bool:
-    """Whether contacting this sender's website is reasonable (see the module's SECURITY notes)."""
-    mail = Message.objects.filter(from_addr=c.address)
-    if mail.filter(Q(folder__role=FolderRole.JUNK) | Q(risk_level__in=("medium", "high"))).exists():
-        return bool(c.sent_count or c.saved)
-    if c.sent_count or c.saved or mail.filter(seen=True).exclude(folder__role=FolderRole.TRASH).exists():
+    """Whether contacting this sender's website is reasonable (see the module's SECURITY notes): their mail
+    is in your mailbox and none of it is junk or suspicious, or you wrote to them or added them."""
+    if c.sent_count or c.saved:
         return True
-    # Unread, but it really came from that company (as for its logo, mail/brand.py).
-    passed = mail.filter(auth_results__dmarc="pass").exclude(folder__role__in=NOT_FROM)
-    return any(brand.authenticated(m) for m in passed[:5])
+    mail = Message.objects.filter(from_addr=c.address)
+    if mail.filter(_suspect()).exists():
+        return False
+    return mail.exclude(folder__role__in=NOT_FROM).exists()
+
+
+def site_shared(addresses=None) -> dict[str, str]:
+    """address -> version of its company's website icon (``~<domain>``), for addresses with no picture
+    of their own: one lookup per company covers every address at it. Not for senders with mail in Junk
+    or marked suspicious (unless you wrote to them), nor where the company has its own logo (BIMI)."""
+    if not preferences.get()["photos_site_icons"]:
+        return {}
+    icons = dict(ContactPhoto.objects.filter(address__startswith="~", source="site").exclude(data=b"")
+                 .values_list("address", "version"))
+    if not icons:
+        return {}
+    logos = set(ContactPhoto.objects.filter(address__startswith="@", source="bimi").values_list("address", flat=True))
+    people = Correspondent.objects.all()
+    if addresses is not None:
+        people = people.filter(address__in=list(addresses))
+    bad = set(Message.objects.filter(_suspect()).values_list("from_addr", flat=True).distinct())
+    out = {}
+    for addr, sent, saved in people.values_list("address", "sent_count", "saved"):
+        if addr in bad and not (sent or saved):
+            continue
+        v = icons.get(site_key(site_domain(addr)))
+        if v is None:
+            continue
+        dom = brand.domain_of(addr)
+        if dom and brand.key(dom) in logos:
+            continue
+        out[addr] = f"d{v}"  # its own namespace: an address's own picture later gets a fresh URL
+    return out
+
+
+def shared_photo(address: str):
+    """The company icon ``site_shared`` gives this address, or None."""
+    if address not in site_shared([address]):
+        return None
+    return ContactPhoto.objects.filter(address=site_key(site_domain(address)), source="site").first()
 
 
 def _has_logo(address: str) -> bool:
@@ -370,15 +416,33 @@ def refresh_brands(limit: int = BATCH, stop=None) -> int:
     return done
 
 
+def _needs_network(c: Correspondent, prefs: dict) -> bool:
+    """Whether looking this contact up asks anyone outside (else its company's icon is already known)."""
+    if prefs["photos_gravatar"]:
+        return True
+    dom = site_domain(c.address) if prefs["photos_site_icons"] else ""
+    if not dom:
+        return False
+    p = ContactPhoto.objects.filter(address=site_key(dom)).first()
+    return not (p and p.checked_at and p.checked_at > timezone.now() - RECHECK)
+
+
 def refresh(limit: int = BATCH, stop=None) -> int:
-    """Look up the next few contacts that are due. Returns how many were checked."""
+    """Look up the next contacts that are due: at most ``limit`` that ask a website or Gravatar, and any
+    number in between whose company's icon is already known. Returns how many were checked."""
     prefs = preferences.get()
     if not (prefs["photos_gravatar"] or prefs["photos_site_icons"]):
         return 0
-    done = 0
-    for c in list(_due()[:limit]):
-        if stop is not None and stop.wait(PAUSE):
+    done = asked = 0
+    for c in list(_due()[:limit * 20]):
+        if stop is not None and stop.is_set():
             break
+        if _needs_network(c, prefs):
+            if asked >= limit:
+                break
+            asked += 1
+            if stop is not None and stop.wait(PAUSE):
+                break
         try:
             found = look_up(c, prefs)
             checked = timezone.now()
