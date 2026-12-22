@@ -43,6 +43,7 @@
 :root,
 :root[data-theme='dark'] {
 	color-scheme: dark;
+	--bg-rail: #0b0a08;
 	--bg-side: #12100d;
 	--bg: #171411;
 	--surface: #1e1b18;
@@ -70,6 +71,7 @@
 
 :root[data-theme='light'] {
 	color-scheme: light;
+	--bg-rail: #e2ded8;
 	--bg-side: #ece9e4;
 	--bg: #f8f5f2;
 	--surface: #fdfbfa;

@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { Calendar, LayoutDashboard, Kanban, ChevronDown, ChevronRight, CircleCheck, Database, House, Layers, LayoutTemplate, Plus, Search, Settings, LogOut } from '@lucide/svelte';
+	import { Calendar, LayoutDashboard, Kanban, ChevronDown, ChevronRight, Database, House, Layers, LayoutTemplate, Plus, Search, Settings, LogOut } from '@lucide/svelte';
 	import { onMount } from 'svelte';
-	import { mailToday, watchMailToday } from '#lib/mail/badge.svelte.js';
+	import { watchMailToday } from '#lib/mail/badge.svelte.js';
 	import { logout, session } from '#lib/state/session.svelte.ts';
 	import { counts } from '#lib/learn/util.svelte.ts';
 	import { importFiles } from '#lib/data/download.ts';
@@ -126,12 +126,6 @@
 		<a class="nav" class:active={path === '/'} aria-current={path === '/' ? 'page' : undefined} href="/" onclick={(e) => nav(e, '/')}>
 			<House size={15} strokeWidth={1.75} /><span>Home</span>
 		</a>
-		<a class="nav" class:active={path === '/tasks'} aria-current={path === '/tasks' ? 'page' : undefined} href="/tasks" onclick={(e) => nav(e, '/tasks')}>
-			<CircleCheck size={15} strokeWidth={1.75} /><span>Tasks</span>{#if counts.today}<em class="badge due"><span aria-hidden="true">{counts.today}</span><span class="sr-only">, {counts.today} due today</span></em>{/if}
-		</a>
-		<a class="nav" class:active={path === '/calendar'} aria-current={path === '/calendar' ? 'page' : undefined} href="/calendar" onclick={(e) => nav(e, '/calendar')}>
-			<Calendar size={15} strokeWidth={1.75} /><span>Calendar</span>
-		</a>
 		<a class="nav" class:active={path === '/cards' || path === '/review'} aria-current={path === '/cards' || path === '/review' ? 'page' : undefined} href="/cards" onclick={(e) => nav(e, '/cards')}>
 			<Layers size={15} strokeWidth={1.75} /><span>Flashcards</span>{#if counts.due}<em class="badge due"><span aria-hidden="true">{counts.due}</span><span class="sr-only">, {counts.due} cards due</span></em>{/if}
 		</a>
@@ -197,7 +191,7 @@
 			{/if}
 		{/if}
 
-		<Places mode="notes" />
+		<Places />
 	</div>
 
 	{#if session.user}

@@ -23,7 +23,7 @@ const ratio = (a: string, b: string) => {
 for (const [name, sel] of [['dark', ":root[data-theme='dark']"], ['light', ":root[data-theme='light']"]] as const) {
 	describe(`${name} theme`, () => {
 		const t = theme(sel);
-		const grounds = ['bg', 'bg-side', 'surface', 'surface-2'];
+		const grounds = ['bg', 'bg-rail', 'bg-side', 'surface', 'surface-2'];
 		it('has every color it needs', () => {
 			for (const k of [...grounds, 'text', 'text-2', 'text-3', 'accent', 'on-accent', 'danger']) expect(t[k], k).toBeTruthy();
 		});
@@ -42,7 +42,8 @@ for (const [name, sel] of [['dark', ":root[data-theme='dark']"], ['light', ":roo
 		for (const g of ['bg', 'bg-side', 'surface'])
 			it(`the accent reads as text on ${g}`, () => expect(ratio(t.accent, t[g])).toBeGreaterThanOrEqual(4.5));
 		// A field's edge is what shows it is a field: 3:1 for a control's boundary (WCAG 1.4.11).
-		for (const g of grounds)
+		// (The rail holds no fields.)
+		for (const g of grounds.filter((g) => g !== 'bg-rail'))
 			it(`a field's edge shows on ${g}`, () => expect(ratio(t['field-border'], t[g])).toBeGreaterThanOrEqual(3));
 		// Chips and priority marks set text in these too.
 		for (const c of ['c-orange', 'c-gray', 'c-brown'])

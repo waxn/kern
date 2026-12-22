@@ -6,6 +6,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ContextMenu from '#lib/components/ContextMenu.svelte';
 	import SearchModal from '#lib/components/SearchModal.svelte';
+	import Rail from '#lib/components/Rail.svelte';
 	import Sidebar from '#lib/components/Sidebar.svelte';
 	import TabBar from '#lib/components/TabBar.svelte';
 	import TabCorner from '#lib/components/TabCorner.svelte';
@@ -93,6 +94,9 @@
 	const ownApp = $derived(path === '/calendar' || path === '/files');
 	const ownHeader = $derived(path.startsWith('/doc/') || path === '/mail' || path.startsWith('/mail/') || path === '/files' || path === '/calendar');
 	const showTabs = $derived(prefs.tabs.length > 1);
+	// What is to the rail's right, so its current part joins it: the sidebar's ground, also on Calendar
+	// and Files (their own canvas is that ground), or the page when the sidebar is hidden.
+	const joinGround = $derived(!ownApp && !prefs.sidebarOpen ? 'var(--bg)' : 'var(--bg-side)');
 
 	function hasTextSelection(): boolean {
 		const s = getSelection();
@@ -145,7 +149,11 @@
 <svelte:window onkeydown={keydown} />
 
 <div class="app" class:own-app={ownApp} class:side-closed={!prefs.sidebarOpen || ui.focusMode} class:focus={ui.focusMode} class:mobile-nav={ui.mobileNav}>
-	<div class="side">{#if mode === 'mail'}<MailSide />{:else}<Sidebar />{/if}</div>
+	<!-- The rail and the sidebar of the part you are in; together the drawer on a phone. -->
+	<div class="nav" style:--join={joinGround}>
+		{#if !ui.focusMode}<Rail />{/if}
+		<div class="side">{#if mode === 'mail'}<MailSide />{:else}<Sidebar />{/if}</div>
+	</div>
 	<!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
 	<div class="scrim" onclick={() => (ui.mobileNav = false)}></div>
 	<main>
@@ -180,6 +188,7 @@
 
 <style>
 	.app { display: flex; height: 100dvh; }
+	.nav { flex: none; display: flex; height: 100%; }
 	.side { flex: none; height: 100%; transition: margin-left 0.18s var(--ease); }
 	.side-closed .side { display: none; }
 	.own-app .side { display: none; }
@@ -190,9 +199,10 @@
 	.scrim { display: none; }
 	.corner-float { position: absolute; z-index: 20; top: 6px; left: 10px; max-width: calc(100% - 20px); padding: 1px 2px; border-radius: var(--radius); background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(6px); }
 	@media (max-width: 760px) {
-		.side, .side-closed .side, .own-app .side { display: block; position: fixed; z-index: 700; inset: 0 auto 0 0; transform: translateX(-102%); transition: transform 0.2s var(--ease); box-shadow: var(--shadow); }
-		.side :global(.sidebar), .side :global(.mail-side) { width: min(300px, 86vw) !important; }
-		.mobile-nav .side { transform: none; }
+		.nav { position: fixed; z-index: 700; inset: 0 auto 0 0; transform: translateX(-102%); transition: transform 0.2s var(--ease); box-shadow: var(--shadow); }
+		.side, .side-closed .side, .own-app .side { display: block; }
+		.side :global(.sidebar), .side :global(.mail-side) { width: min(280px, calc(92vw - 64px)) !important; }
+		.mobile-nav .nav { transform: none; }
 		.mobile-nav .scrim { display: block; position: fixed; inset: 0; z-index: 699; background: rgba(0, 0, 0, 0.45); animation: fade 0.15s; }
 	}
 </style>

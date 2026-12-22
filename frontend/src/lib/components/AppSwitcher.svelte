@@ -10,16 +10,13 @@
 	import PartMark from './PartMark.svelte';
 	import { mailToday, refreshMailToday } from '#lib/mail/badge.svelte.js';
 	import { session } from '#lib/state/session.svelte.ts';
-	import { prefs } from '#lib/state/prefs.svelte.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { partOf, services } from '#lib/state/parts.ts';
 
-	/** inBar: in a page's own top bar (Mail, Files, Calendar), where it steps aside while the sidebar,
-	 *  which has one of its own at the top, is showing. */
+	/** inBar: in a page's own top bar (Mail, Files, Calendar), where it steps aside on a desktop while
+	 *  the rail (Rail.svelte) shows every part; it stays on a phone and in focus mode. */
 	let { align = 'right', inBar = false }: { align?: 'left' | 'right'; inBar?: boolean } = $props();
-	// Calendar and Files show no sidebar on a desktop (AppShell, ownApp): their bar keeps the switcher.
-	const ownApp = $derived(page.url.pathname === '/calendar' || page.url.pathname === '/files');
-	const aside = $derived(inBar && prefs.sidebarOpen && !ui.focusMode && !ownApp);
+	const aside = $derived(inBar && !ui.focusMode);
 	let open = $state(false);
 	let btn = $state<HTMLButtonElement>();
 	let panel = $state<HTMLDivElement>();
