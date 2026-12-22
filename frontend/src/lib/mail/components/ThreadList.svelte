@@ -685,6 +685,8 @@
   @media (max-width: 560px) { .pkg { display: none; } }
   /* Phones: the strip scrolls sideways and fades at its right edge instead of ending mid-word. */
   @media (max-width: 760px) {
+    /* Room under the last row, so it scrolls clear of the compose button. */
+    .rows { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
     .parcels {
       padding-right: 32px; scroll-padding-right: 32px; -webkit-overflow-scrolling: touch;
       mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
