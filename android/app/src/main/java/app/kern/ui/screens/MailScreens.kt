@@ -92,6 +92,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -104,6 +105,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -329,16 +331,14 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
     // (a keyed list otherwise keeps the old first row in place and hides what's new above it).
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     var pinned by m.pinned
-    var headerShown by m.headerShown
+    // The search field, folder line and tabs scroll away with the list, finger for finger, and come back
+    // as soon as you scroll up (ui/components/CollapsingHeader.kt). A list moved to its top by the app
+    // (new mail while pinned there) shows them too.
+    val header = m.header
     LaunchedEffect(listState) {
-        var lastIndex = 0
-        var lastOffset = 0
-        androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { (i, o) ->
-            val down = i > lastIndex || (i == lastIndex && o > lastOffset + 6)
-            val up = i < lastIndex || (i == lastIndex && o < lastOffset - 6)
-            if (i == 0 && o < 24) headerShown = true else if (down) headerShown = false else if (up) headerShown = true
-            if (down || up) { lastIndex = i; lastOffset = o }
-        }
+        androidx.compose.runtime.snapshotFlow {
+            !listState.isScrollInProgress && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+        }.collect { top -> if (top) header.show() }
     }
     LaunchedEffect(listState) {
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { moving ->
@@ -477,9 +477,9 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
         },
     ) {
     Box(Modifier.fillMaxSize().background(kern.bg)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // Reading down the list folds the search field, folder line and tabs away; reading back up (or the top) brings them back.
-            androidx.compose.animation.AnimatedVisibility(headerShown || searching) { Column {
+        header.locked = { searching }
+        Column(Modifier.fillMaxSize().statusBarsPadding().nestedScroll(header)) {
+            Column(header.piece(0)) {
                 MailSearchBar(
                     searching = searching, query = query, onQuery = { query = it },
                     onOpenSearch = { searching = true },
@@ -490,14 +490,15 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                     me = face,
                     onAvatar = { if (standalone) nav.go("mail-settings") else openDrawer() },
                 )
-            } }
+            }
             val s = status
             when {
                 s == null && error == null -> Loading()
                 s == null -> ErrorState(error ?: "") { scope.launch { status = runCatching { ws.kern.mailStatus() }.getOrNull() } }
                 MailGate(ws, s) -> {}
                 else -> {
-                    androidx.compose.animation.AnimatedVisibility(headerShown && !searching) { Column {
+                    if (!searching) Column(header.piece(1)) {
+                        DisposableEffect(Unit) { onDispose { header.gone(1) } }
                         var more by remember { mutableStateOf(false) }
                         MailFolderBar(
                             title = title, count = titleCount, onFolders = ::openDrawer,
@@ -525,7 +526,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
                                 ctx.app.settings.mailTab = t
                             }
                         }
-                    } }
+                    }
                     PullToRefreshBox(
                         isRefreshing = refreshing,
                         onRefresh = {
@@ -640,7 +641,7 @@ class MailListModel(initialView: String, initialTab: String) : androidx.lifecycl
     val error = mutableStateOf<String?>(null)
     val parcels = mutableStateOf<List<app.kern.data.MailPackage>>(emptyList())
     val pinned = mutableStateOf(true)
-    val headerShown = mutableStateOf(true)
+    val header = app.kern.ui.components.CollapsingHeader()
     /** The rows shown came from the plain Inbox, so they may be cached as it. */
     val plainLoaded = mutableStateOf(false)
 }
