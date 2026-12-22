@@ -384,7 +384,7 @@ def handoff_view(request):
     state = str(request.GET.get("state") or "")
     dest = handoff.target(to)
     surface = getattr(request._request, "surface", "all")
-    if dest is None or surface != "home" or not handoff.STATE_RE.match(state):
+    if dest is None or surface not in ("home", "all") or not handoff.STATE_RE.match(state):
         return bad("Unknown address.", 404)
     u = request.user
     if not (u and u.is_authenticated and u.is_active):

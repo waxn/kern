@@ -30,13 +30,19 @@ RULES = {
 
 
 def surface_of(request) -> str:
-    """Which part of Kern this request is for: "all" on a single address."""
+    """Which part of Kern this request is for: "all" where everything of Kern's is served."""
     from accounts import site
 
-    if not site.separate():
+    addrs = site.addresses()
+    if not addrs:
         return "all"
     s = request.headers.get("X-Kern-Surface", "")
-    return s if s in site.SURFACES else "none"  # not through the web container: shared routes only
+    if site.separate():
+        return s if s in site.SURFACES else "none"  # not through the web container: shared routes only
+    # Kern on one address, apps on another: the home port is all of Kern, the apps port only signs in.
+    # The notes and mail ports (of a four-address setup) answer only what every page asks for, and the
+    # page moves on to Kern's address.
+    return {"home": "all", "apps": "apps"}.get(s, "none")
 
 
 def surface_allows(surface: str, path: str) -> bool:

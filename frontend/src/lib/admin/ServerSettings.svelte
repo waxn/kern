@@ -2,32 +2,30 @@
 	import { onMount } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import Toggle from '#lib/auth/Toggle.svelte';
-	import AddressesForm from './AddressesForm.svelte';
+	import AddressesForm, { addressesFor, layoutOf, type Layout, type Part } from './AddressesForm.svelte';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 
 	interface Cfg { site_name: string; landing_enabled: boolean; signup_mode: 'closed' | 'approval' | 'open'; allow_git: boolean; allow_mail: boolean; allow_local_mail: boolean; allow_local_git_remotes: boolean; allow_local_ai: boolean; apps_access: 'off' | 'admins' | 'everyone'; addresses: Partial<Record<Part, string>> }
-	type Part = 'home' | 'notes' | 'mail' | 'apps';
 	let cfg = $state<Cfg | null>(null);
 	let name = $state('');
 	let addrs = $state<Partial<Record<Part, string>>>({});
-	let separate = $state(false);
-	const addrsChanged = $derived(!!cfg && JSON.stringify(separate ? norm(addrs) : {}) !== JSON.stringify(norm(cfg.addresses ?? {})));
-	function norm(a: Partial<Record<Part, string>>) {
-		return Object.fromEntries((['home', 'notes', 'mail', 'apps'] as const).filter((k) => (a[k] ?? '').trim()).map((k) => [k, a[k]!.trim().replace(/\/+$/, '')]));
-	}
+	let layout = $state<Layout>('one');
+	const addrsChanged = $derived(!!cfg && JSON.stringify(addressesFor(layout, addrs)) !== JSON.stringify(addressesFor(layoutOf(cfg.addresses), cfg.addresses ?? {})));
 	async function saveAddresses() {
-		const next = separate ? norm(addrs) : {};
-		const msg = Object.keys(next).length
-			? `Switch to separate addresses? You then sign in on ${next.home}, and notes, mail and apps open on their own addresses. Make sure your proxy or tunnel already sends each address to its port.`
-			: 'Go back to one address for everything? Open Kern on its home port afterwards.';
+		const next = addressesFor(layout, addrs);
+		const msg = layout === 'four'
+			? `Switch to four addresses? You then sign in on ${next.home}, and notes, mail and apps open on their own addresses. Make sure your proxy or tunnel already sends each address to its port.`
+			: layout === 'apps'
+				? `Use ${next.home} for Kern and ${next.apps} for apps? Make sure your proxy or tunnel sends ${next.home} to port 8420 and ${next.apps} to port 8424.`
+				: 'Go back to one address for everything, apps included? Open Kern on its home port afterwards.';
 		if (!confirm(msg)) return;
 		await save({ addresses: next });
 		if (cfg) {
 			addrs = { ...(cfg.addresses ?? {}) };
-			separate = !!cfg.addresses?.home;
+			layout = layoutOf(cfg.addresses);
 		}
-		location.reload();
+		location.assign(next.home ? next.home + '/settings?s=server' : location.href);
 	}
 
 	onMount(async () => {
@@ -35,7 +33,7 @@
 			cfg = await api.get<Cfg>('/admin/site');
 			name = cfg.site_name;
 			addrs = { ...(cfg.addresses ?? {}) };
-			separate = !!cfg.addresses?.home;
+			layout = layoutOf(cfg.addresses);
 		} catch (e) {
 			ui.error(e);
 		}
@@ -101,8 +99,8 @@
 	</div>
 	<div class="group addresses" id="addresses">
 		<div class="item col">
-			<div><b>Addresses</b><span>One address for everything, or separate addresses for home (search and the day), notes, mail and apps. Separate addresses keep apps and pages from reaching your mail. They are stored on this server only.</span></div>
-			<AddressesForm bind:value={addrs} bind:separate />
+			<div><b>Addresses</b><span>Where Kern and its apps answer. Apps on an address of their own keeps an app's code away from your notes and mail. Stored on this server only.</span></div>
+			<AddressesForm bind:value={addrs} bind:layout />
 			<div class="row"><button class="btn primary" disabled={!addrsChanged} onclick={saveAddresses}>Save addresses</button></div>
 		</div>
 	</div>

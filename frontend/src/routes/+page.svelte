@@ -14,7 +14,7 @@
 	import type { Doc } from '#lib/types.ts';
 	import { ago, fullDate, modKey } from '#lib/util.ts';
 	import HomeMail from '#lib/mail/HomeMail.svelte';
-	import { surface } from '#lib/state/surface.ts';
+	import { addresses, surface } from '#lib/state/surface.ts';
 
 	// On the mail address "/" is the inbox; on separate addresses mail lives there, not on this page.
 	const here = surface();
@@ -55,9 +55,9 @@
 		if (here !== 'mail') loadToday();
 	});
 
-	// Once, for administrators on one address: the separate addresses are new (Settings → Server).
+	// Once, for administrators whose apps share Kern's address: apps can have one of their own (Settings → Server).
 	const NEWS_KEY = 'kern.news.addresses';
-	let news = $state(here === 'all' && !!session.user?.is_admin && localStorage.getItem(NEWS_KEY) !== 'seen');
+	let news = $state(here === 'all' && !addresses().apps && !!session.user?.is_admin && localStorage.getItem(NEWS_KEY) !== 'seen');
 	function hideNews() {
 		localStorage.setItem(NEWS_KEY, 'seen');
 		news = false;
@@ -99,8 +99,8 @@
 
 		{#if news}
 			<aside class="news">
-				<div><b>New: separate addresses for home, notes, mail and apps</b>
-					<span>Give each part of Kern its own address, so an app or page on one can't reach your mail. Search and your day move to a home page.</span></div>
+				<div><b>Give apps an address of their own</b>
+					<span>Kern stays on this address; apps move to a second one, so an app can't reach your notes or mail.</span></div>
 				<a class="btn" href="/settings?s=server#addresses" onclick={hideNews}>Set up</a>
 				<button class="btn ghost" onclick={hideNews}>Not now</button>
 			</aside>

@@ -23,7 +23,7 @@ DEFAULTS = {
     "allow_local_git_remotes": False,  # allow git mirrors and webhooks to private addresses (notes/remote_guard.py)
     "allow_local_ai": True,     # allow AI base URLs on private addresses, e.g. Ollama on host.docker.internal (notes/ai.py)
     "apps_access": "admins",    # who may create and run apps (kernapps/): off | admins | everyone
-    "addresses": {},            # separate addresses per part of Kern (see addresses()); empty: one address
+    "addresses": {},            # Kern's addresses (see addresses()); empty: one address for everything
 }
 APPS_ACCESS = ("off", "admins", "everyone")
 SIGNUP_MODES = ("closed", "open", "approval")
@@ -64,14 +64,18 @@ def update(values: dict) -> dict:
 
 
 # ------------------------------------------------------------------ addresses
-# Kern can answer on one address, or on four: a home page, notes, mail and apps, each its own origin
-# (Settings → Server → Addresses, or the setup wizard). The web container gives each part its own port
-# and says which one a request came in on (X-Kern-Surface, kern/middleware.py).
+# Kern answers on one of three layouts (Settings → Server → Addresses, or the setup wizard):
+#   {}                                   one address for everything, apps included
+#   {"home": …, "apps": …}               one address for Kern (home, notes and mail), apps on their own
+#   {"home": …, "notes": …, "mail": …, "apps": …}   each part on its own address
+# The web container gives each part its own port and says which one a request came in on
+# (X-Kern-Surface, kern/middleware.py); Kern's own address is the home port.
 #
-# SECURITY: separate origins are what keep an app's JavaScript (on the apps address) and any bug in
-# notes away from mail. These addresses are also the only places sign-in hands a session to
-# (accounts/handoff.py), so they are validated strictly: an origin (scheme, host, optional port), no
-# path, query, fragment or user info, and four different ones.
+# SECURITY: the apps address is what keeps an app's JavaScript off the origin that holds Kern's session
+# (with no apps address, apps run at /<slug>/ on Kern's own address). Four addresses also keep notes
+# and mail apart. These addresses are the only places sign-in hands a session to (accounts/handoff.py),
+# so they are validated strictly: an origin (scheme, host, optional port), no path, query, fragment or
+# user info, and all different.
 
 SURFACES = ("home", "notes", "mail", "apps")
 _addr_cache: dict = {}
@@ -101,8 +105,11 @@ def clean_address(value) -> str:
     return f"{u.scheme.lower()}://{netloc}"
 
 
+TWO = ("home", "apps")
+
+
 def clean_addresses(values) -> dict:
-    """Four separate addresses, or {} for one address."""
+    """{} for one address, {home, apps} for Kern on one address and apps on another, or all four."""
     if not values:
         return {}
     if not isinstance(values, dict):
@@ -110,9 +117,14 @@ def clean_addresses(values) -> dict:
     out = {k: clean_address(values.get(k)) for k in SURFACES}
     if not any(out.values()):
         return {}
-    missing = [k for k in SURFACES if not out[k]]
-    if missing:
-        raise ValueError("Give all four addresses (home, notes, mail and apps), or none for a single address.")
+    given = tuple(k for k in SURFACES if out[k])
+    if given == TWO:
+        if out["home"] == out["apps"]:
+            raise ValueError("Apps need an address of their own, not Kern's.")
+        return {k: out[k] for k in TWO}
+    if given != SURFACES:
+        raise ValueError("Give Kern's address and the apps address, or all four (home, notes, mail and apps), "
+                         "or none for a single address.")
     if len(set(out.values())) != len(SURFACES):
         raise ValueError("Each part needs an address of its own.")
     return out
@@ -134,7 +146,13 @@ def addresses() -> dict:
 
 
 def separate() -> bool:
-    return bool(addresses())
+    """Each part on its own address (four addresses)."""
+    return bool(addresses().get("notes"))
+
+
+def apps_apart() -> bool:
+    """Apps have an address of their own (two or four addresses)."""
+    return bool(addresses().get("apps"))
 
 
 def setup_complete() -> bool:

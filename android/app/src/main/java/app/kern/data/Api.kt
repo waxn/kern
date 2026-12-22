@@ -113,11 +113,13 @@ class Api(context: Context, private val settings: Settings) {
     // address, and the others take that sign-in over the way a browser does (accounts/handoff.py).
     // On a single address every one of these is the address you typed.
 
-    /** The address of one part of Kern: "home", "notes" or "mail". */
-    fun address(part: String): String = settings.addresses[part] ?: settings.serverUrl.trimEnd('/')
+    /** The address of one part of Kern: "home", "notes" or "mail". With Kern on one address and apps on
+     *  another, notes and mail are on Kern's (home) address. */
+    fun address(part: String): String =
+        settings.addresses[part] ?: settings.addresses["home"] ?: settings.serverUrl.trimEnd('/')
 
-    /** Whether this server keeps its parts on separate addresses. */
-    val separate: Boolean get() = settings.addresses.isNotEmpty()
+    /** Whether this server keeps notes and mail on addresses of their own (four addresses). */
+    val separate: Boolean get() = settings.addresses.containsKey("notes")
 
     /** Notes, files, bookmarks, git: most of what the app shows. */
     val base: String get() = address("notes")

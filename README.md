@@ -87,7 +87,14 @@ If your proxy rewrites the `Host` header, also list the public host name in `KER
 
 ### Separate addresses for home, notes, mail and apps
 
-Kern can answer on one address (the default) or on four, each its own site in your proxy or tunnel:
+Kern can answer on one address, on two (recommended: Kern on one, apps on their own), or on four,
+each its own site in your proxy or tunnel:
+
+| Layout | Addresses (example) |
+|---|---|
+| One address | `kern.example.com` → port 8420: everything, apps included at `/<app>/` |
+| Kern and apps (recommended) | `kern.example.com` → 8420: home, notes and mail; `kernapps.example.com` → 8424: apps only |
+| Four addresses | as below |
 
 | Address (example) | Serves | Port on this machine |
 |---|---|---|
@@ -96,7 +103,13 @@ Kern can answer on one address (the default) or on four, each its own site in yo
 | `kernmail.example.com` | Mail only | `KERN_MAIL_PORT` (8423) |
 | `kernapps.example.com` | The apps people build here, and nothing of Kern's | `KERN_APPS_PORT` (8424) |
 
-Separate addresses are separate origins: an app (or a page with a bug) on one address can't read
+With two addresses, an app's code never runs on the address that holds Kern's sign-in, so it can't
+reach your mail or notes; notes and mail share one address and one sign-in. Servers that had four
+addresses move to two on update (the home address becomes Kern's, the apps address stays), and the
+old notes and mail addresses send visitors on to Kern's. Settings → Server → Addresses can choose
+four again.
+
+With four addresses each part is a separate origin: an app (or a page with a bug) on one address can't read
 or act on another, so an app can't reach your mail or notes. Each address has its own sign-in
 cookie; you sign in once on home, which hands each other address a one-time ticket, and signing
 out on any of them signs you out of all.

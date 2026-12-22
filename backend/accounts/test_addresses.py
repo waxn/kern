@@ -15,6 +15,7 @@ from accounts.models import HandoffTicket
 PW = "correct horse battery"
 ADDR = {"home": "https://kern.example.com", "notes": "https://notes.example.com",
         "mail": "https://mail.example.com", "apps": "https://apps.example.com"}
+TWO = {"home": ADDR["home"], "apps": ADDR["apps"]}
 
 
 def on(surface, user=None):
@@ -48,8 +49,11 @@ class AddressTests(Base):
                 site.clean_address(bad)
         with self.assertRaises(ValueError):
             site.clean_addresses({**ADDR, "mail": ADDR["notes"]})  # two parts on one address
-        with self.assertRaises(ValueError):
-            site.clean_addresses({"home": ADDR["home"]})  # all four or none
+        self.assertEqual(site.clean_addresses(TWO), TWO)  # Kern on one address, apps on another
+        for bad in ({"home": ADDR["home"]}, {"home": ADDR["home"], "notes": ADDR["notes"], "apps": ADDR["apps"]},
+                    {"home": ADDR["home"], "apps": ADDR["home"]}, {"apps": ADDR["apps"]}):
+            with self.assertRaises(ValueError, msg=bad):
+                site.clean_addresses(bad)
 
     def test_admin_sets_and_clears_addresses(self):
         c = on("home", self.user)
@@ -101,6 +105,57 @@ class SurfaceTests(Base):
         self.assertEqual(r["Access-Control-Allow-Origin"], "*")
         self.assertEqual(r.json()["surface"], "mail")
         self.assertEqual(on("notes").get("/api/health").json()["port_surface"], "notes")
+
+
+class OneKernAddressTests(Base):
+    """Home, notes and mail on Kern's one address; apps on their own (so an app never runs where Kern's session is)."""
+
+    def setUp(self):
+        super().setUp()
+        site.update({"addresses": TWO})
+
+    def test_kerns_address_serves_all_of_kern_and_apps_only_sign_in(self):
+        u = self.user
+        self.assertFalse(site.separate())
+        self.assertTrue(site.apps_apart())
+        self.assertEqual(on("home", u).get("/api/site").json()["surface"], "all")
+        for path in ("/api/tree", "/api/mail/account/status", "/api/chats", "/api/home/today"):
+            self.assertNotEqual(on("home", u).get(path).status_code, 404, path)
+        # The apps port, the old notes and mail ports and requests that bypass the web container: never Kern.
+        for surface, path in (("apps", "/api/tree"), ("apps", "/api/site"), ("apps", "/api/mail/account/status"),
+                              ("notes", "/api/tree"), ("mail", "/api/mail/account/status"), ("", "/api/tree"),
+                              ("forged", "/api/tree")):
+            r = on(surface, u).get(path)
+            self.assertEqual((r.status_code, r.json().get("code")), (404, "wrong_surface"), (surface, path))
+        # The old addresses still say where Kern is now, so their pages can move there.
+        self.assertEqual(on("notes").get("/api/site").json()["addresses"], TWO)
+        self.assertEqual(on("home", u).patch("/api/admin/site", {"site_name": "K"}, format="json").status_code, 200)
+
+    def test_apps_sign_in_through_kerns_address(self):
+        home = on("home")
+        home.post("/api/auth/login", {"username": "me", "password": PW}, format="json")
+        apps = on("apps")
+        r = apps.get("/api/auth/start", {"next": "/blog/"})
+        self.assertTrue(r["Location"].startswith(TWO["home"] + "/api/auth/handoff?"), r["Location"])
+        params = qs(r["Location"])
+        r = home.get("/api/auth/handoff", params)
+        self.assertTrue(r["Location"].startswith(TWO["apps"] + "/api/auth/accept?"), r["Location"])
+        self.assertEqual(apps.get("/api/auth/accept", qs(r["Location"]))["Location"], "/blog/")
+        for to in ("notes", "mail", "home"):  # no such addresses here
+            self.assertEqual(home.get("/api/auth/handoff", {**params, "to": to}).status_code, 404, to)
+        self.assertEqual(on("apps", self.user).get("/api/auth/handoff", params).status_code, 404)  # only on Kern's
+
+    def test_four_addresses_become_kern_and_apps(self):
+        from importlib import import_module
+
+        from django.apps import apps as registry
+
+        from accounts.models import SiteSetting
+
+        SiteSetting.objects.update_or_create(key="addresses", defaults={"value": ADDR})
+        import_module("accounts.migrations.0006_one_kern_address").merge(registry, None)
+        site._addr_cache.clear()
+        self.assertEqual(site.addresses(), TWO)
 
 
 class HandoffTests(Base):
@@ -211,6 +266,10 @@ class CommandTests(Base):
         self.assertEqual(site.addresses(), ADDR)
         with self.assertRaises(CommandError):
             call_command("kern_addresses", "--set", "home=x", "notes=x", "mail=x", "apps=x", stdout=StringIO())
+        out = StringIO()
+        call_command("kern_addresses", "--set", *[f"{k}={v}" for k, v in TWO.items()], stdout=out)
+        self.assertEqual(site.addresses(), TWO)
+        self.assertNotIn("mail ", out.getvalue())
         call_command("kern_addresses", "--clear", stdout=StringIO())
         self.assertEqual(site.addresses(), {})
 

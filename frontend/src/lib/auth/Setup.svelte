@@ -4,7 +4,7 @@
 	import { finishRestore, finishSetup } from '#lib/state/session.svelte.ts';
 	import AuthFrame from './AuthFrame.svelte';
 	import Toggle from './Toggle.svelte';
-	import AddressesForm from '#lib/admin/AddressesForm.svelte';
+	import AddressesForm, { addressesFor, PARTS_OF, type Layout, type Part } from '#lib/admin/AddressesForm.svelte';
 
 	let mode = $state<'new' | 'restore'>('new');
 	const steps = $derived(mode === 'restore' ? ['Welcome', 'Restore'] : ['Welcome', 'Administrator', 'Access', 'Addresses', 'Finish']);
@@ -28,9 +28,9 @@
 	let landing = $state(false);
 	let signupMode = $state<'closed' | 'approval' | 'open'>('closed');
 	let allowGit = $state(true);
-	let separate = $state(false);
-	let addresses = $state<Partial<Record<'home' | 'notes' | 'mail' | 'apps', string>>>({});
-	const addressesOk = $derived(!separate || (['home', 'notes', 'mail', 'apps'] as const).every((k) => (addresses[k] ?? '').trim()));
+	let layout = $state<Layout>('one');
+	let addresses = $state<Partial<Record<Part, string>>>({});
+	const addressesOk = $derived(PARTS_OF[layout].every((k) => (addresses[k] ?? '').trim()));
 
 	const userOk = $derived(/^[A-Za-z0-9][A-Za-z0-9_.-]{2,31}$/.test(username));
 	const pwOk = $derived(password.length >= 10 && password === confirm);
@@ -122,7 +122,7 @@
 				email: email.trim(),
 				password,
 				site: { site_name: siteName.trim(), landing_enabled: landing, signup_mode: signupMode, allow_git: allowGit,
-					...(separate ? { addresses: Object.fromEntries(Object.entries(addresses).map(([k, v]) => [k, (v ?? '').trim()])) } : {}) }
+					...(layout !== 'one' ? { addresses: addressesFor(layout, addresses) } : {}) }
 			});
 		} catch (e) {
 			error = e instanceof ApiError ? e.message : 'Could not finish setup.';
@@ -250,9 +250,9 @@
 			<Toggle bind:checked={landing} label="Show a public landing page" />
 		</div>
 	{:else if step === 3}
-		<h1>One address, or one for each part?</h1>
-		<p class="sub">Kern can answer on separate addresses for home, notes, mail and apps, so nothing on one can reach the others. You can change this later under Settings → Server.</p>
-		<AddressesForm bind:value={addresses} bind:separate />
+		<h1>Where will Kern answer?</h1>
+		<p class="sub">Give apps an address of their own, so an app can't reach your notes or mail. You can change this later under Settings → Server.</p>
+		<AddressesForm bind:value={addresses} bind:layout />
 	{:else if step === 4}
 		<h1>Almost done</h1>
 		<p class="sub">A few last details. You can change everything here later under Settings → Server.</p>
@@ -272,7 +272,7 @@
 				<dt>Administrator</dt><dd>{username}</dd>
 				<dt>Sign-ups</dt><dd>{modes.find((m) => m.id === signupMode)?.title}</dd>
 				<dt>Landing page</dt><dd>{landing ? 'Shown to visitors' : 'Off'}</dd>
-				<dt>Addresses</dt><dd>{separate ? 'Separate: home, notes, mail, apps' : 'One for everything'}</dd>
+				<dt>Addresses</dt><dd>{layout === 'four' ? 'Four: home, notes, mail, apps' : layout === 'apps' ? 'Kern on one, apps on another' : 'One for everything'}</dd>
 			</dl>
 			<p class="note"><ShieldCheck size={14} /> Passwords are stored hashed. After setup the setup code stops working.</p>
 		</div>

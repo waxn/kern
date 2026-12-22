@@ -13,7 +13,7 @@
 	import { loadRemotePrefs, persistPrefs, prefs, resolvedTheme } from '#lib/state/prefs.svelte.ts';
 	import { fitAccent, onAccent } from '#lib/state/accent.ts';
 	import { loadSession, session } from '#lib/state/session.svelte.ts';
-	import { elsewhere, surface } from '#lib/state/surface.ts';
+	import { elsewhere, moved, surface } from '#lib/state/surface.ts';
 	import { setFaviconPart } from '#lib/state/favicon.ts';
 	import { partOf } from '#lib/state/parts.ts';
 	import Homepage from '#lib/home/Homepage.svelte';
@@ -87,6 +87,8 @@
 	// mail a visitor who isn't signed in signs in on the home address (backend/accounts/handoff.py).
 	let away = $derived.by(() => {
 		if (!session.ready || !site || site.needs_setup || session.unreachable) return null;
+		const gone = moved(path, page.url.search, page.url.hash);
+		if (gone) return gone;
 		const here = surface();
 		if (here === 'all') return null;
 		if (!site.user && (here === 'notes' || here === 'mail'))

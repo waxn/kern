@@ -239,7 +239,7 @@ class Gateway:
             return _page("Apps", "Each app here has a path of its own, like <code>/my-app/</code>. "
                          "Open one from Kern's Apps page.", 200, "◇")
         if addrs:
-            request["kern_frame_ancestors"] = f"'self' {addrs['notes']} {addrs['home']}"
+            request["kern_frame_ancestors"] = " ".join(["'self'", *(addrs[k] for k in ("notes", "home") if addrs.get(k))])
         m = re.match(r"^/([a-z0-9][a-z0-9-]{0,39})(/.*)?$", path)
         if not m:
             return _no_app(spa)

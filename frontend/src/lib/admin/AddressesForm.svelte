@@ -1,19 +1,38 @@
+<script lang="ts" module>
+	export type Part = 'home' | 'notes' | 'mail' | 'apps';
+	/** one: everything on one address. apps: Kern on one address, apps on their own. four: each part apart. */
+	export type Layout = 'one' | 'apps' | 'four';
+	export const PARTS_OF: Record<Layout, Part[]> = { one: [], apps: ['home', 'apps'], four: ['home', 'notes', 'mail', 'apps'] };
+	export function layoutOf(a: Partial<Record<Part, string>> | undefined): Layout {
+		return a?.notes ? 'four' : a?.apps ? 'apps' : 'one';
+	}
+	/** Only the addresses the layout uses, trimmed. */
+	export function addressesFor(layout: Layout, a: Partial<Record<Part, string>>): Partial<Record<Part, string>> {
+		return Object.fromEntries(PARTS_OF[layout].filter((k) => (a[k] ?? '').trim()).map((k) => [k, a[k]!.trim().replace(/\/+$/, '')]));
+	}
+</script>
+
 <script lang="ts">
-	// One address for everything, or four: home (search and the day), notes, mail and apps, each on its own
-	// origin so a page or app on one can't reach the others (backend/accounts/site.py, README "Separate
-	// addresses"). Used by the setup wizard and Settings → Server. Addresses are only ever stored on this
-	// server, never in Kern's files.
+	// One address for everything; Kern on one address and apps on another; or four: home (search and the
+	// day), notes, mail and apps, each on its own origin (backend/accounts/site.py). Apps on an address of
+	// their own is what keeps an app's code away from your notes and mail. Used by the setup wizard and
+	// Settings → Server. Addresses are only ever stored on this server, never in Kern's files.
 	import { Check, CircleAlert, Loader } from '@lucide/svelte';
 
-	type Part = 'home' | 'notes' | 'mail' | 'apps';
-	let { value = $bindable({}), separate = $bindable(false) }: { value: Partial<Record<Part, string>>; separate: boolean } = $props();
+	let { value = $bindable({}), layout = $bindable('apps') }: { value: Partial<Record<Part, string>>; layout: Layout } = $props();
 
-	const PARTS: { id: Part; label: string; port: number; text: string }[] = [
+	const ALL: { id: Part; label: string; port: number; text: string }[] = [
 		{ id: 'home', label: 'Home', port: 8420, text: 'Search, today and sign-in' },
 		{ id: 'notes', label: 'Notes', port: 8422, text: 'Pages, files, tasks, git, settings' },
 		{ id: 'mail', label: 'Mail', port: 8423, text: 'Mail only' },
 		{ id: 'apps', label: 'Apps', port: 8424, text: 'Apps people build here, and nothing else' }
 	];
+	const PARTS = $derived(
+		layout === 'apps'
+			? [{ id: 'home' as Part, label: 'Kern', port: 8420, text: 'Notes, mail, search and sign-in' }, ALL[3]]
+			: ALL.filter((p) => PARTS_OF[layout].includes(p.id))
+	);
+	const separate = $derived(layout !== 'one');
 
 	/** kern.example.com → kernnotes.example.com and so on; nothing for an IP address or a bare name. */
 	function suggest(): Partial<Record<Part, string>> {
@@ -26,9 +45,9 @@
 		return { home: `${protocol}//${hostname}${port ? `:${port}` : ''}`, notes: at(first + 'notes'), mail: at(first + 'mail'), apps: at(first + 'apps') };
 	}
 
-	function choose(on: boolean) {
-		separate = on;
-		if (on && !PARTS.some((p) => value[p.id])) value = suggest();
+	function choose(next: Layout) {
+		layout = next;
+		if (next !== 'one' && !PARTS_OF[next].some((p) => value[p])) value = suggest();
 	}
 
 	// ----- the live check: each address's /api/health says which port (part of Kern) answered.
@@ -75,17 +94,20 @@
 	});
 </script>
 
-<div class="choices">
-	<button type="button" class="choice" class:on={!separate} onclick={() => choose(false)}>
-		<span><b>One address</b><small>Everything on one address, as before. Simplest; apps share Kern's address.</small></span><i class="radio"></i>
+<div class="choices" role="radiogroup" aria-label="Addresses">
+	<button type="button" role="radio" aria-checked={layout === 'apps'} class="choice" class:on={layout === 'apps'} onclick={() => choose('apps')}>
+		<span><b>One address, apps apart (recommended)</b><small>Notes, mail and search on one address; apps on a second one, so an app can't reach your notes or mail.</small></span><i class="radio"></i>
 	</button>
-	<button type="button" class="choice" class:on={separate} onclick={() => choose(true)}>
-		<span><b>Separate addresses</b><small>Home, notes, mail and apps each on its own address. An app can't reach your mail or notes, and you sign in once on home.</small></span><i class="radio"></i>
+	<button type="button" role="radio" aria-checked={layout === 'one'} class="choice" class:on={layout === 'one'} onclick={() => choose('one')}>
+		<span><b>One address</b><small>Everything on one address. Simplest, but apps share Kern's address, so only run apps you trust.</small></span><i class="radio"></i>
+	</button>
+	<button type="button" role="radio" aria-checked={layout === 'four'} class="choice" class:on={layout === 'four'} onclick={() => choose('four')}>
+		<span><b>Four addresses</b><small>Home, notes, mail and apps each on its own address. Also keeps notes and mail apart; you sign in once on home.</small></span><i class="radio"></i>
 	</button>
 </div>
 
 {#if separate}
-	<p class="help">Point each address at its port on this machine in your reverse proxy or tunnel (for example Pangolin, nginx or Traefik), each as its own site. The ports are the defaults; <code>.env</code> can change them.</p>
+	<p class="help">Point {layout === 'apps' ? 'both addresses' : 'each address'} at its port on this machine in your reverse proxy or tunnel (for example Pangolin, nginx or Traefik), each as its own site. The ports are the defaults; <code>.env</code> can change them.</p>
 	<div class="parts">
 		{#each PARTS as p (p.id)}
 			<label class="part">
