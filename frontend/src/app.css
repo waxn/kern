@@ -1,89 +1,105 @@
-@import '@fontsource-variable/inter';
+@import '@fontsource-variable/atkinson-hyperlegible-next';
+@import '@fontsource-variable/atkinson-hyperlegible-mono';
 
+/* Kern's look, "Transit Book": the field book a surveyor keeps for himself. A cool green-grey paper (and
+   its night side), ruled rows instead of floating cards, every number set as a readout in the mono
+   companion face, 4px cuts instead of pills, and one line of colour that only ever means "you are here". */
 :root {
-	--font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--font-sans: 'Atkinson Hyperlegible Next Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
 	--font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
-	--font-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+	/* Readouts: counts, dates, times, shortcuts. Same family as the text, so the two sit together. */
+	--font-num: 'Atkinson Hyperlegible Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+	--font-mono: var(--font-num);
 	--font-editor: var(--font-sans);
-	/* One shape per role (Material 3's shape scale, 4 / 8 / 12 / 16 / full):
-	   - things you press, side-nav rows, search fields and chips: full (pills; icon buttons are circles)
-	   - one-line text fields and selects: full too (a multi-line field is 12px)
-	   - rows, tiles and anything inside a card: 8px (--radius)
-	   - menus and popovers: 12px; cards and panes: 16px
-	   - text-level marks (code, kbd, highlights): 2-4px
+	/* Shape: cut corners, not pills. Round is kept only where round means something (a task's check
+	   circle, a radio, a switch knob).
+	   - things you press, fields, nav rows, tabs and menu items: 4px (--r-sm)
+	   - chips, code, kbd and highlights: 2px (--r-xs)
+	   - menus and popovers: 6px; dialogs, cards and panes: 8px
 	   A corner inside another keeps the gap even: inner radius = outer radius - padding. */
-	--r-xs: 4px;
-	--r-sm: 8px;
-	--r-md: 12px;
-	--r-lg: 16px;
+	--r-xs: 2px;
+	--r-sm: 4px;
+	--r-md: 6px;
+	--r-lg: 8px;
 	--r-full: 999px;
 	--radius: var(--r-sm);
-	--radius-sm: var(--r-sm);
+	--radius-sm: var(--r-xs);
 	--row-h: 28px;
 	--block-gap: 1px;
 	--editor-size: 15.5px;
 	--ease: cubic-bezier(0.2, 0, 0, 1);
+	/* The level line: the one line of colour, and its one job is to mark position (the open tab, the
+	   current row, the edge of a notice). Drawn in the accent, so a user's own accent repaints it. */
+	--level: var(--accent);
+	--level-w: 2px;
+	/* The fold down the middle of the home spread: decoration only, so it may be fainter than 3:1. */
+	--rule: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 
-/* Colors. Each theme has its own neutral ramp (dark is not light turned upside down): the page sits on a
-   tinted canvas (--bg-side), content on surfaces that get lighter as they rise, one accent kept for what
-   you can act on, and danger only for danger. Token names stay put; app.test checks the contrast. */
+/* Colours. Each theme has its own neutral ramp (dark is not light turned upside down), all from one cool
+   green-grey: the sidebar sits a step under the page so the work leads, surfaces get lighter as they
+   rise, one accent (spirit-level yellow-green, in the gap between the Notes and Files marks) for what you
+   can act on, and danger only for danger. Token names stay put; theme.test.ts checks every pair. */
 :root,
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg-side: #0f1114;
-	--bg: #131519;
-	--surface: #191c21;
-	--surface-2: #21252b;
-	--hover: rgba(205, 220, 245, 0.06);
-	--active: rgba(205, 220, 245, 0.1);
-	--border: #272b32;
-	--border-strong: #363b44;
-	--text: #e7e9ec;
-	--text-2: #a9afb8;
-	--text-3: #858d98;
-	--accent: #84abff;
-	--on-accent: #0b1633;
-	--pane-sunken: color-mix(in srgb, var(--text) 8%, var(--surface)); /* tiles and fields: lighter than the panel in the dark */
-	--danger: #f2766b;
-	--shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(205, 220, 245, 0.07);
-	--code-bg: rgba(205, 220, 245, 0.07);
-	--c-gray: #9aa0a8; --c-brown: #c39b82; --c-orange: #e9a065; --c-yellow: #dcc06a;
-	--c-green: #7cc495; --c-blue: #7fb0ec; --c-purple: #ab98ea; --c-pink: #e08fbe; --c-red: #ef7b70;
+	--bg-side: #0f1210;
+	--bg: #131714;
+	--surface: #191e1a;
+	--surface-2: #212722;
+	--hover: rgba(214, 230, 218, 0.055);
+	--active: rgba(214, 230, 218, 0.1);
+	--border: #272e29;
+	--border-strong: #38413a;
+	--field-border: #66716a; /* a field's edge: 3:1 on every ground (WCAG 1.4.11) */
+	--text: #e3e8e2;
+	--text-2: #a5aea6;
+	--text-3: #87918a;
+	--accent: #bccf68;
+	--on-accent: #161c05;
+	--on-danger: #1a0b08;
+	--pane-sunken: color-mix(in srgb, var(--text) 7%, var(--surface)); /* tiles and fields: lighter than the panel in the dark */
+	--danger: #f2776d;
+	--shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(214, 230, 218, 0.08);
+	--code-bg: rgba(214, 230, 218, 0.07);
+	--c-gray: #99a29b; --c-brown: #c29d80; --c-orange: #e89a62; --c-yellow: #e2b553;
+	--c-green: #6cc6a0; --c-blue: #7daeea; --c-purple: #ac9bec; --c-pink: #e590c0; --c-red: #ef7b6f;
 	--tint: 18%;
 }
 
 :root[data-theme='light'] {
 	color-scheme: light;
-	--bg-side: #f2f4f7;
-	--bg: #fcfcfd;
-	--surface: #ffffff;
-	--surface-2: #eef1f5;
-	--hover: rgba(25, 40, 70, 0.05);
-	--active: rgba(25, 40, 70, 0.09);
-	--border: #e1e5ea;
-	--border-strong: #cbd1d9;
-	--text: #1a1d21;
-	--text-2: #545c67;
-	--text-3: #6d7581;
-	--accent: #2a5fd8;
+	--bg-side: #e7ebe8;
+	--bg: #f4f7f5;
+	--surface: #fbfcfb;
+	--surface-2: #ecf0ed;
+	--hover: rgba(28, 44, 32, 0.05);
+	--active: rgba(28, 44, 32, 0.09);
+	--border: #d6dcd8;
+	--border-strong: #bec7c1;
+	--field-border: #7c8680;
+	--text: #141a17;
+	--text-2: #48524d;
+	--text-3: #5f6964;
+	--accent: #55700f;
 	--on-accent: #ffffff;
-	--pane-sunken: color-mix(in srgb, var(--text) 6%, var(--bg-side)); /* tiles and fields: a shade under the canvas */
-	--danger: #cf3a30;
-	--shadow: 0 8px 28px rgba(20, 35, 65, 0.13), 0 0 0 1px rgba(20, 35, 65, 0.07);
-	--code-bg: rgba(25, 40, 70, 0.06);
-	--c-gray: #737a84; --c-brown: #8f6248; --c-orange: #c2621a; --c-yellow: #a37c0a;
-	--c-green: #2f7f4c; --c-blue: #2a6fc0; --c-purple: #7154cc; --c-pink: #b8457f; --c-red: #cc4237;
+	--on-danger: #ffffff;
+	--pane-sunken: color-mix(in srgb, var(--text) 4%, var(--bg-side)); /* tiles and fields: a shade under the canvas */
+	--danger: #b8322a;
+	--shadow: 0 10px 30px rgba(22, 34, 26, 0.13), 0 0 0 1px rgba(22, 34, 26, 0.08);
+	--code-bg: rgba(28, 44, 32, 0.06);
+	--c-gray: #626a63; --c-brown: #8a5f44; --c-orange: #a3500e; --c-yellow: #94680a;
+	--c-green: #1d7656; --c-blue: #2867b5; --c-purple: #6d52c2; --c-pink: #ad4079; --c-red: #bf392e;
 	--tint: 14%;
 }
 
-/* A page that is one rounded panel on the canvas, with a pill search above it (mail, Files, Calendar). */
+/* A page that is one panel on the canvas, with a search field above it (mail, Files, Calendar). */
 :root {
 	--pane: var(--surface);
 	--pane-border: color-mix(in srgb, var(--border) 75%, transparent);
-	--pane-radius: 16px;
+	--pane-radius: 8px;
 	/* Each service's mark (Search, Notes, Mail, Files, Calendar, Apps): told apart by hue and shape, never
-	   by the accent, which stays the one color for things you can click (lib/state/parts.ts). */
+	   by the accent, which stays the one colour for things you can click (lib/state/parts.ts). */
 	--part-search: var(--c-pink);
 	--part-notes: var(--c-yellow);
 	--part-mail: var(--c-red);
@@ -111,8 +127,10 @@ html, body {
 	font-family: var(--font-sans);
 	font-size: 13.5px;
 	line-height: 1.45;
+	/* Atkinson's lowercase is a little shorter than the face these sizes were set for: scale every font
+	   to the same x-height, so 13.5px still reads as 13.5px everywhere, the mono readouts included. */
+	font-size-adjust: ex-height 0.546;
 	-webkit-font-smoothing: antialiased;
-	font-feature-settings: 'cv11', 'ss03';
 	overflow: hidden;
 }
 
@@ -121,42 +139,54 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 a { color: inherit; }
 ::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); }
 
-:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 1px; }
-[contenteditable]:focus-visible { outline: none; }
+/* One focus ring everywhere: solid accent, with a ring of page colour inside it, so it stays visible on
+   any ground and with any accent a user picks. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bg); }
+[contenteditable]:focus-visible { outline: none; box-shadow: none; }
 
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
+/* A readout: a number, date, time or shortcut in the mono face, columns of them line up like a dial. */
+.readout { font-family: var(--font-num); font-variant-numeric: tabular-nums; letter-spacing: 0; }
 
 /* ---------- primitives ---------- */
 .btn {
 	display: inline-flex; align-items: center; gap: 6px;
-	height: 28px; padding: 0 12px; border-radius: var(--r-full);
+	height: 28px; padding: 0 12px; border-radius: var(--r-sm);
 	border: 1px solid var(--border-strong); background: var(--surface);
-	color: var(--text); white-space: nowrap; text-decoration: none;
+	color: var(--text); white-space: nowrap; text-decoration: none; font-weight: 550;
 	transition: background 0.12s var(--ease), border-color 0.12s var(--ease);
 }
-.btn:hover { background: var(--surface-2); }
-.btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 550; }
-.btn.primary:hover { filter: brightness(1.07); }
-.btn.danger { background: var(--danger); border-color: transparent; color: #fff; font-weight: 550; }
+.btn:hover { background: var(--surface-2); border-color: var(--field-border); }
+.btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 650; }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.btn.danger { background: var(--danger); border-color: transparent; color: var(--on-danger); font-weight: 650; }
+.btn.danger:hover { background: color-mix(in srgb, var(--danger) 88%, var(--text)); }
 .btn.ghost { border-color: transparent; background: none; color: var(--text-2); }
 .btn.ghost:hover { background: var(--hover); color: var(--text); }
 .btn:disabled { opacity: 0.5; cursor: default; }
 
 .icon-btn {
 	display: inline-grid; place-items: center; flex: none;
-	width: 26px; height: 26px; border-radius: var(--r-full); color: var(--text-2);
+	width: 26px; height: 26px; border-radius: var(--r-sm); color: var(--text-2);
 	transition: background 0.12s var(--ease), color 0.12s var(--ease);
 }
 .icon-btn:hover, .icon-btn.on { background: var(--hover); color: var(--text); }
 .icon-btn.on { color: var(--accent); }
 
 .input {
-	height: 28px; padding: 0 12px; border-radius: var(--r-full);
-	border: 1px solid var(--border-strong); background: var(--bg); outline: none; min-width: 0;
+	height: 28px; padding: 0 10px; border-radius: var(--r-sm);
+	border: 1px solid var(--field-border); background: var(--bg); outline: none; min-width: 0;
 }
-.input:focus { border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong)); }
-textarea.input { height: auto; padding: 8px 12px; border-radius: var(--r-md); resize: vertical; }
-select.input { padding-right: 8px; }
+.input:hover { border-color: color-mix(in srgb, var(--field-border) 70%, var(--text)); }
+.input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* Search pills, filters, clone boxes and selects wrap a borderless field: the wrapper shows its focus,
+   the same accent edge an .input gets. A component with its own :focus-within rule keeps that. */
+:is(.search, .searchpill, .find, .copy, .refsel, .sel, .clone, .slug, .add):has(> :is(input, select, textarea):focus-visible) {
+	border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent);
+}
+textarea.input { height: auto; padding: 8px 10px; border-radius: var(--r-sm); resize: vertical; }
+select.input { padding-right: 6px; }
 
 .popover {
 	background: var(--surface); border-radius: var(--r-md); box-shadow: var(--shadow);
@@ -174,13 +204,13 @@ select.input { padding-right: 8px; }
 }
 .menu-item:hover, .menu-item.active { background: var(--hover); }
 .menu-item.danger { color: var(--danger); }
-.menu-item .hint { margin-left: auto; color: var(--text-3); font-size: 12px; }
-.menu-heading { padding: 6px 8px 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+.menu-item .hint { margin-left: auto; color: var(--text-3); font: 12px var(--font-num); }
+.menu-heading { padding: 8px 8px 3px; font-size: 12px; font-weight: 650; color: var(--text-3); }
 .menu-sep { height: 1px; margin: 4px 0; background: var(--border); }
 
 kbd {
-	font: 11px var(--font-sans); color: var(--text-3);
-	padding: 1px 5px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--bg);
+	font: 11.5px var(--font-num); color: var(--text-3);
+	padding: 0 4px; border: 1px solid var(--border-strong); border-radius: var(--r-xs); background: var(--bg);
 }
 
 .muted { color: var(--text-2); }
@@ -188,8 +218,8 @@ kbd {
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 .chip {
-	display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px;
-	border-radius: var(--r-full); font-size: 12px; white-space: nowrap;
+	display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px;
+	border-radius: var(--r-xs); font-size: 12px; white-space: nowrap;
 	color: var(--chip, var(--text-2));
 	background: color-mix(in srgb, var(--chip, var(--text-2)) var(--tint), transparent);
 }
@@ -201,25 +231,34 @@ kbd {
 
 .page-scroll { height: 100%; overflow-y: auto; }
 .page { max-width: 860px; margin: 0 auto; padding: 36px 40px 80px; }
-.page h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 4px; }
+.page h1 { font-size: 23px; font-weight: 700; letter-spacing: -0.012em; margin: 0 0 4px; }
 .page .lede { color: var(--text-2); margin: 0 0 22px; }
-.section-title { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); margin: 22px 0 6px; }
+/* A section label: sentence case, then a hairline ruled out to the edge, like a field book's column head. */
+.section-title { display: flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 650; color: var(--text-2); margin: 24px 0 8px; }
+.section-title::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .empty { padding: 28px 16px; text-align: center; color: var(--text-2); border: 1px dashed var(--border-strong); border-radius: var(--r-lg); }
-.empty b { display: block; color: var(--text); font-weight: 550; margin-bottom: 2px; }
+.empty b { display: block; color: var(--text); font-weight: 650; margin-bottom: 2px; }
+
+/* Windows high contrast drops backgrounds and shadows: keep focus, the current row and the level line. */
+@media (forced-colors: active) {
+	:focus-visible { outline: 2px solid Highlight; }
+	.btn, .input, .icon-btn { border: 1px solid ButtonText; }
+	[aria-current='page'], [aria-selected='true'] { outline: 1px solid Highlight; outline-offset: -1px; }
+}
 
 /* ---------- rich text (rendered from stored HTML, hence global) ---------- */
 .rt { overflow-wrap: anywhere; }
 .rt a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 2px; cursor: pointer; }
-.rt a.ref { text-decoration: none; padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.rt a.ref { text-decoration: none; padding: 0 2px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .rt a.ref:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
-.rt a.ref.tag { color: var(--chip, var(--text-2)); background: color-mix(in srgb, var(--chip, var(--text-2)) var(--tint), transparent); padding: 0 5px; border-radius: 9px; font-size: 0.92em; }
+.rt a.ref.tag { color: var(--chip, var(--text-2)); background: color-mix(in srgb, var(--chip, var(--text-2)) var(--tint), transparent); padding: 0 5px; border-radius: var(--r-xs); font-size: 0.92em; }
 .rt a.ref.blockref { color: var(--text); background: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 0; padding: 0; }
 .rt a.ref.broken { color: var(--text-3); background: none; text-decoration: line-through; cursor: default; }
 /* Text linked to a page ("Link to page"): reads as prose, a dotted underline marks it; click to peek. */
 .rt a.doclink { color: inherit; text-decoration: underline dotted; text-decoration-color: color-mix(in srgb, var(--accent) 75%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 .rt a.doclink:hover { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 2px; }
 .rt a.doclink.broken { color: var(--text-3); text-decoration-style: solid; text-decoration-line: line-through; }
-.rt code { font: 0.88em var(--font-mono); padding: 1.5px 4px; border-radius: 4px; background: var(--code-bg); color: var(--c-red); }
+.rt code { font: 0.9em var(--font-mono); padding: 1.5px 4px; border-radius: var(--r-xs); background: var(--code-bg); color: var(--c-red); }
 .rt strike, .rt s, .rt del { color: var(--text-2); }
 .rt .math { cursor: pointer; padding: 0 1px; border-radius: 3px; }
 .rt .math:hover { background: var(--hover); }
@@ -228,7 +267,7 @@ kbd {
 .rt [data-color='green'] { color: var(--c-green); } .rt [data-color='blue'] { color: var(--c-blue); }
 .rt [data-color='purple'] { color: var(--c-purple); } .rt [data-color='pink'] { color: var(--c-pink); }
 .rt [data-color='red'] { color: var(--c-red); }
-.rt mark { color: inherit; border-radius: 3px; padding: 1px 0; background: color-mix(in srgb, var(--c-yellow) 30%, transparent); }
+.rt mark { color: inherit; border-radius: var(--r-xs); padding: 1px 0; background: color-mix(in srgb, var(--c-yellow) 30%, transparent); }
 .rt mark[data-note] { background: color-mix(in srgb, var(--accent) 16%, transparent); border-bottom: 1.5px dotted color-mix(in srgb, var(--accent) 80%, transparent); border-radius: 2px 2px 0 0; cursor: help; }
 .rt mark[data-note]:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
 .rt mark[data-bg='gray'] { background: color-mix(in srgb, var(--c-gray) 28%, transparent); }

@@ -126,7 +126,7 @@
   .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
   .kinds { display: flex; flex-wrap: wrap; gap: 4px; }
   .kinds button {
-    border: 1px solid var(--line); background: transparent; color: var(--text-2); border-radius: var(--r-full);
+    border: 1px solid var(--line); background: transparent; color: var(--text-2); border-radius: var(--r-sm);
     padding: 4px 11px; font-size: 12.5px; cursor: pointer;
   }
   .kinds button:hover { background: var(--bg-hover); }

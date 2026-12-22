@@ -124,8 +124,8 @@
 	.label { font-size: 15px; font-weight: 600; }
 	.small { font-size: 12px; }
 	.grow { flex: 1; }
-	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
-	.seg button { padding: 2px 9px; border-radius: var(--r-full); color: var(--text-2); font-size: 12.5px; }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
+	.seg button { padding: 2px 9px; border-radius: var(--r-xs); color: var(--text-2); font-size: 12.5px; }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
 	.wd { padding: 4px 6px; font-size: 11.5px; color: var(--text-3); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }

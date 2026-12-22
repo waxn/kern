@@ -506,8 +506,8 @@ git push -u origin main</code></pre>
 	.pad { padding: 12px 14px; margin: 0; }
 	.bh { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; font-weight: 550; }
 	.readme .bh { background: var(--surface-2); }
-	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
-	.seg button { padding: 1px 9px; border-radius: var(--r-full); color: var(--text-2); font-size: 12px; font-weight: 500; }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
+	.seg button { padding: 1px 9px; border-radius: var(--r-xs); color: var(--text-2); font-size: 12px; font-weight: 500; }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.code { overflow-x: auto; }
 	.code table { border-collapse: collapse; font: 12.5px/1.6 var(--font-mono); width: 100%; tab-size: 4; }

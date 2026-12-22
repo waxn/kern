@@ -346,7 +346,7 @@
 <style>
   .askmail { position: relative; display: flex; flex: 1; width: 100%; height: 100%; min-height: 0; font-size: 14px; }
   .chats { width: 240px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: color-mix(in srgb, var(--bg-side) 60%, var(--bg)); }
-  .chats-head { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 14px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+  .chats-head { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 14px; font-size: 12.5px; font-weight: 650; color: var(--text-2); }
   .chat-list { flex: 1; overflow-y: auto; padding: 0 6px 12px; }
   .chat-row { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 10px; border-radius: var(--radius-sm); color: var(--text-2); cursor: pointer; }
   .chat-row:hover { background: var(--hover); color: var(--text); }
@@ -365,7 +365,7 @@
   .scroll { flex: 1; min-height: 0; overflow-y: auto; }
 
   .hello { max-width: 620px; margin: 0 auto; padding: 12vh 24px 24px; text-align: center; }
-  .mark { display: inline-grid; place-items: center; width: 76px; height: 76px; border-radius: 22px; margin-bottom: 14px;
+  .mark { display: inline-grid; place-items: center; width: 76px; height: 76px; border-radius: var(--r-lg); margin-bottom: 14px;
     background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%); }
   .mark :global(.sparkle) { animation: breathe 4s var(--ease) infinite; }
   @keyframes breathe { 50% { transform: rotate(45deg) scale(1.06); } }
@@ -378,7 +378,7 @@
 
   .thread { max-width: 760px; margin: 0 auto; padding: 24px 24px 12px; display: flex; flex-direction: column; gap: 18px; }
   .msg.user { display: flex; justify-content: flex-end; }
-  .bubble { max-width: 85%; padding: 8px 13px; border-radius: 14px 14px 4px 14px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+  .bubble { max-width: 85%; padding: 8px 13px; border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
   .msg.bot { display: flex; gap: 12px; align-items: flex-start; }
   .avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface); }
   .avatar.busy :global(.sparkle) { animation: star-breathe 1.6s ease-in-out infinite; transform-origin: center; }
@@ -405,7 +405,7 @@
   .prose :global(ul), .prose :global(ol) { margin: 0 0 8px; padding-left: 22px; }
   .prose :global(li) { margin: 2px 0; }
   .prose :global(h4) { margin: 10px 0 4px; font-size: 14.5px; }
-  .prose :global(code) { padding: 1px 5px; border-radius: 4px; background: var(--code-bg); font-size: 12.5px; }
+  .prose :global(code) { padding: 1px 5px; border-radius: var(--r-xs); background: var(--code-bg); font-size: 12.5px; }
   .prose :global(pre) { margin: 0 0 8px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--code-bg); overflow-x: auto; font: 12.5px/1.5 var(--font-mono); }
   .prose :global(pre code) { background: none; padding: 0; color: inherit; }
   .prose :global(.table-wrap) { margin: 4px 0 10px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-sm); }
@@ -417,7 +417,7 @@
   .src { max-width: 260px; padding: 1px 8px; border-radius: var(--r-md); font-size: 11.5px; color: var(--text-2); text-decoration: none; background: var(--hover); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .src:hover { color: var(--text); background: var(--active); }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-  .meta .model { font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; }
+  .meta .model { font-size: 11.5px; }
   .meta .model.local { color: var(--c-green); }
   .dot { opacity: 0.6; }
 

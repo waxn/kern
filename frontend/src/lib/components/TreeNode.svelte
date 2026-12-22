@@ -102,7 +102,7 @@
 			<input class="rename" bind:this={input} bind:value={draft} onblur={commitRename}
 				onkeydown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') renaming = false; }} />
 		{:else}
-			<a class="link" href="/doc/{doc.id}" draggable="false" title={doc.title || 'Untitled'}
+			<a class="link" href="/doc/{doc.id}" draggable="false" aria-current={active ? 'page' : undefined} title={doc.title || 'Untitled'}
 				onclick={(e) => { e.preventDefault(); open(`/doc/${doc.id}`, e); ui.mobileNav = false; }}
 				onauxclick={(e) => { if (e.button === 1) { e.preventDefault(); open(`/doc/${doc.id}`, e); } }}
 				ondblclick={startRename}>
@@ -127,9 +127,11 @@
 </div>
 
 <style>
-	.row { position: relative; display: flex; align-items: center; height: var(--row-h); padding-right: 4px; border-radius: var(--r-full); color: var(--text-2); }
+	.row { position: relative; display: flex; align-items: center; height: var(--row-h); padding-right: 4px; border-radius: var(--r-sm); color: var(--text-2); }
 	.row:hover { background: var(--hover); color: var(--text); }
 	.row.active { background: var(--active); color: var(--text); }
+	/* The level line: the page you are on, marked at the sidebar's edge. */
+	.row.active::after { content: ''; position: absolute; left: -6px; top: 5px; bottom: 5px; width: var(--level-w); background: var(--level); border-radius: 0 1px 1px 0; }
 	.row.dragging { opacity: 0.4; }
 	.row.drop-inside { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 	.row.drop-before::before, .row.drop-after::after { content: ''; position: absolute; left: 8px; right: 4px; height: 2px; background: var(--accent); border-radius: 1px; }

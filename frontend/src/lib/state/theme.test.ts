@@ -37,6 +37,18 @@ for (const [name, sel] of [['dark', ":root[data-theme='dark']"], ['light', ":roo
 		it('text on the accent reads', () => expect(ratio(t['on-accent'], t.accent)).toBeGreaterThanOrEqual(4.5));
 		it('the accent stands out from the page', () => expect(ratio(t.accent, t.bg)).toBeGreaterThanOrEqual(3));
 		it('danger reads on the page', () => expect(ratio(t.danger, t.bg)).toBeGreaterThanOrEqual(4.5));
+		it('text on a danger button reads', () => expect(ratio(t['on-danger'], t.danger)).toBeGreaterThanOrEqual(4.5));
+		// Links and due counts are drawn in the accent, on the page and in the sidebar.
+		for (const g of ['bg', 'bg-side', 'surface'])
+			it(`the accent reads as text on ${g}`, () => expect(ratio(t.accent, t[g])).toBeGreaterThanOrEqual(4.5));
+		// A field's edge is what shows it is a field: 3:1 for a control's boundary (WCAG 1.4.11).
+		for (const g of grounds)
+			it(`a field's edge shows on ${g}`, () => expect(ratio(t['field-border'], t[g])).toBeGreaterThanOrEqual(3));
+		// Chips and priority marks set text in these too.
+		for (const c of ['c-orange', 'c-gray', 'c-brown'])
+			it(`${c} reads as chip text`, () => {
+				for (const g of ['bg', 'bg-side', 'surface']) expect(ratio(t[c], t[g]), g).toBeGreaterThanOrEqual(4.5);
+			});
 		// The service marks (--part-* in app.css) are drawn in these: an icon needs 3:1 (WCAG 1.4.11).
 		for (const c of ['c-pink', 'c-yellow', 'c-red', 'c-green', 'c-blue', 'c-purple'])
 			it(`the ${c} mark stands out`, () => {

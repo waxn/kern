@@ -44,7 +44,7 @@ function baseCss(look) {
   const page = look === 'original' ? '#ffffff' : 'transparent';
   return `
   html, body { margin: 0; padding: 0; background: ${page}; color: ${t.text}; }
-  body { font: 15px/1.55 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Cantarell, 'Noto Sans', Arial, sans-serif;
+  body { font: 15px/1.55 'Atkinson Hyperlegible Next Variable', system-ui, -apple-system, 'Segoe UI', Cantarell, 'Noto Sans', Arial, sans-serif;
          padding: 2px 0 8px; overflow-wrap: anywhere; word-break: break-word; }
   img { max-width: 100%; height: auto; }
   table { max-width: 100%; }

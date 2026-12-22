@@ -251,7 +251,7 @@
   .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--border-strong); border-top-color: var(--accent); animation: ms-spin .8s linear infinite; }
   @keyframes ms-spin { to { transform: rotate(360deg); } }
   .filters { display: flex; gap: 4px; padding: 7px 10px; flex: none; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); }
-  .filters button { flex: none; padding: 3px 10px; border-radius: var(--r-md); color: var(--text-2); font-size: 12.5px; border: 1px solid var(--border); white-space: nowrap; }
+  .filters button { flex: none; padding: 3px 10px; border-radius: var(--r-sm); color: var(--text-2); font-size: 12.5px; border: 1px solid var(--border); white-space: nowrap; }
   .filters button:hover { background: var(--hover); color: var(--text); }
   .filters button.on { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
   .list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px 6px; }
@@ -265,7 +265,7 @@
   .tline { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .who { flex: 1; min-width: 0; font-weight: 500; color: var(--text-2); }
   .who.unread, .title.unread { color: var(--text); font-weight: 650; }
-  .date { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .date { flex: none; font: 11.5px var(--font-num); color: var(--text-3); font-variant-numeric: tabular-nums; }
   .title code, .help code { font-family: var(--font-mono); font-size: 12.5px; color: var(--accent); }
   .sub { font-size: 12px; color: var(--text-3); }
   mark { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--text); border-radius: 2px; padding: 0 1px; }

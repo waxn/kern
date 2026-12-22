@@ -350,15 +350,15 @@
   .topbar :global(.corner) { margin-right: 4px; }
   .searchpill {
     flex: 0 1 720px; min-width: 0; display: flex; align-items: center; gap: 10px;
-    height: 40px; padding: 0 10px 0 16px; border-radius: var(--r-full); cursor: text; text-align: left;
-    background: var(--pane-sunken); color: var(--text-3); border: 1px solid transparent;
-    transition: background .12s, border-color .12s, box-shadow .12s;
+    height: 36px; padding: 0 10px 0 12px; border-radius: var(--r-sm); cursor: text; text-align: left;
+    background: var(--bg); color: var(--text-3); border: 1px solid var(--field-border);
+    transition: border-color .12s;
   }
-  .searchpill:hover { color: var(--text-2); background: var(--pane); border-color: var(--line); box-shadow: var(--shadow-sm); }
-  .searchpill .ph { flex: 1; font-size: 14px; }
-  .searchpill .kbd { background: transparent; }
+  .searchpill:hover { color: var(--text-2); border-color: var(--accent); }
+  .searchpill .ph { flex: 1; font-size: 13.5px; }
+  .searchpill .kbd { background: transparent; border: 0; padding: 0; }
   .grow { flex: 1; }
-  .topbar .icon-btn { width: 36px; height: 36px; border-radius: var(--r-full); color: var(--text-2); }
+  .topbar .icon-btn { width: 36px; height: 36px; border-radius: var(--r-sm); color: var(--text-2); }
   .topbar a.icon-btn { display: inline-grid; place-items: center; }
   .topbar .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
   .panel {
@@ -403,7 +403,7 @@
   .status-pill {
     position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 45;
     display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px);
-    padding: 7px 14px; border-radius: var(--r-full); font-size: 12.5px; color: var(--text-2);
+    padding: 7px 14px; border-radius: var(--r-sm); font-size: 12.5px; color: var(--text-2);
     background: var(--bg-elev); border: 1px solid var(--line-strong); box-shadow: var(--shadow-lg);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; animation: rise .2s var(--ease);
   }

@@ -15,7 +15,7 @@
 
 <style>
 	/* Same box as the neighbouring .btn buttons, so it lines up with them. */
-	.aibtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; min-width: 28px; padding: 0 6px; border-radius: var(--r-full); border: 1px solid var(--border-strong); background: var(--surface); transition: background 0.15s var(--ease), border-color 0.15s var(--ease); }
+	.aibtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; min-width: 28px; padding: 0 6px; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface); transition: background 0.15s var(--ease), border-color 0.15s var(--ease); }
 	.aibtn:hover { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); }
 	.aibtn :global(.sparkle) { transition: transform 0.35s var(--ease); }
 	.aibtn:hover :global(.sparkle) { transform: rotate(45deg) scale(1.08); }

@@ -308,10 +308,10 @@
 			<div class="grid">
 				<div class="item"><div><b>Theme</b><span>Match your system or pick one.</span></div>{@render seg('theme', [['dark', 'Dark'], ['light', 'Light'], ['system', 'System']])}</div>
 				<div class="item">
-					<div><b>Accent color</b><span>Used for links, selection and highlights.</span></div>
+					<div><b>Accent color</b><span>Used for links, selection and highlights. It is deepened in the light theme where it would be hard to read.</span></div>
 					<div class="accents">
 						{#each accents as a (a)}<button class="sw" class:on={prefs.accent === a} style:background={a} title={a} aria-label="Accent {a}" onclick={() => (prefs.accent = a)}></button>{/each}
-						<input type="color" title="Custom color" value={prefs.accent || '#2a5fd8'} oninput={(e) => (prefs.accent = e.currentTarget.value)} />
+						<input type="color" title="Custom color" value={prefs.accent || '#5fb3a8'} oninput={(e) => (prefs.accent = e.currentTarget.value)} />
 						<button class="btn ghost" disabled={!prefs.accent} onclick={() => (prefs.accent = '')}>Default</button>
 					</div>
 				</div>
@@ -554,8 +554,8 @@
 	.item > div:first-child { flex: 1; min-width: 220px; }
 	.item b { display: block; font-weight: 550; }
 	.item span { color: var(--text-3); font-size: 12.5px; }
-	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
-	.seg button { padding: 3px 11px; border-radius: var(--r-full); color: var(--text-2); }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
+	.seg button { padding: 3px 11px; border-radius: var(--r-xs); color: var(--text-2); }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.accents { display: flex; align-items: center; gap: 7px; }
 	.sw { width: 20px; height: 20px; border-radius: 50%; }
@@ -574,7 +574,7 @@
 	.checks label { display: flex; align-items: center; gap: 5px; color: var(--text-2); }
 	.favs { display: flex; flex-wrap: wrap; gap: 6px; }
 	.favs .chip button { display: grid; color: inherit; opacity: 0.6; }
-	.keybtn { min-width: 120px; padding: 3px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-full); font: 12.5px var(--font-mono); color: var(--text-2); background: var(--bg); }
+	.keybtn { min-width: 120px; padding: 3px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); font: 12.5px var(--font-mono); color: var(--text-2); background: var(--bg); }
 	.keybtn:hover { border-color: var(--accent); }
 	.keybtn.capturing { border-color: var(--accent); color: var(--accent); }
 	.keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
@@ -589,7 +589,7 @@
 	.aihead b { display: block; }
 	.aihead span { color: var(--text-3); font-size: 12.5px; }
 	.providers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-	.prov { padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-full); color: var(--text-2); }
+	.prov { padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); color: var(--text-2); }
 	.prov:hover { background: var(--hover); }
 	.prov.on { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 	.wide { width: min(320px, 100%); }

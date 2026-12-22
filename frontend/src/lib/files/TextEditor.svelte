@@ -264,8 +264,8 @@
 <style>
 	.ed { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 	.tools { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); flex: none; }
-	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
-	.seg button { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-full); color: var(--text-2); font-size: 12.5px; }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
+	.seg button { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-xs); color: var(--text-2); font-size: 12.5px; }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.status { font-size: 12.5px; margin-left: 4px; }
 	.unsaved { color: var(--accent); }

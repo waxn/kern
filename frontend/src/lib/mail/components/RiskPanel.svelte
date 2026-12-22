@@ -57,7 +57,7 @@
     display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border: 0; background: none;
     color: inherit; cursor: pointer; text-align: left; font-size: 13px;
   }
-  .title { font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+  .title { font-size: 12.5px; font-weight: 650; white-space: nowrap; }
   .lead { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .9; }
   .why { margin-left: auto; font-weight: 600; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
   ul { list-style: none; margin: 0; padding: 0 12px 4px 36px; display: grid; gap: 6px; }

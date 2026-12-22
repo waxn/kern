@@ -11,7 +11,7 @@
 	import Landing from '#lib/landing/Landing.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 	import { loadRemotePrefs, persistPrefs, prefs, resolvedTheme } from '#lib/state/prefs.svelte.ts';
-	import { onAccent } from '#lib/state/accent.ts';
+	import { fitAccent, onAccent } from '#lib/state/accent.ts';
 	import { loadSession, session } from '#lib/state/session.svelte.ts';
 	import { elsewhere, surface } from '#lib/state/surface.ts';
 	import { setFaviconPart } from '#lib/state/favicon.ts';
@@ -50,8 +50,12 @@
 		root.dataset.font = signedIn ? prefs.font : 'sans';
 		root.dataset.size = signedIn ? prefs.editorSize : 'medium';
 		if (signedIn && prefs.accent) {
-			root.style.setProperty('--accent', prefs.accent);
-			root.style.setProperty('--on-accent', onAccent(prefs.accent));
+			// One pick, both themes: moved just far enough to read on this theme's page.
+			root.style.removeProperty('--accent');
+			const page = getComputedStyle(root).getPropertyValue('--bg').trim();
+			const accent = fitAccent(prefs.accent, page);
+			root.style.setProperty('--accent', accent);
+			root.style.setProperty('--on-accent', onAccent(accent));
 		} else {
 			root.style.removeProperty('--accent');
 			root.style.removeProperty('--on-accent');

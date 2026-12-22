@@ -118,7 +118,7 @@
 			const g = c.getContext('2d')!;
 			g.scale(dpr, dpr);
 			const css = getComputedStyle(c);
-			const on = css.getPropertyValue('--accent').trim() || '#84abff';
+			const on = css.getPropertyValue('--accent').trim() || '#bccf68';
 			const off = css.getPropertyValue('--wave-off').trim() || '#666';
 			const bars = Math.max(20, Math.floor(w / 3));
 			const played = (pct / 100) * bars;
@@ -431,7 +431,7 @@
 	.full.audio input[type='range'] { background: linear-gradient(to right, var(--accent) var(--v), color-mix(in srgb, var(--text) 18%, transparent) var(--v)); }
 	.full.audio input[type='range']::-webkit-slider-thumb { background: var(--text); }
 	.cover { display: flex; align-items: center; gap: 18px; }
-	.art { width: 104px; height: 104px; flex: none; display: grid; place-items: center; border-radius: 22px; color: rgba(255, 255, 255, 0.9); background: radial-gradient(circle at 30% 25%, var(--c1), var(--c2)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 10px 30px color-mix(in srgb, var(--c2) 50%, transparent); }
+	.art { width: 104px; height: 104px; flex: none; display: grid; place-items: center; border-radius: 12px; color: rgba(255, 255, 255, 0.9); background: radial-gradient(circle at 30% 25%, var(--c1), var(--c2)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 10px 30px color-mix(in srgb, var(--c2) 50%, transparent); }
 	.art.spin :global(svg) { animation: pulse 1.4s ease-in-out infinite; }
 	@keyframes pulse { 50% { transform: scaleY(0.85); opacity: 0.8; } }
 	.title { min-width: 0; display: flex; flex-direction: column; gap: 4px; }

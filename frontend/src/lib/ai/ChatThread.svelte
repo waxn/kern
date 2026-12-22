@@ -160,7 +160,7 @@
 	.thread { display: flex; flex-direction: column; gap: 18px; }
 	.thread.compact { gap: 14px; font-size: 13.5px; }
 	.msg.user { display: flex; justify-content: flex-end; }
-	.bubble { max-width: 85%; padding: 8px 13px; border-radius: 14px 14px 4px 14px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+	.bubble { max-width: 85%; padding: 8px 13px; border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 	.compact .bubble { padding: 6px 11px; }
 	.msg.bot { display: flex; gap: 12px; align-items: flex-start; }
 	.compact .msg.bot { gap: 9px; }

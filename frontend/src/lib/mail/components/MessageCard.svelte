@@ -268,9 +268,9 @@
   }
   .to:hover { color: var(--text-2); }
   .meta { display: flex; align-items: center; gap: 2px; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; position: relative; white-space: nowrap; flex: none; }
-  .meta time { margin: 0 6px 0 4px; }
+  .meta time { margin: 0 6px 0 4px; font-family: var(--font-num); }
   .meta .on { color: var(--star); }
-  .risk-pill { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; padding: 1px 7px 1px 5px; border-radius: var(--radius-sm); }
+  .risk-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 650; padding: 1px 7px 1px 5px; border-radius: var(--r-xs); }
   .risk-pill.high { background: var(--danger-soft); color: var(--danger); }
   .risk-pill.medium { background: var(--warn-soft); color: var(--warn); }
   .chip.draft { background: var(--danger-soft); color: var(--danger); }
@@ -319,7 +319,7 @@
   .can .fmain { cursor: zoom-in; }
   .file img, .file .ext {
     grid-row: span 2; width: 40px; height: 40px; border-radius: var(--r-sm); object-fit: cover; background: var(--bg-sunken);
-    display: grid; place-items: center; font: 600 10px var(--mono); color: var(--text-2); letter-spacing: .03em;
+    display: grid; place-items: center; font: 600 10px var(--mono); color: var(--text-2);
   }
   .ext.play { color: var(--accent-ink); }
   .fname { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

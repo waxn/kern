@@ -61,15 +61,14 @@
 	font-weight: 650;
 	letter-spacing: -0.01em;
 }
-/* Small labels: section headers, counts. */
+/* Small labels: sentence case, like the Notes sidebar's section heads. */
 .mail-app .ledger {
-	font-size: 11px;
-	font-weight: 600;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
+	font-size: 12px;
+	font-weight: 650;
 	color: var(--text-3);
 }
-.mail-app .num { font-variant-numeric: tabular-nums; }
+/* Numbers are readouts: the mono face, tabular, so columns line up. */
+.mail-app .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
 
 .mail-app .sr-only {
 	position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -79,7 +78,9 @@
 /* Buttons and fields: Kern's look, with the variants mail uses. */
 .mail-app .btn { font-size: 13px; cursor: pointer; }
 .mail-app .btn.primary { color: var(--on-accent); }
-.mail-app .btn.danger { background: var(--surface); border-color: var(--border-strong); color: var(--danger); font-weight: 500; }
+.mail-app .btn.primary.danger-btn { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+.mail-app .btn.primary.danger-btn:hover { background: color-mix(in srgb, var(--danger) 88%, var(--text)); }
+.mail-app .btn.danger { background: var(--surface); border-color: var(--border-strong); color: var(--danger); font-weight: 550; }
 .mail-app .btn.danger:hover { background: var(--danger-soft); }
 .mail-app .btn.small { height: 26px; padding: 0 9px; font-size: 12.5px; }
 .mail-app .icon-btn { width: 30px; height: 30px; cursor: pointer; }
@@ -88,13 +89,13 @@
 .mail-app .input { height: 32px; width: 100%; padding: 0 10px; background: var(--bg); color: var(--text); }
 .mail-app textarea.input { height: auto; padding: 8px 10px; line-height: 1.5; }
 .mail-app .chip {
-	border-radius: var(--r-md); font-size: 11.5px; height: 19px;
+	border-radius: var(--r-xs); font-size: 11.5px; height: 19px;
 	color: var(--chip, var(--text-2));
 	background: color-mix(in srgb, var(--chip, var(--text-2)) var(--tint), transparent);
 }
 .mail-app .kbd {
-	display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 4px;
-	border: 1px solid var(--border-strong); font: 11px/17px var(--font-sans); text-align: center;
+	display: inline-block; min-width: 18px; padding: 0 5px; border-radius: var(--r-xs);
+	border: 1px solid var(--border-strong); font: 11px/17px var(--font-num); text-align: center;
 	color: var(--text-3); background: var(--bg);
 }
 .mail-app .scroll { overflow: auto; overscroll-behavior: contain; }
@@ -111,7 +112,7 @@
 
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .mail-app .skel {
-	display: block; border-radius: 4px;
+	display: block; border-radius: var(--r-sm);
 	background: linear-gradient(90deg, var(--surface-2) 0%, var(--hover) 50%, var(--surface-2) 100%);
 	background-size: 200% 100%;
 	animation: shimmer 1.3s linear infinite;

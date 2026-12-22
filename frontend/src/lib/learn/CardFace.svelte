@@ -37,13 +37,13 @@
 	.face { overflow-wrap: anywhere; line-height: 1.55; }
 	.face.large { font-size: 19px; }
 	.face.small { font-size: 13.5px; }
-	.face :global(.cloze) { padding: 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); font-weight: 600; }
+	.face :global(.cloze) { padding: 0 6px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); font-weight: 600; }
 	.face :global(.cloze.shown) { color: var(--text); background: color-mix(in srgb, var(--c-green) 26%, transparent); }
 	.occ { position: relative; display: inline-block; max-width: 100%; user-select: none; }
 	.occ img { display: block; max-width: 100%; max-height: 60vh; border-radius: var(--radius); }
 	.mask, .shown { position: absolute; display: grid; place-items: center; border-radius: 3px; }
-	.mask { background: color-mix(in srgb, var(--c-blue) 80%, var(--bg)); color: #fff; font-weight: 700; }
+	.mask { background: var(--c-blue); color: var(--bg); font-weight: 700; }
 	.mask.target { background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 2px var(--bg); }
 	.shown { box-shadow: inset 0 0 0 2px var(--c-green); }
-	.shown span { padding: 1px 6px; border-radius: 4px; background: var(--c-green); color: #0e1a10; font-size: 12px; font-weight: 600; transform: translateY(calc(-100% - 4px)); white-space: nowrap; }
+	.shown span { padding: 1px 6px; border-radius: var(--r-xs); background: var(--c-green); color: var(--bg); font-size: 12px; font-weight: 600; transform: translateY(calc(-100% - 4px)); white-space: nowrap; }
 </style>

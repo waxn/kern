@@ -519,7 +519,7 @@
   .port { width: 76px; }
   .sel { width: 110px; }
   .seg { display: flex; padding: 2px; border-radius: var(--r-lg); background: var(--surface-2); flex-wrap: wrap; }
-  .seg button { padding: 3px 11px; border-radius: var(--r-full); color: var(--text-2); }
+  .seg button { padding: 3px 11px; border-radius: var(--r-xs); color: var(--text-2); }
   .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
   .providers { display: flex; flex-wrap: wrap; gap: 6px; }
   .prov { padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text-2); }

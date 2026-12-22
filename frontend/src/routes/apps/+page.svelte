@@ -218,14 +218,14 @@
 
 	.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 	.filters { display: flex; gap: 6px; flex-wrap: wrap; }
-	.filters button { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: var(--r-full); border: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
+	.filters button { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
 	.filters button:hover { color: var(--text); background: var(--hover); }
 	.filters button.on { color: var(--text); background: var(--active); border-color: transparent; font-weight: 500; }
 	.filters .n { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 	.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
 	.dot.ok { background: var(--c-green); }
 	.dot.bad { background: var(--danger); }
-	.search { display: flex; align-items: center; gap: 8px; width: min(260px, 100%); height: 34px; padding: 0 12px; border-radius: var(--r-full); background: var(--pane-sunken, var(--surface-2)); color: var(--text-3); }
+	.search { display: flex; align-items: center; gap: 8px; width: min(260px, 100%); height: 34px; padding: 0 12px; border-radius: var(--r-sm); background: var(--pane-sunken, var(--surface-2)); color: var(--text-3); }
 	.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 13.5px; }
 
 	/* One row per app: identity, then status, last deploy, resources and actions, as hosting dashboards
@@ -253,7 +253,7 @@
 	.res { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 10px; font-size: 12px; color: var(--text-3); }
 	.res span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 	.acts { display: flex; gap: 2px; }
-	.acts .icon-btn { width: 32px; height: 32px; border-radius: 50%; }
+	.acts .icon-btn { width: 32px; height: 32px; border-radius: var(--r-sm); }
 	@keyframes pulse { 50% { opacity: 0.35; } }
 	@container (max-width: 820px) { .row { grid-template-columns: 40px minmax(0, 1.3fr) minmax(100px, 0.9fr) minmax(0, 1.1fr) auto; } .res { display: none; } }
 	@container (max-width: 600px) { .row { grid-template-columns: 40px minmax(0, 1.4fr) minmax(100px, 1fr) auto; } .deploy { display: none; } }

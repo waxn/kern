@@ -413,10 +413,12 @@
   .rcpt-row { position: relative; }
   .from-row { display: flex; align-items: center; gap: 8px; padding: 0 14px; height: 38px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
   .from-row span { color: var(--text-3); width: 34px; flex: none; }
-  .from-row select { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); outline: none; font: inherit; cursor: pointer; }
+  .from-row select { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+  .from-row select:focus-visible { outline-offset: 0; box-shadow: none; }
   .ccbtn { position: absolute; right: 10px; top: 9px; border: 0; background: none; color: var(--text-3); cursor: pointer; font-size: 12.5px; }
   .ccbtn:hover { color: var(--text); }
-  .subject { border: 0; border-bottom: 1px solid var(--line); background: transparent; outline: none; padding: 10px 14px; font-size: 14px; font-weight: 550; }
+  .subject { border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 10px 14px; font-size: 14px; font-weight: 550; }
+  .subject:focus-visible { outline-offset: -2px; box-shadow: none; }
   .editor-wrap { flex: 1; min-height: 120px; display: flex; flex-direction: column; }
   .editor {
     flex: 1; padding: 12px 16px; outline: none; font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere;
@@ -440,7 +442,7 @@
   .danger:hover { color: var(--danger); }
   .nudge-wrap { position: relative; }
   .nudge-btn {
-    display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: var(--r-full);
+    display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: var(--r-sm);
     border: 1px solid transparent; background: none; color: var(--text-2); cursor: pointer; font-size: 11.5px;
   }
   .nudge-btn:hover { background: var(--bg-hover); }
@@ -449,7 +451,7 @@
     position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 5; min-width: 220px; display: grid; padding: 6px;
     background: var(--bg-elev); border: var(--card-border); border-radius: var(--r-md); box-shadow: var(--shadow-lg);
   }
-  .nudge-menu .ledger { padding: 6px 8px; font-size: 9.5px; }
+  .nudge-menu .ledger { padding: 6px 8px; font-size: 11.5px; }
   .nudge-menu button { border: 0; background: none; text-align: left; padding: 7px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 13px; color: var(--text); }
   .nudge-menu button:hover { background: var(--bg-hover); }
   .nudge-menu .off { color: var(--text-3); }

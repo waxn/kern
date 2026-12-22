@@ -13,17 +13,17 @@
 		const ctx = canvas.getContext('2d')!;
 		const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 		let w = 0, h = 0, dpr = 1, raf = 0;
-		let colors = { accent: '#84abff', text: '#e7e9ec', dim: '#858d98', glow: '#c4d6ff', light: false };
+		let colors = { accent: '#bccf68', text: '#e3e8e2', dim: '#87918a', glow: '#dbe6a8', light: false };
 
 		function readColors() {
 			const cs = getComputedStyle(document.documentElement);
 			const pick = (n: string, d: string) => cs.getPropertyValue(n).trim() || d;
 			const light = document.documentElement.dataset.theme === 'light';
-			const accent = pick('--accent', '#84abff');
+			const accent = pick('--accent', '#bccf68');
 			colors = {
 				accent,
-				text: pick('--text', '#e7e9ec'),
-				dim: pick('--text-3', '#858d98'),
+				text: pick('--text', '#e3e8e2'),
+				dim: pick('--text-3', '#87918a'),
 				glow: light ? accent : `color-mix(in srgb, ${accent} 55%, white)`,
 				light
 			};
@@ -142,7 +142,7 @@
 			// Hollow ring with a flickering "?".
 			const lr = 9 * L.f + 4;
 			ctx.globalAlpha = 1; ctx.lineWidth = 2; ctx.strokeStyle = colors.accent;
-			ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#131519';
+			ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#131714';
 			ctx.beginPath(); ctx.arc(L.x, L.y, lr, 0, 7); ctx.fill(); ctx.stroke();
 			ctx.globalAlpha = Math.sin(t * 9) > 0.92 ? 0.25 : 1;
 			ctx.fillStyle = colors.accent;

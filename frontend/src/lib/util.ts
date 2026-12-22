@@ -58,6 +58,19 @@ export function relTime(iso: string | null | undefined): string {
 	return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/** A short readout of how long ago: "now", "25m", "3h", "4d", then the date ("12 Dec", "3 Mar 2025"). */
+export function ago(iso: string | null | undefined): string {
+	if (!iso) return '';
+	const t = new Date(iso);
+	const s = (Date.now() - t.getTime()) / 1000;
+	if (s < 60) return 'now';
+	if (s < 3600) return `${Math.floor(s / 60)}m`;
+	if (s < 86400) return `${Math.floor(s / 3600)}h`;
+	if (s < 86400 * 7) return `${Math.floor(s / 86400)}d`;
+	const sameYear = t.getFullYear() === new Date().getFullYear();
+	return t.toLocaleDateString(undefined, sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 export function fullDate(iso: string | null | undefined): string {
 	if (!iso) return '';
 	return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });

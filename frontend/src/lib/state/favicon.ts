@@ -8,9 +8,9 @@ import type { PartKey } from './parts.ts';
 /** [top, bottom] of each tile's gradient; the bottom is the colour details are cut in. */
 export const FAVICON_HUE: Record<PartKey, [string, string]> = {
 	search: ['#e8659f', '#c03f7c'],
-	notes: ['#f5b52a', '#d98a00'],
+	notes: ['#eeb23a', '#c98a07'],
 	mail: ['#f26452', '#d13a2f'],
-	files: ['#38b06d', '#1f844c'],
+	files: ['#33b088', '#1b8463'],
 	calendar: ['#4a8cf0', '#2461c7'],
 	apps: ['#9474f0', '#6646cc']
 };
@@ -63,8 +63,8 @@ export function faviconSvg(part: PartKey, dot = false, day = new Date().getDate(
 	const id = `kg${part}${++uid}`; // unique: several marks share one page
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">`
 		+ `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs>`
-		+ `<rect width="32" height="32" rx="7.5" fill="url(#${id})"/>`
-		+ `<rect x=".5" y=".5" width="31" height="31" rx="7" fill="none" stroke="#fff" stroke-opacity=".14"/>`
+		+ `<rect width="32" height="32" rx="5" fill="url(#${id})"/>`
+		+ `<rect x=".5" y=".5" width="31" height="31" rx="4.5" fill="none" stroke="#fff" stroke-opacity=".14"/>`
 		+ glyph(part, bottom, day)
 		+ (dot ? `<circle cx="25.6" cy="6.4" r="5.4" fill="#ffd23f" stroke="${bottom}" stroke-width="2"/>` : '')
 		+ `</svg>`;

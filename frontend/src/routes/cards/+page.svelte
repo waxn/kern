@@ -311,8 +311,8 @@
 	.wide { max-width: 1100px; }
 	.titlebar { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; flex-wrap: wrap; }
 	.titlebar h1 { margin: 0; }
-	.tabs { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
-	.tabs button { padding: 3px 12px; border-radius: var(--r-full); color: var(--text-2); }
+	.tabs { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
+	.tabs button { padding: 3px 12px; border-radius: var(--r-xs); color: var(--text-2); }
 	.tabs button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.grow { flex: 1; }
 	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
@@ -340,7 +340,7 @@
 	.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
 	.dot.new { background: var(--c-blue); } .dot.learning, .dot.relearning { background: var(--c-orange); } .dot.review { background: var(--c-green); } .dot.susp { background: var(--text-3); }
 	.bbar { display: flex; align-items: center; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
-	.search { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 180px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-full); }
+	.search { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 180px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); }
 	.search input { flex: 1; border: 0; outline: 0; background: none; }
 	.selbar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; margin-bottom: 6px; border-radius: var(--radius); background: var(--surface-2); flex-wrap: wrap; }
 	.danger { color: var(--danger); }

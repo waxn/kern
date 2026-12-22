@@ -87,7 +87,7 @@
 	.switcher { position: relative; flex: none; }
 	.switcher.aside { display: none; }
 	@media (max-width: 760px) { .switcher.aside { display: block; } }
-	.trigger { position: relative; width: 36px; height: 36px; border-radius: 50%; color: var(--text-2); }
+	.trigger { position: relative; width: 36px; height: 36px; border-radius: var(--r-sm); color: var(--text-2); }
 	.trigger.on, .trigger:hover { color: var(--text); background: var(--hover); }
 	.panel { position: absolute; top: calc(100% + 6px); z-index: 60; width: 292px; padding: 10px 10px 12px; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); outline: none;
 		animation: pop 0.14s var(--ease, ease-out); }

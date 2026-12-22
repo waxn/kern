@@ -108,7 +108,7 @@
   {@const shut = key === 'more' ? !moreOpen : folded[key]}
   <div class="section">
     <button class="fold" aria-expanded={!shut} onclick={() => fold(key)}>
-      <span class="chev" class:shut><Icon name="chevronDown" size={13} /></span><span class="ledger">{label}</span>
+      <span class="chev" class:shut><Icon name="chevronDown" size={11} /></span><span>{label}</span>
       {#if shut && count}<span class="count num" title="Packages on the way">{count}</span>{/if}
     </button>
     {#if add}<button class="icon-btn small" title={add.title} aria-label={add.title} onclick={add.run}><Icon name="plus" size={14} /></button>{/if}
@@ -122,7 +122,7 @@
         <li>
           <a href={href({ page: 'mail', view: viewKey(f) })} use:navLink onclick={close} use:dropTarget={folderDrop(f)}
              class:active={active(viewKey(f))} aria-current={active(viewKey(f)) ? 'page' : undefined}>
-            <Icon name={ROLE_ICON[f.role] || 'folder'} size={16} />
+            <Icon name={ROLE_ICON[f.role] || 'folder'} size={15} />
             <span class="name">{f.displayName}</span>
             {#if f.syncing}
               {@const p = syncProgress[f.id]}
@@ -134,7 +134,7 @@
         {#if f.role === 'inbox'}
           <li>
             <a href={href({ page: 'mail', view: 'starred' })} use:navLink onclick={close} class:active={active('starred')}>
-              <Icon name="star" size={16} /><span class="name">Starred</span>
+              <Icon name="star" size={15} /><span class="name">Starred</span>
               {#if mailbox.starred}<span class="count num">{mailbox.starred}</span>{/if}
             </a>
           </li>
@@ -142,14 +142,14 @@
       {/each}
       <li>
         <a href={href({ page: 'mail', view: 'all' })} use:navLink onclick={close} class:active={active('all')}>
-          <Icon name="all" size={16} /><span class="name">All mail</span>
+          <Icon name="all" size={15} /><span class="name">All mail</span>
         </a>
       </li>
       {#if scheduled.items.length || route.page === 'scheduled'}
         <li>
           <a href="/mail/scheduled" use:navLink onclick={close} class:active={inMail && route.page === 'scheduled'}
              aria-current={inMail && route.page === 'scheduled' ? 'page' : undefined}>
-            <Icon name="clock" size={16} /><span class="name">Scheduled</span>
+            <Icon name="clock" size={15} /><span class="name">Scheduled</span>
             {#if scheduled.items.length}<span class="count num">{scheduled.items.length}</span>{/if}
           </a>
         </li>
@@ -162,31 +162,31 @@
       <li>
         <a href="/mail/files" use:navLink onclick={close} class:active={inMail && route.page === 'files'}
            aria-current={inMail && route.page === 'files' ? 'page' : undefined}>
-          <Icon name="clip" size={16} /><span class="name">Files</span>
+          <Icon name="clip" size={15} /><span class="name">Files</span>
         </a>
       </li>
       <li>
         <a href="/mail/contacts" use:navLink onclick={close} class:active={inMail && route.page === 'contacts'}
            aria-current={inMail && route.page === 'contacts' ? 'page' : undefined}>
-          <Icon name="contacts" size={16} /><span class="name">Contacts</span>
+          <Icon name="contacts" size={15} /><span class="name">Contacts</span>
         </a>
       </li>
       <li>
         <a href="/mail/ai" use:navLink onclick={close} class:active={inMail && route.page === 'ai'}
            aria-current={inMail && route.page === 'ai' ? 'page' : undefined}>
-          <Icon name="prompt" size={16} /><span class="name">Ask mail</span>
+          <Icon name="prompt" size={15} /><span class="name">Ask mail</span>
         </a>
       </li>
       <li>
         <a href="/mail/stats" use:navLink onclick={close} class:active={inMail && route.page === 'stats'}
            aria-current={inMail && route.page === 'stats' ? 'page' : undefined}>
-          <Icon name="stats" size={16} /><span class="name">Stats</span>
+          <Icon name="stats" size={15} /><span class="name">Stats</span>
         </a>
       </li>
       <li>
           <a href="/mail/packages" use:navLink onclick={close} class:active={inMail && route.page === 'packages'}
              aria-current={inMail && route.page === 'packages' ? 'page' : undefined}>
-            <Icon name="package" size={16} /><span class="name">Packages</span>
+            <Icon name="package" size={15} /><span class="name">Packages</span>
             {#if parcels.active.length}<span class="count num" title="On the way">{parcels.active.length}</span>{/if}
           </a>
         </li>
@@ -199,8 +199,8 @@
       {#each custom as f (f.id)}
         <li>
           <a href={href({ page: 'mail', view: 'f' + f.id })} use:navLink onclick={close} class:active={active('f' + f.id)} use:dropTarget={folderDrop(f)}
-             style:padding-left={`${14 + Math.min(4, (f.name.split(f.delimiter || '/').length - 1)) * 12}px`}>
-            <Icon name="folder" size={16} />
+             style:padding-left={`${8 + Math.min(4, (f.name.split(f.delimiter || '/').length - 1)) * 12}px`}>
+            <Icon name="folder" size={15} />
             <span class="name">{f.displayName}</span>
             {#if f.unread}<span class="count num">{f.unread}</span>{/if}
           </a>
@@ -234,8 +234,8 @@
     {@render head('system', 'System', null)}
     {#if !folded.system}
     <ul>
-      <li><a href="/mail/blocklist" use:navLink onclick={close} class:active={inMail && route.page === 'blocklist'}><Icon name="block" size={16} /><span class="name">Blocked senders</span></a></li>
-      <li><a href="/settings?s=mail" onclick={close}><Icon name="settings" size={16} /><span class="name">Mail settings</span></a></li>
+      <li><a href="/mail/blocklist" use:navLink onclick={close} class:active={inMail && route.page === 'blocklist'}><Icon name="block" size={15} /><span class="name">Blocked senders</span></a></li>
+      <li><a href="/settings?s=mail" onclick={close}><Icon name="settings" size={15} /><span class="name">Mail settings</span></a></li>
     </ul>
     {/if}
   </div>
@@ -256,13 +256,15 @@
 </nav>
 
 <style>
+  /* The same grammar as the Notes sidebar: ruled section heads, nav rows in --r-sm, the current row marked
+     by the level line at the sidebar's edge, counts as bare mono numerals. */
   .sidebar {
     width: var(--sidebar-w);
     flex: none;
     display: flex;
     flex-direction: column;
     height: 100%;
-    border-right: 1px solid var(--line);
+    border-right: 1px solid var(--border);
     background: var(--bg-side);
   }
   .sidebar.embedded { background: transparent; }
@@ -293,50 +295,53 @@
     position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 32px;
-    padding: 0 12px;
-    border-radius: var(--r-full);
+    gap: 9px;
+    height: var(--row-h);
+    padding: 0 8px;
+    border-radius: var(--r-sm);
     color: var(--text-2);
     text-decoration: none;
     font-size: 13.5px;
   }
   li a:hover { background: var(--bg-hover); color: var(--text); }
   li a:global(.drop-hover) { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--accent); }
-  li a.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); font-weight: 600; }
-  li a.active :global(svg) { color: var(--accent); opacity: 1; }
-  li a.active .count { color: var(--text); }
-  li a :global(svg) { flex: none; opacity: .85; }
+  li a.active { background: var(--bg-active); color: var(--text); }
+  li a.active::before { content: ''; position: absolute; left: -8px; top: 5px; bottom: 5px; width: var(--level-w); background: var(--level); border-radius: 0 1px 1px 0; }
+  li a :global(svg) { flex: none; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .count { font-size: 11.5px; color: var(--text-3); }
-  .count.strong { color: var(--text); font-weight: 650; }
+  /* Counts are readouts: bare mono numerals, in the accent when mail is waiting. */
+  .count { font: 600 12px var(--font-num); font-variant-numeric: tabular-nums; min-width: 14px; text-align: right; color: var(--text-3); }
+  li a.active .count { color: var(--text); }
+  .count.strong, li a.active .count.strong { color: var(--accent); }
   li { position: relative; }
   .edit {
-    position: absolute; right: 6px; top: 6px;
+    position: absolute; right: 4px; top: calc((var(--row-h) - 22px) / 2);
     border: 0; background: none; color: var(--text-3); cursor: pointer; display: grid; place-items: center;
-    width: 22px; height: 22px; border-radius: 4px; opacity: 0;
+    width: 22px; height: 22px; border-radius: var(--r-sm); opacity: 0;
   }
   li:hover .edit, .edit:focus-visible { opacity: 1; }
   .edit:hover { background: var(--bg-active); color: var(--text); }
   .tag {
-    width: 11px; height: 11px; flex: none; margin: 0 3px;
+    width: 11px; height: 11px; flex: none; margin: 0 2px;
     background: var(--c); clip-path: polygon(0 0, 70% 0, 100% 50%, 70% 100%, 0 100%);
   }
-  .section { display: flex; align-items: center; justify-content: space-between; margin: 12px 4px 2px 2px; }
-  .fold { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 6px 0 4px; border-radius: var(--r-sm); cursor: pointer; }
-  .fold:hover { background: var(--bg-hover); }
-  .fold:hover .ledger { color: var(--text-2); }
-  .chev { display: grid; place-items: center; color: var(--text-3); transition: transform .15s var(--ease); }
+  /* A section head: sentence case, then a hairline ruled out to the edge. The chevron shows on hover. */
+  .section { display: flex; align-items: center; }
+  .fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 14px 4px 5px 2px; font-size: 12.5px; font-weight: 650; color: var(--text-3); cursor: pointer; }
+  .fold::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .fold:hover { color: var(--text-2); }
+  .chev { flex: none; display: grid; place-items: center; margin-right: -4px; opacity: 0; transform: rotate(0); transition: transform .12s var(--ease), opacity .12s; }
+  .fold:hover .chev, .fold:focus-visible .chev, .chev.shut { opacity: 1; }
   .chev.shut { transform: rotate(-90deg); }
-  .fold .count { margin-left: 6px; }
-  .none { padding: 3px 14px 6px 22px; font-size: 12.5px; color: var(--text-3); font-style: italic; }
-  .foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px 14px; border-top: 1px solid var(--line); }
+  .section :global(.icon-btn.small) { width: 22px; height: 22px; margin-top: 9px; }
+  .none { padding: 6px 8px; font-size: 13px; color: var(--text-3); }
+  .foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px 10px 10px; border-top: 1px solid var(--border); }
   .account { flex: 1; min-width: 0; }
   .addr { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-  .sync { font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+  .sync { font-size: 12px; color: var(--text-3); display: flex; align-items: center; gap: 6px; margin-top: 2px; }
   .led { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
   .sync.bad .led { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 20%, transparent); }
   .spinner.tiny { width: 12px; height: 12px; border-width: 1.5px; }
-  .progress { height: 3px; margin-top: 6px; border-radius: 2px; background: var(--bg-sunken); overflow: hidden; }
+  .progress { height: 3px; margin-top: 6px; border-radius: var(--r-xs); background: var(--bg-sunken); overflow: hidden; }
   .progress span { display: block; height: 100%; background: var(--accent); transition: width .4s var(--ease); }
 </style>

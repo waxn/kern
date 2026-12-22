@@ -151,8 +151,8 @@
 	h2 { margin: 0; font-size: 16px; font-weight: 650; }
 	.src { display: inline-flex; align-items: center; gap: 3px; color: var(--text-3); font-size: 12.5px; text-decoration: none; }
 	.src:hover { color: var(--accent); }
-	.kinds { display: flex; gap: 2px; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
-	.kinds button { flex: 1; padding: 5px 8px; border-radius: var(--r-full); color: var(--text-2); }
+	.kinds { display: flex; gap: 2px; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
+	.kinds button { flex: 1; padding: 5px 8px; border-radius: var(--r-xs); color: var(--text-2); }
 	.kinds button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.lbl { margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
 	.row { display: flex; align-items: center; gap: 10px; }

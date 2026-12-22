@@ -64,16 +64,15 @@
   .mail { margin-top: 22px; }
   .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
   .more { font-size: 12.5px; color: var(--text-3); text-decoration: none; }
-  .list { border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; }
-  .row { display: grid; grid-template-columns: 22px minmax(0, 0.8fr) minmax(0, 1.6fr) auto; align-items: center; gap: 8px; height: 34px; padding: 0 12px; text-decoration: none; border-top: 1px solid var(--border); color: var(--text); }
-  .row:first-child { border-top: 0; }
+  .list { border-top: 1px solid var(--border); }
+  .row { display: grid; grid-template-columns: 22px minmax(0, 0.8fr) minmax(0, 1.6fr) auto; align-items: center; gap: 8px; height: 34px; padding: 0 12px; text-decoration: none; border-bottom: 1px solid var(--border); color: var(--text); border-radius: var(--r-sm); }
   .row:hover { background: var(--hover); }
   .ico { display: grid; place-items: center; color: var(--text-2); }
   .who { font-weight: 550; }
   .subj, .time { color: var(--text-2); font-size: 13px; }
-  .time { color: var(--text-3); font-size: 12.5px; white-space: nowrap; text-align: right; }
+  .time { color: var(--text-3); font: 12.5px var(--font-num); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px; border-radius: var(--r-full); font-size: 12.5px; color: var(--text-2); text-decoration: none; background: var(--surface-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 10px; border-radius: var(--r-sm); font-size: 12.5px; color: var(--text-2); text-decoration: none; background: var(--surface-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pill:hover { color: var(--text); background: var(--hover); }
   .pill.hot { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
   @media (max-width: 760px) { .row { grid-template-columns: 22px 1fr auto; } .who { display: none; } }

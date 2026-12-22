@@ -93,12 +93,12 @@
   .compact .when { font-size: 16px; }
   .subj { font-size: 12.5px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status {
-    flex: none; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: var(--r-full);
+    flex: none; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: var(--r-sm);
     color: var(--tone); background: color-mix(in srgb, var(--tone) 12%, transparent);
   }
   .track { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
   .track li { display: grid; gap: 5px; min-width: 0; }
-  .bar { height: 4px; border-radius: 2px; background: var(--line-strong, var(--line)); }
+  .bar { height: 4px; border-radius: var(--r-xs); background: var(--line-strong, var(--line)); }
   .done .bar { background: var(--tone); }
   .now .bar { box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone) 22%, transparent); }
   .lbl { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

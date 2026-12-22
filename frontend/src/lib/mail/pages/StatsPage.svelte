@@ -184,18 +184,19 @@
   .err { color: var(--danger); }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-bottom: 8px; }
   .tile { display: grid; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); }
-  .tile b { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
+  .tile b { font: 650 22px var(--font-num); font-variant-numeric: tabular-nums; color: var(--text); }
   .tile span { font-size: 12px; color: var(--text-3); }
   section { margin-top: 22px; min-width: 0; }
-  h2 { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); margin: 0 0 6px; }
+  h2 { display: flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 650; color: var(--text-2); margin: 0 0 6px; }
+  h2::after { content: ''; flex: 1; height: 1px; background: var(--line); }
   h2.gap { margin-top: 20px; }
   .readout { font-size: 12.5px; color: var(--text-2); height: 18px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .readout b { color: var(--text); font-weight: 600; }
   .bars { height: 140px; display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--line); }
   .bars.short { height: 90px; }
   .col { flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 0; cursor: default; }
-  .bar { display: block; width: 100%; min-height: 1px; border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--accent) 78%, transparent); transition: background .1s; }
-  .bars.dense .bar { border-radius: 2px 2px 0 0; }
+  .bar { display: block; width: 100%; min-height: 1px; border-radius: var(--r-sm) var(--r-sm) 0 0; background: color-mix(in srgb, var(--accent) 78%, transparent); transition: background .1s; }
+  .bars.dense .bar { border-radius: var(--r-xs) var(--r-xs) 0 0; }
   .bar.hl { background: var(--accent); }
   .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); margin-top: 4px; }
   .axis.week span { flex: 1; text-align: center; }
@@ -204,9 +205,9 @@
   .rank { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
   .rank a { display: grid; grid-template-columns: minmax(0, 1fr) 90px 36px; align-items: center; gap: 10px; padding: 4px 6px; border-radius: var(--radius-sm); color: var(--text) !important; text-decoration: none; font-size: 13px; }
   .rank a:hover { background: var(--bg-hover); }
-  .meter { height: 6px; border-radius: 3px; background: var(--bg-sunken); overflow: hidden; }
-  .meter span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
-  .n { text-align: right; color: var(--text-2); font-size: 12px; }
+  .meter { height: 6px; border-radius: var(--r-xs); background: var(--bg-sunken); overflow: hidden; }
+  .meter span { display: block; height: 100%; border-radius: var(--r-xs); background: var(--accent); }
+  .n { text-align: right; color: var(--text-2); font: 12px var(--font-num); font-variant-numeric: tabular-nums; }
   .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 13px; }
   .facts dt { color: var(--text-3); }
   .facts dd { margin: 0; }

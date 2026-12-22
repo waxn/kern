@@ -127,14 +127,15 @@
   .field { position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 5px 14px; border-bottom: 1px solid var(--line); min-height: 38px; }
   .label { color: var(--text-3); font-size: 13px; padding-top: 5px; min-width: 22px; }
   .chips { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
-  input { flex: 1; min-width: 120px; border: 0; background: transparent; outline: none; height: 26px; font-size: 13.5px; }
+  input { flex: 1; min-width: 120px; border: 0; background: transparent; height: 26px; font-size: 13.5px; }
+  input:focus-visible { outline-offset: 0; box-shadow: none; }
   .rcpt {
-    display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 3px 0 9px; border-radius: var(--r-full);
+    display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 3px 0 9px; border-radius: var(--r-sm);
     background: var(--bg-sunken); border: 1px solid var(--line); font-size: 12.5px; max-width: 260px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .rcpt.bad { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
-  .rcpt button { border: 0; background: none; cursor: pointer; color: var(--text-3); font-size: 15px; line-height: 1; padding: 0 5px; border-radius: 50%; }
+  .rcpt button { border: 0; background: none; cursor: pointer; color: var(--text-3); font-size: 15px; line-height: 1; padding: 0 5px; border-radius: var(--r-xs); }
   .rcpt button:hover { color: var(--text); }
   .sugg {
     position: absolute; left: 40px; right: 14px; top: 100%; z-index: 10; list-style: none; margin: 2px 0 0; padding: 4px;

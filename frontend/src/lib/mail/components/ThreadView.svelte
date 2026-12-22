@@ -392,7 +392,7 @@
   }
   .back {
     display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 8px; margin-right: 4px;
-    border-radius: var(--r-full); color: var(--text-2); font-size: 13.5px; font-weight: 550; cursor: pointer; flex: none;
+    border-radius: var(--r-sm); color: var(--text-2); font-size: 13.5px; font-weight: 550; cursor: pointer; flex: none;
   }
   .back:hover { background: var(--bg-hover); color: var(--text); }
   .pager { display: flex; align-items: center; gap: 0; flex: none; color: var(--text-3); font-size: 12.5px; }
@@ -419,12 +419,12 @@
   .thread { max-width: 880px; margin: 0 auto; padding: 20px var(--mail-pad) 120px; }
   .subject-row { padding: 4px 4px 18px; }
   h1 { font-size: 23px; line-height: 1.25; font-weight: 700; letter-spacing: -0.015em; margin: 0; overflow-wrap: anywhere; }
-  .summary { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 0 7px; text-transform: none; letter-spacing: .02em; font-size: 11.5px; }
+  .summary { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 0 7px; font-size: 12px; }
   .summary .sep2 { opacity: .5; }
   .labels { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
   .labels:empty { display: none; }
   .chip.label { background: color-mix(in srgb, var(--c) 18%, transparent); color: color-mix(in srgb, var(--c) 70%, var(--text)); padding-right: 3px; }
-  .chip.label button { border: 0; background: none; color: inherit; cursor: pointer; display: grid; place-items: center; padding: 2px; border-radius: 50%; opacity: .7; }
+  .chip.label button { border: 0; background: none; color: inherit; cursor: pointer; display: grid; place-items: center; padding: 2px; border-radius: var(--r-xs); opacity: .7; }
   .chip.label button:hover { opacity: 1; background: rgb(0 0 0 / .08); }
   .nudge {
     display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin: 0 0 14px; padding: 9px 12px;
@@ -445,7 +445,7 @@
   }
   .snoozed :global(svg) { color: var(--accent-ink); flex: none; }
   .snoozed span:first-of-type { flex: 1; }
-  .snoozed .change { font-family: var(--mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-ink); }
+  .snoozed .change { font-size: 12.5px; font-weight: 650; color: var(--accent-ink); }
   .gap {
     display: flex; align-items: center; justify-content: center; width: 100%; height: 34px; margin: 4px 0;
     border: 0; background: none; cursor: pointer; color: var(--accent-ink); font-weight: 600; font-size: 13px; position: relative;
@@ -459,7 +459,7 @@
   .reply-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 4px 0; }
   .pill {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 118px; height: 38px; padding: 0 20px;
-    border-radius: var(--r-full); font-size: 13.5px; font-weight: 600; cursor: pointer;
+    border-radius: var(--r-sm); font-size: 13.5px; font-weight: 600; cursor: pointer;
     background: var(--pane-sunken); color: var(--text); transition: filter .12s, background .12s;
   }
   .pill:hover { background: color-mix(in srgb, var(--text) 10%, var(--pane)); }

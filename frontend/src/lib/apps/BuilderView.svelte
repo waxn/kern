@@ -746,7 +746,7 @@
 
 	.msg { display: flex; gap: 10px; max-width: 780px; width: 100%; margin: 0 auto; min-width: 0; }
 	.msg.user { justify-content: flex-end; }
-	.bubble { max-width: 82%; padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+	.bubble { max-width: 82%; padding: 8px 12px; border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 	.avatar { flex: none; width: 26px; height: 26px; border-radius: var(--r-sm); display: grid; place-items: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 	.body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 

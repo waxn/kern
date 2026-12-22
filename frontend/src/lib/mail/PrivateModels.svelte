@@ -507,8 +507,7 @@
 {/snippet}
 
 <style>
-  .pm, .group { --pm-1: #2f74b8; --pm-2: #a37c0a; --pm-3: #7557c4; --pm-4: #c26a1c; --pm-5: #b84a86; --pm-other: var(--c-gray); }
-  :global(:root:not([data-theme='light'])) .group { --pm-1: #3d86d0; --pm-2: #b8900f; --pm-3: #8a6fd8; --pm-4: #d47a2c; --pm-5: #cc5c99; }
+  .pm, .group { --pm-1: var(--c-blue); --pm-2: var(--c-yellow); --pm-3: var(--c-purple); --pm-4: var(--c-orange); --pm-5: var(--c-pink); --pm-other: var(--c-gray); }
   .group { border: 1px solid var(--border); border-radius: var(--r-sm); margin-bottom: 8px; }
   .item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
   .item.col { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; }
@@ -528,7 +527,7 @@
   .test.good { color: var(--c-green) !important; }
   .test.bad { color: var(--danger) !important; }
   .seg { display: flex; padding: 2px; border-radius: var(--r-lg); background: var(--surface-2); flex-wrap: wrap; }
-  .seg button { padding: 3px 11px; border-radius: var(--r-full); color: var(--text-2); border: 0; background: none; }
+  .seg button { padding: 3px 11px; border-radius: var(--r-xs); color: var(--text-2); border: 0; background: none; }
   .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 
   .model.open { background: color-mix(in srgb, var(--accent) 4%, transparent); }
@@ -550,7 +549,7 @@
 
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
   .legend span, .tip span { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); }
-  .legend i, .tip i, .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; flex: none; }
+  .legend i, .tip i, .sw { display: inline-block; width: 9px; height: 9px; border-radius: var(--r-xs); flex: none; }
   .sw { margin-right: 6px; vertical-align: -1px; }
   .chart { position: relative; width: 100%; max-width: 620px; }
   .chart svg { display: block; width: 100%; }
@@ -569,17 +568,17 @@
   .uses tr:last-child td { border-bottom: 0; }
   .uses .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .uses .share { width: 22%; }
-  .uses .bar { display: block; height: 6px; min-width: 2px; border-radius: 3px; background: var(--accent); opacity: .75; }
+  .uses .bar { display: block; height: 6px; min-width: 2px; border-radius: var(--r-xs); background: var(--accent); opacity: .75; }
 
   .months { display: flex; align-items: flex-end; gap: 6px; height: 118px; max-width: 620px; }
   .mcol { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; min-width: 0; height: 100%; }
   .mcol:hover .mbar { opacity: 1; }
-  .mbar { display: block; width: 70%; max-width: 28px; border-radius: 4px 4px 0 0; background: var(--pm-1); opacity: .85; }
+  .mbar { display: block; width: 70%; max-width: 28px; border-radius: var(--r-sm) var(--r-sm) 0 0; background: var(--pm-1); opacity: .85; }
   .mval { font-size: 10.5px; color: var(--text-2) !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .mlab { font-size: 10.5px; white-space: nowrap; }
 
-  .meter { position: relative; height: 8px; border-radius: var(--r-full); background: var(--bg-sunken); overflow: hidden; }
-  .meter i { position: absolute; inset: 0 auto 0 0; border-radius: var(--r-full); background: var(--c-green); }
+  .meter { position: relative; height: 8px; border-radius: var(--r-xs); background: var(--bg-sunken); overflow: hidden; }
+  .meter i { position: absolute; inset: 0 auto 0 0; border-radius: var(--r-xs); background: var(--c-green); }
   .meter.warn i { background: var(--c-orange); }
   .meter.over i { background: var(--danger); }
   .meter s { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-3); opacity: .6; }
@@ -600,7 +599,7 @@
   .actlist .when { flex: none; width: 64px; font-size: 12px; }
   .actlist .what { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; text-align: left; }
   .act b.inline { display: inline; }
-  .act .ev { flex: none; font-size: 11.5px; padding: 1px 7px; border-radius: var(--r-full); background: var(--bg-sunken); color: var(--text-2); }
+  .act .ev { flex: none; font-size: 11.5px; padding: 1px 7px; border-radius: var(--r-sm); background: var(--bg-sunken); color: var(--text-2); }
   .act .ev-junk { color: var(--danger); }
   .act .ev-inbox { color: var(--c-green); }
   .act .ev-offline, .act .ev-unclear, .act .ev-saving, .act .ev-saved { color: var(--c-amber, var(--text-2)); }

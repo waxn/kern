@@ -213,7 +213,7 @@
 	.sub span, .sub a { display: inline-flex; align-items: center; gap: 4px; }
 	.path { font-family: var(--font-mono); color: var(--text-2); text-decoration: none; }
 	.path:hover { color: var(--accent); }
-	.state { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; height: 22px; padding: 0 9px; border-radius: var(--r-full); font-size: 12px; background: var(--surface-2); color: var(--text-2); }
+	.state { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; height: 22px; padding: 0 9px; border-radius: var(--r-sm); font-size: 12px; background: var(--surface-2); color: var(--text-2); }
 	.state i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
 	.state.ok { color: var(--c-green); background: color-mix(in srgb, var(--c-green) 13%, transparent); }
 	.state.ok i { background: var(--c-green); }

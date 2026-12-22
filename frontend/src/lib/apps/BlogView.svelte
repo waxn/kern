@@ -246,8 +246,8 @@
 
 	section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 	.top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
-	.seg button { padding: 3px 12px; border-radius: var(--r-full); color: var(--text-2); }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
+	.seg button { padding: 3px 12px; border-radius: var(--r-xs); color: var(--text-2); }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 
 	.title {

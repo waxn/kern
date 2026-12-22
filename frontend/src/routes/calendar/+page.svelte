@@ -490,11 +490,11 @@
 	.topbar { flex: none; display: flex; align-items: center; gap: 6px; height: 60px; padding: 0 14px 0 10px; }
 	.topbar :global(.corner) { flex: none; margin-right: 2px; }
 	.brand { display: flex; align-items: center; gap: 10px; width: 228px; flex: none; padding-left: 8px; font-size: 19px; font-weight: 550; letter-spacing: -0.01em; }
-	.pillbtn { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: var(--r-full); font-size: 14px; font-weight: 500; color: var(--text); }
+	.pillbtn { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); font-size: 14px; font-weight: 500; color: var(--text); }
 	.pillbtn:hover { background: var(--hover); }
 	.pillbtn.view { padding: 0 12px 0 16px; }
 	.arrows { display: flex; margin: 0 4px; }
-	.round { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--text-2); }
+	.round { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-sm); color: var(--text-2); }
 	.round:hover { background: var(--hover); color: var(--text); }
 	.round.sm { width: 28px; height: 28px; }
 	h1 { margin: 0; min-width: 0; font-size: 22px; font-weight: 400; letter-spacing: -0.01em; }
@@ -507,7 +507,7 @@
 
 	.body { flex: 1; min-height: 0; display: flex; position: relative; }
 	.rail { flex: none; width: 256px; display: flex; flex-direction: column; gap: 18px; padding: 4px 16px 16px 12px; overflow-y: auto; }
-	.create { align-self: flex-start; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 18px 0 16px; border-radius: var(--r-full); background: var(--pane); color: var(--text); font-size: 14.5px; font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 1px 3px 1px rgba(0, 0, 0, 0.08); transition: box-shadow 0.15s, background 0.15s; }
+	.create { align-self: flex-start; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 18px 0 16px; border-radius: var(--r-sm); background: var(--pane); color: var(--text); font-size: 14.5px; font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 1px 3px 1px rgba(0, 0, 0, 0.08); transition: box-shadow 0.15s, background 0.15s; }
 	.create :global(svg:first-child) { color: var(--accent); }
 	.create :global(svg:last-child) { color: var(--text-2); margin-left: 4px; }
 	.create:hover { background: color-mix(in srgb, var(--accent) 7%, var(--pane)); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 4px 8px 3px rgba(0, 0, 0, 0.1); }
@@ -549,7 +549,7 @@
 	.gutter { position: relative; }
 	.dhead { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0 6px; color: var(--text-2); }
 	.dwd { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
-	.dnum { display: grid; place-items: center; min-width: 44px; height: 44px; padding: 0 6px; border-radius: var(--r-full); font-size: 24px; font-weight: 400; color: var(--text); font-variant-numeric: tabular-nums; }
+	.dnum { display: grid; place-items: center; min-width: 44px; height: 44px; padding: 0 6px; border-radius: var(--r-sm); font-size: 24px; font-weight: 400; color: var(--text); font-variant-numeric: tabular-nums; }
 	.dhead:hover .dnum { background: var(--hover); }
 	.dhead.past .dnum { color: var(--text-2); }
 	.dhead.today .dwd { color: var(--accent); }
@@ -608,7 +608,7 @@
 	.mcell.other { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
 	.mcell.other .mnum { color: var(--text-3); }
 	.mcell.sel { background: color-mix(in srgb, var(--accent) 6%, transparent); }
-	.mnum { height: 24px; min-width: 24px; padding: 0 6px; border-radius: var(--r-full); font-size: 12px; font-weight: 550; color: var(--text); font-variant-numeric: tabular-nums; }
+	.mnum { height: 24px; min-width: 24px; padding: 0 6px; border-radius: var(--r-sm); font-size: 12px; font-weight: 550; color: var(--text); font-variant-numeric: tabular-nums; }
 	.mnum:hover { background: var(--hover); }
 	.mnum.today { background: var(--accent); color: var(--on-accent); }
 	.mbars { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 0; pointer-events: none; }
@@ -627,7 +627,7 @@
 	/* ── Schedule ── */
 	.schedule { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0 24px; }
 	.sday { display: flex; gap: 8px; padding: 8px 20px 8px 14px; border-bottom: 1px solid var(--border); }
-	.sdate { flex: none; display: flex; align-items: center; gap: 10px; width: 132px; height: 36px; padding: 0 6px; border-radius: var(--r-full); align-self: flex-start; text-align: left; }
+	.sdate { flex: none; display: flex; align-items: center; gap: 10px; width: 132px; height: 36px; padding: 0 6px; border-radius: var(--r-sm); align-self: flex-start; text-align: left; }
 	.sdate:hover { background: var(--hover); }
 	.snum { display: grid; place-items: center; min-width: 32px; height: 32px; border-radius: 50%; font-size: 20px; font-weight: 450; font-variant-numeric: tabular-nums; }
 	.swd { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-2); }

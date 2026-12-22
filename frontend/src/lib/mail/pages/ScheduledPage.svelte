@@ -76,7 +76,7 @@
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   li {
     display: grid; grid-template-columns: 170px 1fr; gap: 6px 16px; padding: 14px 16px;
-    background: var(--bg-elev); border: 1px solid var(--card-border, var(--line)); border-radius: var(--radius-lg, 12px);
+    background: var(--bg-elev); border: 1px solid var(--card-border, var(--line)); border-radius: var(--radius-lg, var(--r-md));
   }
   .when { display: flex; align-items: center; gap: 6px; color: var(--accent-ink); font-weight: 600; font-size: 13px; }
   .main { min-width: 0; }

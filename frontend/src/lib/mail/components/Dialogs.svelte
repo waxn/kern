@@ -446,8 +446,8 @@
   .taskrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .taskrow .ledger { width: 64px; }
   .taskrow .date { width: 150px; }
-  .seg { display: flex; padding: 2px; border-radius: var(--r-lg); background: var(--surface-2); flex-wrap: wrap; }
-  .seg button { padding: 3px 10px; border-radius: var(--r-full); color: var(--text-2); border: 0; background: none; cursor: pointer; font-size: 12.5px; }
+  .seg { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); flex-wrap: wrap; }
+  .seg button { padding: 3px 10px; border-radius: var(--r-xs); color: var(--text-2); border: 0; background: none; cursor: pointer; font-size: 12.5px; }
   .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
   .backdrop { position: fixed; inset: 0; background: rgb(10 10 20 / .36); z-index: 200; animation: fade-in .15s; }
   .dialog {
@@ -459,7 +459,7 @@
   .dialog.wide { width: min(780px, calc(100vw - 24px)); }
   header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
   h2 { font-size: 22px; margin: 0; }
-  h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); margin: 0 0 8px; }
+  h3 { font-size: 12.5px; font-weight: 650; color: var(--text-3); margin: 0 0 8px; }
   p { margin: 6px 0 12px; }
   fieldset { border: 0; padding: 0; margin: 8px 0 4px; display: grid; gap: 6px; }
   legend { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
@@ -480,13 +480,13 @@
   .pick button:hover, .pick .check:hover { background: var(--bg-hover); }
   .pick .check input { accent-color: var(--accent); }
   .pad { padding: 8px 10px; }
-  .dot { width: 10px; height: 10px; border-radius: 3px; }
+  .dot { width: 10px; height: 10px; border-radius: var(--r-xs); }
   .form { display: grid; gap: 12px; }
   .form label { display: grid; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
   .help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px 28px; margin-top: 8px; }
   .sc { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
   .keys { white-space: nowrap; }
-  .danger-btn { background: var(--danger); border-color: var(--danger); color: #fff; box-shadow: none; }
+  .danger-btn { background: var(--danger); border-color: var(--danger); color: var(--on-danger); box-shadow: none; }
   .small-p { font-size: 13px; margin: 4px 0 14px; }
   .headers {
     margin: 6px 0 0; max-height: 56vh; overflow: auto; padding: 12px; border-radius: var(--radius-sm);

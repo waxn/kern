@@ -257,8 +257,8 @@
 	.mono { font-family: var(--font-mono); }
 	.tagline { display: flex; align-items: center; gap: 6px; margin: 0; }
 	.nh { display: flex; align-items: center; }
-	.seg { display: flex; padding: 2px; border-radius: var(--r-full); background: var(--surface-2); }
-	.seg button { padding: 1px 9px; border-radius: var(--r-full); color: var(--text-2); font-size: 12px; font-weight: 500; }
+	.seg { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
+	.seg button { padding: 1px 9px; border-radius: var(--r-xs); color: var(--text-2); font-size: 12px; font-weight: 500; }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.prev { min-height: 120px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
 	.drop { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; border: 1px dashed var(--border-strong); border-radius: var(--r-sm); color: var(--text-2); font-size: 13px; cursor: pointer; text-align: center; }

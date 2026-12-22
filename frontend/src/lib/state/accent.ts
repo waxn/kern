@@ -23,3 +23,30 @@ export function onAccent(hex: string): string {
 	// Contrast of white on it vs. dark text on it (DARK's luminance is about 0.007).
 	return (1.05 / (l + 0.05) > (l + 0.05) / 0.057) ? LIGHT : DARK;
 }
+
+function contrast(a: number, b: number): number {
+	return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function hex2rgb(hex: string): [number, number, number] {
+	const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim())!;
+	const h = m[1].length === 3 ? [...m[1]].map((c) => c + c).join('') : m[1];
+	return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+/** A user's accent, moved toward black (on a light page) or white (on a dark one) just far enough that
+ * links and due counts drawn in it read on ``page`` (4.5:1). A pale amber picked in the dark theme
+ * becomes a deeper amber in the light one, so one pick works in both. Not a hex color: unchanged. */
+export function fitAccent(hex: string, page: string, min = 4.5): string {
+	const la = luminance(hex);
+	const lp = luminance(page);
+	if (la == null || lp == null || contrast(la, lp) >= min) return hex;
+	const [r, g, b] = hex2rgb(hex);
+	const to = lp > 0.5 ? 0 : 255;
+	for (let t = 0.04; t <= 1; t += 0.04) {
+		const c = [r, g, b].map((v) => Math.round(v + (to - v) * t));
+		const out = '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+		if (contrast(luminance(out)!, lp) >= min) return out;
+	}
+	return to ? '#ffffff' : '#000000';
+}
