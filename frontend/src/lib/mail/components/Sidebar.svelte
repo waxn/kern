@@ -4,6 +4,7 @@
   import { contextFolder, info, loadFolders, mailbox, parcels, scheduled, syncProgress, threadAction, ui } from '../state.svelte.js';
     import { api } from '../api.svelte.js';
   import Icon from './Icon.svelte';
+  import Places from '#lib/components/Places.svelte';
   import { dropTarget } from '../dnd.js';
 
   import { ui as kernUi } from '#lib/state/ui.svelte.ts';
@@ -238,6 +239,8 @@
       <li><a href="/settings?s=mail" onclick={close}><Icon name="settings" size={15} /><span class="name">Mail settings</span></a></li>
     </ul>
     {/if}
+
+    <Places mode="mail" />
   </div>
 
   <div class="foot">

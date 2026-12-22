@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { AppWindow, Calendar, LayoutDashboard, Kanban, Archive, ChevronDown, ChevronRight, CircleCheck, Database, FolderOpen, GitBranch, Hash, House, Layers, LayoutTemplate, Mail, Network, Plus, Search, Settings, Trash2, Globe, LogOut } from '@lucide/svelte';
+	import { Calendar, LayoutDashboard, Kanban, ChevronDown, ChevronRight, CircleCheck, Database, House, Layers, LayoutTemplate, Plus, Search, Settings, LogOut } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { mailToday, watchMailToday } from '#lib/mail/badge.svelte.js';
 	import { logout, session } from '#lib/state/session.svelte.ts';
@@ -20,23 +20,13 @@
 	import { modKey } from '#lib/util.ts';
 	import TreeNode, { endTreeDrag, treeDragId } from './TreeNode.svelte';
 	import SidebarHead from './SidebarHead.svelte';
+	import Places from './Places.svelte';
 
 	let roots = $derived(ws.children(null).filter((d) => d.kind !== 'group'));
 	onMount(() => watchMailToday());
 	let path = $derived(page.url.pathname);
 	let resizing = $state(false);
 
-	const links = $derived([
-		{ href: '/files', label: 'Files', icon: FolderOpen },
-		{ href: '/git', label: 'Git', icon: GitBranch },
-		...(session.site?.apps ? [{ href: '/apps', label: 'Apps', icon: AppWindow }] : []),
-		{ href: '/web', label: 'Bookmarks', icon: Globe },
-		{ href: '/tags', label: 'Tags', icon: Hash },
-		{ href: '/graph', label: 'Graph', icon: Network },
-		{ href: '/templates', label: 'Templates', icon: LayoutTemplate },
-		{ href: '/archive', label: 'Archive', icon: Archive },
-		{ href: '/trash', label: 'Trash', icon: Trash2 }
-	]);
 
 	function nav(e: MouseEvent, href: string) {
 		e.preventDefault();
@@ -206,22 +196,10 @@
 				<button class="hint" onclick={() => newPage()}>No pages yet. Create one…</button>
 			{/if}
 		{/if}
+
+		<Places mode="notes" />
 	</div>
 
-	<!-- The rest of Kern, labelled (not a row of bare icons): a ruled section that folds away like the others. -->
-	<nav class="index" aria-label="Index">
-		<div class="sec-row">{@render section('index', 'Index')}</div>
-		{#if !prefs.sections.index}
-			<div class="grid">
-				{#each links as l (l.href)}
-					{@const on = path === l.href || (l.href === '/tags' && path.startsWith('/tag/')) || (l.href === '/git' && path.startsWith('/git/')) || (l.href === '/apps' && path.startsWith('/apps/'))}
-					<a class="nav sm" class:active={on} aria-current={on ? 'page' : undefined} title={l.label} href={l.href} onclick={(e) => nav(e, l.href)}>
-						<l.icon size={14} strokeWidth={1.75} /><span class="truncate">{l.label}</span>{#if l.href === '/web' && counts.web}<em class="badge"><span aria-hidden="true">{counts.web}</span><span class="sr-only">, {counts.web} watched bookmarks changed</span></em>{/if}
-					</a>
-				{/each}
-			</div>
-		{/if}
-	</nav>
 	{#if session.user}
 		<div class="who">
 			<span class="av" aria-hidden="true">{session.user.username.slice(0, 1).toUpperCase()}</span>
@@ -275,22 +253,6 @@
 	.add { width: 22px; height: 22px; margin-top: 9px; }
 	.hint { padding: 6px 8px; color: var(--text-3); text-align: left; }
 	.hint:hover { color: var(--text-2); }
-	.index { flex: none; padding: 0 8px 6px; border-top: 1px solid var(--border); container-type: inline-size; }
-	.index .sec { padding-top: 8px; }
-	/* Three columns once the sidebar is wide enough for "Bookmarks", so the index takes three rows, not five,
-	   and the page tree above keeps the height. */
-	.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 2px; }
-	@container (min-width: 250px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-	.nav.sm { height: 24px; gap: 6px; padding: 0 6px; font-size: 12.5px; }
-	.nav.sm.active::before { left: 0; top: 4px; bottom: 4px; }
-	/* On a short window the page tree needs the height: the index folds to one row of icons. Each keeps its
-	   name for screen readers and as a tooltip. */
-	@media (max-height: 820px) {
-		.grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1px; }
-		.nav.sm { justify-content: center; padding: 0; height: 28px; }
-		.nav.sm span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-		.nav.sm .badge { position: absolute; top: 1px; right: 1px; font-size: 9.5px; }
-	}
 	.who { flex: none; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 8px 0 10px; border-top: 1px solid var(--border); }
 	.av { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--r-sm); font-size: 11px; font-weight: 700; color: var(--text-2); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-strong); }
 	.nm { flex: 1; color: var(--text-2); text-decoration: none; }
