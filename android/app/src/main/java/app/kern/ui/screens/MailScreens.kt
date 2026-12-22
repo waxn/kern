@@ -14,6 +14,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -251,6 +253,11 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
         }
     }
 
+    /** Refreshes only the folders and their unread numbers (after reading, archiving, …). */
+    suspend fun recount() {
+        runCatching { ws.kern.mailFolders() }.getOrNull()?.let { folders = it.folders; tabs = it.tabs }
+    }
+
     /** Loads the list (or its next page); [counts] also refreshes the folders and their unread numbers. */
     suspend fun load(more: Boolean = false, counts: Boolean = false) {
         val asked = Triple(view, unreadOnly, query.takeIf { searching && it.isNotBlank() })
@@ -296,7 +303,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
         val s = status ?: return@LaunchedEffect
         if (s.twoFactor.enabled && s.twoFactor.sessionVerified && (s.connected || !s.account?.str("address").isNullOrBlank())) {
             loading = true
-            load()
+            load(counts = true) // back from a conversation that was just read, the unread numbers changed too
         }
     }
 
@@ -367,6 +374,7 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
         scope.launch {
             try {
                 ws.kern.mailAction(listOf(t.id), act.action, *act.extras, *extra)
+                if (t.unread > 0) launch { recount() }
                 if (undo == null) { snack.show(done); return@launch }
                 val r = snack.host.showSnackbar(done, actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Short)
                 if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) {
@@ -412,7 +420,9 @@ fun MailScreen(ws: Workspace, nav: Nav, initialView: String? = null, standalone:
         when (action) {
             "read", "unread" -> {
                 replace(t, t.copy(unread = if (action == "read") 0 else maxOf(1, t.count)))
-                scope.launch { runCatching { ws.kern.mailAction(listOf(t.id), action) }.onFailure { replace(t, t); snack.error(it) } }
+                scope.launch {
+                    runCatching { ws.kern.mailAction(listOf(t.id), action) }.onSuccess { recount() }.onFailure { replace(t, t); snack.error(it) }
+                }
             }
             "archive", "inbox" -> moveOut(t)
             "snooze" -> snoozing = t
@@ -1248,19 +1258,25 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
                     else if (!blank) EmailView(b, original = original)
                     if (files.isNotEmpty()) Attachments(m, files)
-                    // What the message's own menu used to hold, in the open: the top bar's menu is the only one.
-                    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-                        // The last message's Reply all and Forward are the round buttons under the conversation.
-                        if (!last) {
-                            if (replyAllHelps(m, mine)) app.kern.ui.components.TextAction("Reply all") { nav.go("mail/compose?msg=${m.id}&mode=reply_all") }
-                            app.kern.ui.components.TextAction("Forward") { nav.go("mail/compose?msg=${m.id}&mode=forward") }
+                    // What the message's own menu used to hold, in the open (the top bar's menu is the only one), as
+                    // small outlined chips in one row with the message's edge, so they read apart from the big round
+                    // Reply / Forward buttons under the last message.
+                    val recolor = b.html != null && (original || b.colors in setOf("adapted", "dark", "light"))
+                    if (!last || recolor || sortNote != null) {
+                        androidx.compose.foundation.layout.FlowRow(
+                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            // The last message's Reply all and Forward are the round buttons under the conversation.
+                            if (!last) {
+                                if (replyAllHelps(m, mine)) MailActionChip("Reply all", Icons.AutoMirrored.Outlined.ReplyAll) { nav.go("mail/compose?msg=${m.id}&mode=reply_all") }
+                                MailActionChip("Forward", Icons.AutoMirrored.Outlined.Forward) { nav.go("mail/compose?msg=${m.id}&mode=forward") }
+                            }
+                            if (recolor) MailActionChip(if (original) "Fit colors to theme" else "Original colors", Icons.Outlined.Palette) { original = !original }
+                            if (sortNote != null) MailActionChip("Why it's here", Icons.Outlined.AutoAwesome) { showSort = true }
                         }
-                        if (b.html != null && (original || b.colors in setOf("adapted", "dark", "light"))) {
-                            app.kern.ui.components.TextAction(if (original) "Fit colors to theme" else "Original colors") { original = !original }
-                        }
-                        if (sortNote != null) app.kern.ui.components.TextAction("Why it was sorted here") { showSort = true }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }

@@ -392,6 +392,21 @@ private fun DrawerItem(icon: ImageVector, label: String, selected: Boolean, coun
     }
 }
 
+/** A small outlined action under a message (Forward, Original colors, Why it's here): quieter than [MailPillButton]. */
+@Composable
+internal fun MailActionChip(text: String, icon: ImageVector, onClick: () -> Unit) {
+    val k = kern
+    Row(
+        Modifier.height(34.dp).clip(CircleShape).border(1.dp, k.border, CircleShape)
+            .clickable(onClick = onClick).padding(start = 11.dp, end = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = k.text2, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = k.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
 /** A round-ended button for the bottom of a conversation and the compose bar: accent when [primary], a soft fill otherwise. */
 @Composable
 internal fun MailPillButton(text: String, icon: ImageVector?, modifier: Modifier = Modifier, primary: Boolean = false, onClick: () -> Unit) {
