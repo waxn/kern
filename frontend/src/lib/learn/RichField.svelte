@@ -51,8 +51,8 @@
 	use:content={value} oninput={input} onkeydown={key} onpaste={paste}></div>
 
 <style>
-	.field { padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg); outline: none; line-height: 1.55; white-space: pre-wrap; font-size: 14.5px; }
-	.field:focus { border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong)); }
+	.field { padding: 8px 10px; border: 1px solid var(--field-border); border-radius: var(--radius); background: var(--bg); outline: none; line-height: 1.55; white-space: pre-wrap; font-size: 14.5px; }
+	.field:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	.field { position: relative; }
 	.field.blank::before { content: attr(data-placeholder); position: absolute; left: 10px; top: 8px; color: var(--text-3); pointer-events: none; }
 </style>

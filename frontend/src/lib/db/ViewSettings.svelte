@@ -89,7 +89,7 @@
 
 <style>
 	.vs { display: flex; flex-direction: column; gap: 8px; }
-	.sub { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); margin-top: 2px; }
+	.sub { font-size: 12.5px; font-weight: 650; color: var(--text-3); margin-top: 2px; }
 	.layouts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 	.layouts button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 11.5px; color: var(--text-2); }
 	.layouts button:hover { background: var(--hover); }

@@ -55,7 +55,7 @@
 	.bm, .setup { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; margin: 3px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-2); }
 	.bm:hover { border-color: var(--border-strong); }
 	.body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-	.title { border: 0; outline: 0; background: none; color: var(--text); font-weight: 550; padding: 0; }
+	.title { border: 0; background: none; color: var(--text); font-weight: 550; padding: 0; }
 	.url { font-size: 12px; color: var(--text-3); text-decoration: none; }
 	.url:hover { color: var(--accent); }
 	.setup .input { flex: 1; }

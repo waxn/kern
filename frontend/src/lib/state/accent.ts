@@ -43,7 +43,8 @@ export function fitAccent(hex: string, page: string, min = 4.5): string {
 	if (la == null || lp == null || contrast(la, lp) >= min) return hex;
 	const [r, g, b] = hex2rgb(hex);
 	const to = lp > 0.5 ? 0 : 255;
-	for (let t = 0.04; t <= 1; t += 0.04) {
+	for (let i = 1; i <= 25; i++) {
+		const t = i / 25;
 		const c = [r, g, b].map((v) => Math.round(v + (to - v) * t));
 		const out = '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
 		if (contrast(luminance(out)!, lp) >= min) return out;

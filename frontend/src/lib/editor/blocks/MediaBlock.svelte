@@ -128,7 +128,7 @@
 	figure { flex: 1; min-width: 0; margin: 4px 0; }
 	img, video { display: block; max-width: 100%; max-height: 70vh; border-radius: var(--radius); }
 	figure img { cursor: zoom-in; }
-	.caption { width: 100%; margin-top: 4px; border: 0; outline: 0; background: none; color: var(--text-2); font-size: 12.5px; padding: 0; }
+	.caption { width: 100%; margin-top: 4px; border: 0; background: none; color: var(--text-2); font-size: 12.5px; padding: 0; }
 	.caption:placeholder-shown { opacity: 0; }
 	figure:hover .caption, .caption:focus { opacity: 1; }
 	.audio { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; margin: 3px 0; padding: 6px 10px 6px 6px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12.5px; }

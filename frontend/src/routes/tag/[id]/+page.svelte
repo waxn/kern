@@ -175,7 +175,7 @@
 <style>
 	.head { display: flex; align-items: center; gap: 4px; }
 	.hash { font-size: 24px; font-weight: 650; color: var(--chip, var(--text-3)); }
-	.name { flex: 1; min-width: 0; font-size: 24px; font-weight: 650; letter-spacing: -0.01em; border: 0; outline: 0; background: none; padding: 2px 4px; border-radius: var(--radius-sm); }
+	.name { flex: 1; min-width: 0; font-size: 24px; font-weight: 650; letter-spacing: -0.01em; border: 0; background: none; padding: 2px 4px; border-radius: var(--radius-sm); }
 	.name:hover, .name:focus { background: var(--hover); }
 	.colors { display: flex; gap: 6px; margin: 10px 0 4px; }
 	.sw { width: 18px; height: 18px; border-radius: 50%; background: var(--chip, var(--text-3)); opacity: 0.75; }

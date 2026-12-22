@@ -111,7 +111,7 @@
 	.toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13.5px; color: var(--text); }
 	.check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
 	.row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-	select { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 4px 6px; font: inherit; font-size: 13px; background: var(--surface); color: var(--text); flex: 1; min-width: 0; }
+	select { border: 1px solid var(--field-border); border-radius: var(--radius); padding: 4px 6px; font: inherit; font-size: 13px; background: var(--surface); color: var(--text); flex: 1; min-width: 0; }
 	.small { font-size: 12.5px; }
 	p { margin: 0; }
 	.warn { padding: 6px 8px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--c-orange, #d9822b) 15%, transparent); }

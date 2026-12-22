@@ -50,10 +50,12 @@
 		root.dataset.font = signedIn ? prefs.font : 'sans';
 		root.dataset.size = signedIn ? prefs.editorSize : 'medium';
 		if (signedIn && prefs.accent) {
-			// One pick, both themes: moved just far enough to read on this theme's page.
+			// One pick, both themes: moved just far enough to read on every ground of this theme (the page,
+			// the sidebar, cards and raised rows), since links and due counts sit on all of them.
 			root.style.removeProperty('--accent');
-			const page = getComputedStyle(root).getPropertyValue('--bg').trim();
-			const accent = fitAccent(prefs.accent, page);
+			const cs = getComputedStyle(root);
+			const grounds = ['--bg', '--bg-side', '--surface', '--surface-2'].map((v) => cs.getPropertyValue(v).trim());
+			const accent = grounds.reduce((a, g) => fitAccent(a, g), prefs.accent);
 			root.style.setProperty('--accent', accent);
 			root.style.setProperty('--on-accent', onAccent(accent));
 		} else {

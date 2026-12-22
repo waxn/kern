@@ -242,7 +242,7 @@
 
   <div class="foot">
     <div class="account">
-      <div class="addr num" title={info.address}>{info.address || 'not configured'}</div>
+      <div class="addr" title={info.address}>{info.address || 'not configured'}</div>
       <div class="sync" class:bad={['error', 'offline', 'unconfigured'].includes(info.worker?.state)}>
         <span class="led"></span>{syncLabel()}
       </div>
@@ -337,7 +337,7 @@
   .none { padding: 6px 8px; font-size: 13px; color: var(--text-3); }
   .foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px 10px 10px; border-top: 1px solid var(--border); }
   .account { flex: 1; min-width: 0; }
-  .addr { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .addr { font: inherit; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
   .sync { font-size: 12px; color: var(--text-3); display: flex; align-items: center; gap: 6px; margin-top: 2px; }
   .led { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
   .sync.bad .led { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 20%, transparent); }

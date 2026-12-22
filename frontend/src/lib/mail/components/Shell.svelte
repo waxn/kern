@@ -347,7 +347,7 @@
     flex: none; display: flex; align-items: center; gap: 4px;
     height: 56px; padding: 0 12px 0 10px;
   }
-  .topbar :global(.corner) { margin-right: 4px; }
+  .topbar :global(.corner) { flex: none; margin-right: 4px; }
   .searchpill {
     flex: 0 1 720px; min-width: 0; display: flex; align-items: center; gap: 10px;
     height: 36px; padding: 0 10px 0 12px; border-radius: var(--r-sm); cursor: text; text-align: left;
@@ -367,7 +367,11 @@
     background: var(--pane); border: 1px solid var(--pane-border);
   }
   /* Phones and narrow windows: the panel fills the width, as before. */
-  .shell:not(.inset) .topbar { height: 52px; padding: 0 8px; }
+  .shell:not(.inset) .topbar { height: 52px; padding: 0 12px; gap: 8px; }
+  /* The menu button (drawn by TabCorner) is a 40px touch target, clear of the search field. */
+  .shell:not(.inset) .topbar :global(.corner) { margin-right: 0; }
+  .shell:not(.inset) .topbar :global(.corner .icon-btn.mobile-only) { width: 40px; height: 40px; flex: none; }
+  .shell:not(.inset) .topbar .icon-btn { width: 40px; height: 40px; }
   .shell:not(.inset) .panel { margin: 0; border-radius: 0; border-width: 1px 0 0; }
   /* No keyboard to speak of on a phone. */
   .shell:not(.inset) .searchpill .kbd, .shell:not(.inset) .help { display: none; }
@@ -434,8 +438,8 @@
   }
   .fab {
     position: fixed;
-    right: 18px;
-    bottom: max(18px, env(safe-area-inset-bottom));
+    right: max(16px, env(safe-area-inset-right, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     width: 56px;
     height: 56px;
     border-radius: var(--r-lg);

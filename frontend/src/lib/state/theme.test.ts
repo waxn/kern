@@ -49,6 +49,22 @@ for (const [name, sel] of [['dark', ":root[data-theme='dark']"], ['light', ":roo
 			it(`${c} reads as chip text`, () => {
 				for (const g of ['bg', 'bg-side', 'surface']) expect(ratio(t[c], t[g]), g).toBeGreaterThanOrEqual(4.5);
 			});
+		// A chip or tag: its text (the part colour with --chip-ink of it kept, the rest ink) on its own tint
+		// of that colour, laid over any ground. Mirrors .chip in app.css.
+		const pct = (k: string) => {
+			const at = css.indexOf(sel + ' {');
+			const m = new RegExp(`--${k}:\\s*([0-9.]+)%`).exec(css.slice(at, css.indexOf('}', at)));
+			if (!m) throw new Error(`no --${k} in ${sel}`);
+			return Number(m[1]) / 100;
+		};
+		const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+		const mix = (a: string, b: string, p: number) =>
+			'#' + rgb(a).map((v, i) => Math.round(v * p + rgb(b)[i] * (1 - p)).toString(16).padStart(2, '0')).join('');
+		for (const c of ['c-gray', 'c-brown', 'c-orange', 'c-yellow', 'c-green', 'c-blue', 'c-purple', 'c-pink', 'c-red'])
+			it(`${c} chip text reads on its own tint`, () => {
+				const ink = mix(t[c], t.text, pct('chip-ink'));
+				for (const g of grounds) expect(ratio(ink, mix(t[c], t[g], pct('tint'))), g).toBeGreaterThanOrEqual(4.5);
+			});
 		// The service marks (--part-* in app.css) are drawn in these: an icon needs 3:1 (WCAG 1.4.11).
 		for (const c of ['c-pink', 'c-yellow', 'c-red', 'c-green', 'c-blue', 'c-purple'])
 			it(`the ${c} mark stands out`, () => {

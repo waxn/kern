@@ -145,7 +145,7 @@
 <style>
 	.titlebar { display: flex; align-items: center; gap: 10px; }
 	.grow { flex: 1; }
-	.bar { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; margin-top: 8px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); }
+	.bar { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; margin-top: 8px; border: 1px solid var(--field-border); border-radius: var(--r-sm); background: var(--surface); }
 	.bar input { flex: 1; border: 0; outline: 0; background: none; font-size: 15px; }
 	.kinds { display: flex; gap: 2px; margin: 10px 0; flex-wrap: wrap; }
 	.kinds button { padding: 3px 10px; border-radius: var(--r-md); color: var(--text-2); }

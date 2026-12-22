@@ -324,7 +324,7 @@
 	.meter[data-s='2'] i:nth-child(-n + 2) { background: var(--c-orange); }
 	.meter[data-s='3'] i:nth-child(-n + 3) { background: var(--c-yellow); }
 	.meter[data-s='4'] i { background: var(--c-green); }
-	.section { margin: 14px 0 7px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+	.section { margin: 14px 0 7px; font-size: 12.5px; font-weight: 650; color: var(--text-3); }
 	.choices { display: flex; flex-direction: column; gap: 6px; }
 	.choice { display: flex; align-items: flex-start; gap: 11px; padding: 10px 12px; text-align: left; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text-2); transition: border-color 0.12s, background 0.12s; }
 	.choice:hover { background: var(--surface-2); }

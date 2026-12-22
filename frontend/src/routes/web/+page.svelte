@@ -582,12 +582,12 @@
 	.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 	.add { display: flex; gap: 6px; flex: 1; max-width: 520px; }
 	.add input, label input, label textarea, .todos > input, select {
-		border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 5px 8px; font: inherit; font-size: 13.5px; background: var(--surface); color: var(--text); outline: none; min-width: 0;
+		border: 1px solid var(--field-border); border-radius: var(--radius); padding: 5px 8px; font: inherit; font-size: 13.5px; background: var(--surface); color: var(--text); outline: none; min-width: 0;
 	}
 	.add input { flex: 1; }
-	input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+	input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	.bar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-	.search { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 180px; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 0 8px; }
+	.search { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 180px; border: 1px solid var(--field-border); border-radius: var(--radius); padding: 0 8px; }
 	.search input { border: none; outline: none; flex: 1; background: none; color: inherit; height: 28px; font: inherit; box-shadow: none; }
 	.small { font-size: 12.5px; }
 	.seg { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
@@ -619,7 +619,7 @@
 	.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 	.tags .chip button { display: grid; color: inherit; opacity: 0.6; }
 	.tags .chip button:hover { opacity: 1; }
-	.tagin { width: 120px; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 3px 7px; font: inherit; font-size: 13px; background: var(--surface); color: var(--text); outline: none; }
+	.tagin { width: 120px; border: 1px solid var(--field-border); border-radius: var(--radius); padding: 3px 7px; font: inherit; font-size: 13px; background: var(--surface); color: var(--text); outline: none; }
 	.info { display: flex; flex-direction: column; gap: 2px; padding: 0 10px 10px; min-width: 0; }
 	.list .info { padding: 0; }
 	.t { font-weight: 600; font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

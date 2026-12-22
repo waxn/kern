@@ -116,7 +116,7 @@
 	.detail { flex: none; width: 360px; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 20px; border-left: 1px solid var(--border); background: var(--bg-side); overflow-y: auto; }
 	.head { display: flex; align-items: center; gap: 2px; }
 	.grow { flex: 1; }
-	.title { width: 100%; border: 0; outline: 0; background: none; resize: none; font-size: 17px; font-weight: 600; padding: 2px 0; field-sizing: content; }
+	.title { width: 100%; border: 0; background: none; resize: none; font-size: 17px; font-weight: 600; padding: 2px 0; field-sizing: content; }
 	.src { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--text-3); text-decoration: none; }
 	.src:hover { color: var(--accent); }
 	.grid { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 6px 10px; align-items: center; margin-top: 4px; }

@@ -388,7 +388,7 @@
 
 	/* ----- the search box */
 	.search { display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 6px 0 16px; border-radius: var(--r-sm); background: var(--pane-sunken); color: var(--text-3);
-		border: 1px solid transparent; transition: background 0.15s, box-shadow 0.15s; }
+		border: 1px solid var(--field-border); transition: background 0.15s, box-shadow 0.15s; }
 	.search:hover { background: color-mix(in srgb, var(--text) 4%, var(--pane-sunken)); }
 	.search:focus-within { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
 	.search.big { height: 56px; padding: 0 12px 0 20px; }
@@ -437,12 +437,12 @@
 	.timeline li.next .t, .soon { color: var(--part-calendar); font-weight: 600; }
 	.timeline li.next .ev { font-weight: 600; }
 	.soon { font-size: 12px; white-space: nowrap; }
-	.subhead { display: flex; justify-content: space-between; align-items: center; margin: 14px 0 2px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+	.subhead { display: flex; justify-content: space-between; align-items: center; margin: 14px 0 2px; font-size: 12.5px; font-weight: 650; color: var(--text-3); }
 	.subhead .link { text-transform: none; letter-spacing: 0; font-size: 12.5px; }
 	.task { display: flex; align-items: center; gap: 10px; min-height: 34px; font-size: 14px; min-width: 0; }
 	.task a { color: var(--text); }
 	.task a:hover { text-decoration: underline; }
-	.check { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--border-strong); color: transparent; }
+	.check { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--field-border); color: transparent; }
 	.check:hover { border-color: var(--accent); color: var(--accent); }
 	.late { margin-left: auto; flex: none; font-size: 12px; font-weight: 500; color: var(--danger); }
 

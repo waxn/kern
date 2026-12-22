@@ -248,6 +248,8 @@
   .palette { width: min(680px, calc(100vw - 24px)); display: flex; flex-direction: column; height: min(560px, 76vh); overflow: hidden; }
   .bar { display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; height: 46px; border-bottom: 1px solid var(--border); flex: none; }
   .bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 15px; }
+  /* The field has no outline of its own: the bar shows the focus, as a 2px accent rule along its foot. */
+  .bar:focus-within { border-bottom-color: var(--accent); box-shadow: 0 1px 0 var(--accent); }
   .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--border-strong); border-top-color: var(--accent); animation: ms-spin .8s linear infinite; }
   @keyframes ms-spin { to { transform: rotate(360deg); } }
   .filters { display: flex; gap: 4px; padding: 7px 10px; flex: none; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--border); }

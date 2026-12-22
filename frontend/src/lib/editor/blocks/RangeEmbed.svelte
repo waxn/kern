@@ -166,7 +166,7 @@
 	.head :global(svg) { flex: none; }
 	.src { min-width: 0; color: var(--text-2); text-decoration: none; font-weight: 550; }
 	a.src:hover { color: var(--accent); }
-	.tag { flex: none; font-size: 10.5px; letter-spacing: 0.02em; text-transform: uppercase; color: var(--text-3); }
+	.tag { flex: none; font-size: 12px; color: var(--text-3); }
 	.live .tag { color: color-mix(in srgb, var(--accent) 80%, var(--text-3)); }
 	.grow { flex: 1; }
 	.act { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border-radius: var(--r-sm); color: var(--text-3); font-size: 12px; text-decoration: none; opacity: 0; transition: opacity .12s var(--ease); }

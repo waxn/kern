@@ -420,6 +420,8 @@
   .subject { border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 10px 14px; font-size: 14px; font-weight: 550; }
   .subject:focus-visible { outline-offset: -2px; box-shadow: none; }
   .editor-wrap { flex: 1; min-height: 120px; display: flex; flex-direction: column; }
+  /* The editor has no outline: the level line on its edge shows where you are typing. */
+  .editor-wrap:focus-within { box-shadow: inset var(--level-w) 0 0 var(--level); }
   .editor {
     flex: 1; padding: 12px 16px; outline: none; font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere;
   }
@@ -433,7 +435,8 @@
   .att button { border: 0; background: none; cursor: pointer; color: var(--text-3); font-size: 16px; padding: 0 6px; }
   .error { margin: 0 14px 8px; padding: 7px 10px; border-radius: var(--r-sm); background: var(--danger-soft); color: var(--danger); font-size: 13px; }
   .linkbar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--line); }
-  .linkbar input { flex: 1; border: 1px solid var(--line-strong); border-radius: var(--r-sm); height: 28px; padding: 0 8px; background: var(--bg); }
+  .linkbar input { flex: 1; border: 1px solid var(--field-border); border-radius: var(--r-sm); height: 28px; padding: 0 8px; background: var(--bg); }
+  .linkbar input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   footer { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); flex: none; }
   .send { height: 36px; padding: 0 18px; }
   .send-archive { height: 36px; }

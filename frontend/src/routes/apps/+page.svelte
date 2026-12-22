@@ -225,7 +225,7 @@
 	.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
 	.dot.ok { background: var(--c-green); }
 	.dot.bad { background: var(--danger); }
-	.search { display: flex; align-items: center; gap: 8px; width: min(260px, 100%); height: 34px; padding: 0 12px; border-radius: var(--r-sm); background: var(--pane-sunken, var(--surface-2)); color: var(--text-3); }
+	.search { display: flex; align-items: center; gap: 8px; width: min(260px, 100%); height: 34px; padding: 0 12px; border-radius: var(--r-sm); background: var(--pane-sunken, var(--surface-2)); color: var(--text-3); border: 1px solid var(--field-border); }
 	.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 13.5px; }
 
 	/* One row per app: identity, then status, last deploy, resources and actions, as hosting dashboards

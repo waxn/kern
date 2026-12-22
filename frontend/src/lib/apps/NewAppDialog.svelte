@@ -276,7 +276,7 @@
 	.starter.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
 	.emoji { font-size: 20px; line-height: 1.2; }
 	.slug { display: flex; align-items: center; height: 28px; padding: 0 8px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--bg); font-weight: 400; min-width: 0; }
-	.slug:focus-within { border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong)); }
+	.slug:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	.slug.err { border-color: var(--danger); }
 	.slug span { font-family: var(--font-mono); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
 	.slug input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); }

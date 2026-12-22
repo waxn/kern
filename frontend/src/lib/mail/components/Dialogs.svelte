@@ -511,7 +511,7 @@
   .presets button:hover .when { color: var(--accent-ink); }
   .typed {
     display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 0 12px; height: 46px;
-    border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--text-3);
+    border: 1px solid var(--field-border); border-radius: var(--r-sm); background: var(--bg); color: var(--text-3);
   }
   .typed:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   .typed input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 15px; color: var(--text); }

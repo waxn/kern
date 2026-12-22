@@ -597,8 +597,8 @@
 	.count { font-size: 11px; font-variant-numeric: tabular-nums; }
 	.pg { width: 42px; height: 26px; text-align: center; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); font-variant-numeric: tabular-nums; }
 	.of { font-size: 12.5px; margin: 0 4px 0 2px; white-space: nowrap; }
-	.zoom { height: 26px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); padding: 0 4px; font-size: 12.5px; }
-	.search { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 8px; margin-left: 6px; width: 250px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg); }
+	.zoom { height: 26px; border: 1px solid var(--field-border); border-radius: var(--radius-sm); background: var(--bg); padding: 0 4px; font-size: 12.5px; }
+	.search { display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 8px; margin-left: 6px; width: 250px; border: 1px solid var(--field-border); border-radius: var(--radius); background: var(--bg); }
 	.search.miss { border-color: color-mix(in srgb, var(--danger) 60%, var(--border-strong)); }
 	.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; }
 	.hits { font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }

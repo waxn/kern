@@ -228,7 +228,7 @@
 <style>
 	.plain { width: 100%; height: 26px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: none; outline: none; }
 	.plain:hover, .chips:hover { background: var(--hover); }
-	.plain:focus { background: var(--hover); box-shadow: inset 0 0 0 1px var(--border-strong); }
+	.plain:focus { background: var(--hover); box-shadow: inset 0 0 0 1px var(--accent); }
 	.num { text-align: right; font-variant-numeric: tabular-nums; }
 	.ro { display: flex; align-items: center; min-height: 26px; padding: 0 6px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.ro.num { width: 100%; justify-content: flex-end; color: var(--text); cursor: text; border-radius: var(--radius-sm); }

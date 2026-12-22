@@ -259,12 +259,12 @@
 	.views button:hover { color: var(--text-2); }
 	.views button.on { color: var(--text); border-bottom-color: var(--accent); }
 	.add { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); }
-	.add:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong)); }
+	.add:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	.add input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 14px; }
 	.tokens { display: flex; gap: 4px; }
 	.filters { display: flex; gap: 6px; margin: 10px 0 4px; flex-wrap: wrap; }
 	.filters .input { width: auto; }
-	.search { display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); flex: 1; min-width: 140px; }
+	.search { display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: var(--r-sm); flex: 1; min-width: 140px; }
 	.search input { flex: 1; border: 0; outline: 0; background: none; }
 	.list { border-top: 1px solid var(--border); }
 	.danger-text { color: var(--danger); }

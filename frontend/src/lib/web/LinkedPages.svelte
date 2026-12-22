@@ -163,13 +163,13 @@
 	.lp { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-md); }
 	.head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
 	.grow { flex: 1; }
-	select { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 3px 6px; font: inherit; font-size: 12.5px; background: var(--surface); color: var(--text); }
+	select { border: 1px solid var(--field-border); border-radius: var(--radius); padding: 3px 6px; font: inherit; font-size: 12.5px; background: var(--surface); color: var(--text); }
 	.small { font-size: 12.5px; margin: 0; }
 	.err { color: var(--danger, #c0392b); }
 	.prog { display: flex; flex-direction: column; gap: 4px; }
 	.bar { height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--text-3) 25%, transparent); }
 	.bar div { height: 100%; background: var(--accent); transition: width 0.4s var(--ease); }
-	.search { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 0 8px; }
+	.search { display: flex; align-items: center; gap: 6px; border: 1px solid var(--field-border); border-radius: var(--radius); padding: 0 8px; }
 	.search input { flex: 1; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: 13px; height: 28px; }
 	.tree { display: flex; flex-direction: column; max-height: 420px; overflow: auto; }
 	.row { display: flex; align-items: center; gap: 2px; border-radius: var(--r-sm); }

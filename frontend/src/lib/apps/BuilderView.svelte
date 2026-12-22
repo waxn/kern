@@ -794,8 +794,8 @@
 	.suggest { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 auto 8px; max-width: 780px; }
 	.qchip { height: 24px; padding: 0 10px; border-radius: var(--r-md); border: 1px solid var(--border-strong); background: var(--bg); color: var(--text-2); font-size: 12.5px; white-space: nowrap; transition: background 0.12s var(--ease), color 0.12s var(--ease); }
 	.qchip:hover { background: var(--surface-2); color: var(--text); }
-	.box { max-width: 780px; margin: 0 auto; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg); padding: 8px 8px 6px 12px; }
-	.box:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong)); }
+	.box { max-width: 780px; margin: 0 auto; border: 1px solid var(--field-border); border-radius: var(--r-md); background: var(--bg); padding: 8px 8px 6px 12px; }
+	.box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	textarea { display: block; width: 100%; box-sizing: border-box; border: 0; outline: 0; resize: none; background: none; font: inherit; font-size: 14px; line-height: 1.5; padding: 2px 0; min-height: 26px; max-height: 200px; overflow-y: auto; color: var(--text); }
 	.row { display: flex; align-items: center; gap: 6px; min-height: 30px; }
 	.hint { font-size: 11.5px; color: var(--text-3); }

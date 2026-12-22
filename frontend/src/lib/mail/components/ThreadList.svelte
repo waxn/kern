@@ -464,7 +464,7 @@
           {#if t.hasAttachments}<span class="faint clip"><Icon name="clip" size={14} /></span>{/if}
           {#if t.muted}<span class="faint clip" title="Muted"><Icon name="mute" size={14} /></span>{/if}
           {#if t.followup}
-            <span class="fup num" class:hot={t.followup.status === 'nudged'} title={t.followup.status === 'nudged' ? 'No reply yet' : 'Waiting for a reply'}>
+            <span class="fup" class:hot={t.followup.status === 'nudged'} title={t.followup.status === 'nudged' ? 'No reply yet' : 'Waiting for a reply'}>
               <Icon name="bell" size={12} />{t.followup.status === 'nudged' ? 'no reply' : ''}
             </span>
           {/if}
@@ -587,16 +587,21 @@
   }
   .filters { display: flex; gap: 4px; padding: 8px var(--mail-pad) 8px 16px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); flex: none; }
   .filters button { flex: none; padding: 3px 12px; border-radius: var(--r-sm); color: var(--text-2); font-size: 12.5px; border: 1px solid var(--line); white-space: nowrap; }
-  .tabs button { padding: 5px 14px; font-size: 13px; border-color: transparent; }
-  .tabs .n { margin-left: 6px; font: 600 11.5px var(--font-num); font-variant-numeric: tabular-nums; color: var(--accent); }
   .filters button:hover { background: var(--bg-hover); color: var(--text); }
   .filters button.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
+  /* The inbox tabs use the level-line idiom: no fill, no box; the one you are on has the label in ink and a 2px level rule under it. */
+  .filters.tabs { gap: 2px; padding-top: 0; padding-bottom: 0; }
+  .tabs button { padding: 0 12px; height: 38px; border: 0; border-radius: var(--r-xs) var(--r-xs) 0 0; background: none; font-size: 13px; color: var(--text-2); }
+  .tabs button:hover { background: var(--bg-hover); color: var(--text); }
+  .tabs button.on, .tabs button.on:hover { background: none; color: var(--text); font-weight: 600; box-shadow: inset 0 calc(-1 * var(--level-w)) 0 var(--level); }
+  .tabs .n { margin-left: 6px; font: 600 11.5px var(--font-num); font-variant-numeric: tabular-nums; color: var(--accent); }
   .parcels { display: flex; gap: 6px; padding: 8px var(--mail-pad) 8px 16px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
-  .parcel { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 24px; padding: 0 10px; border-radius: var(--r-sm);
+  .parcel { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; height: 24px; padding: 0 10px; border-radius: var(--r-sm);
     background: var(--bg-sunken); color: var(--text-2) !important; text-decoration: none; font-size: 12px; }
   .parcel:hover { background: var(--bg-hover); color: var(--text) !important; }
   .parcel :global(svg) { flex: none; color: var(--text-3); }
-  .pname { color: var(--text); font-weight: 550; min-width: 0; }
+  /* A chip never squeezes its words: a long name ends in an ellipsis, the strip scrolls. */
+  .pname { color: var(--text); font-weight: 550; flex: none; max-width: 180px; }
   .pwhen { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .parcel.pk-out_for_delivery .pwhen, .parcel.pk-ready_for_pickup .pwhen { color: var(--accent-ink); font-weight: 600; }
   .parcel.pk-exception .pwhen, .parcel.pk-exception :global(svg) { color: var(--warn); }
@@ -673,11 +678,25 @@
   .meta { grid-area: meta; display: flex; align-items: center; gap: 6px; justify-content: flex-end; min-width: 0; }
   .date { flex: none; font-size: 12px; color: var(--text-3); min-width: 3.4em; text-align: right; }
   .unread .date { color: var(--text); font-weight: 650; }
-  .pkg { flex: none; display: inline-flex; align-items: center; gap: 3px; font: 11.5px var(--font-num); font-variant-numeric: tabular-nums; color: var(--text-3); white-space: nowrap; }
+  .pkg { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text-3); white-space: nowrap; }
   .pkg.pk-out_for_delivery, .pkg.pk-ready_for_pickup { color: var(--accent-ink); font-weight: 600; }
   .pkg.pk-exception { color: var(--warn); font-weight: 600; }
   .pkg.pk-delivered { color: var(--ok); }
   @media (max-width: 560px) { .pkg { display: none; } }
+  /* Phones: the strip scrolls sideways and fades at its right edge instead of ending mid-word. */
+  @media (max-width: 760px) {
+    .parcels {
+      padding-right: 32px; scroll-padding-right: 32px; -webkit-overflow-scrolling: touch;
+      mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+      -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    }
+  }
+  /* Narrow phones: the date gets the room; star and menu are one tap away in the open conversation. */
+  @media (max-width: 420px) {
+    .star, .rowmenu { display: none; }
+    .row { padding-right: 16px; }
+    .date { min-width: 0; white-space: nowrap; }
+  }
   .sublink { color: var(--accent-ink); text-decoration: none; }
   .sublink:hover { text-decoration: underline; }
   .snz { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--accent-ink); }

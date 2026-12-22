@@ -293,7 +293,7 @@
 	.emoji:hover { background: var(--hover); }
 	.mono { font-family: var(--font-mono); font-size: 12.5px; }
 	.slug { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 3px 0 8px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--bg); font-weight: 400; min-width: 0; }
-	.slug:focus-within { border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong)); }
+	.slug:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	.slug span { font: 12.5px var(--font-mono); flex: none; }
 	.slug .host { flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.slug input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); }

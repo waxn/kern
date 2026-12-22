@@ -192,7 +192,7 @@
 	.titlecell { display: flex; align-items: center; gap: 4px; }
 	.ico { flex: none; font-size: 14px; padding-left: 4px; }
 	.title-input { flex: 1; min-width: 0; height: 26px; padding: 0 6px; border: 0; outline: 0; background: none; font-weight: 500; border-radius: var(--radius-sm); }
-	.title-input:focus { background: var(--hover); box-shadow: inset 0 0 0 1px var(--border-strong); }
+	.title-input:focus { background: var(--hover); box-shadow: inset 0 0 0 1px var(--accent); }
 	.openbtn { display: none; align-items: center; gap: 3px; flex: none; height: 20px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 4px; font-size: 11px; color: var(--text-2); text-decoration: none; background: var(--surface); }
 	.tr:hover .openbtn { display: inline-flex; }
 	.openbtn:hover { color: var(--text); }

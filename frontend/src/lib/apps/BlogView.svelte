@@ -251,7 +251,7 @@
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 
 	.title {
-		width: 100%; height: auto; padding: 4px 0; border: 0; border-radius: 0; background: none; outline: none;
+		width: 100%; height: auto; padding: 4px 0; border: 0; border-radius: 0; background: none;
 		font-size: 28px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.2;
 	}
 	.title::placeholder { color: var(--text-3); }

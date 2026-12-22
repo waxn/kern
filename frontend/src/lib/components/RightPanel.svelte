@@ -169,7 +169,7 @@
 	.body { flex: 1; overflow-y: auto; padding: 4px 10px 24px; }
 	.sec { padding: 10px 0; border-bottom: 1px solid var(--border); }
 	.sec:last-child { border-bottom: 0; }
-	h3 { display: flex; align-items: center; gap: 6px; margin: 0 4px 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+	h3 { display: flex; align-items: center; gap: 6px; margin: 0 4px 6px; font-size: 12.5px; font-weight: 650; color: var(--text-3); }
 	h3 .sm { margin-left: auto; width: 18px; height: 18px; }
 	.count { padding: 0 5px; border-radius: var(--r-sm); background: var(--active); color: var(--text-2); letter-spacing: 0; }
 	.toc { display: block; width: 100%; padding: 3px 6px; border-radius: var(--radius-sm); text-align: left; color: var(--text-2); }

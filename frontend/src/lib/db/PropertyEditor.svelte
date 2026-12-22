@@ -186,7 +186,7 @@
 	.field.col { flex-direction: column; align-items: stretch; }
 	.field > span { flex: none; width: 78px; color: var(--text-3); font-size: 12.5px; }
 	.field .input { flex: 1; min-width: 0; }
-	.sub { margin-top: 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+	.sub { margin-top: 2px; font-size: 12.5px; font-weight: 650; color: var(--text-3); }
 	.options { display: flex; flex-direction: column; gap: 4px; }
 	.opt { display: flex; align-items: center; gap: 4px; }
 	.opt .icon-btn { width: 22px; height: 22px; }

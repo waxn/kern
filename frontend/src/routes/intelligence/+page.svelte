@@ -285,7 +285,7 @@
 <style>
 	.wrap { display: flex; height: 100%; min-height: 0; }
 	.chats { width: 240px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: color-mix(in srgb, var(--bg-side) 60%, var(--bg)); }
-	.chats-head { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 14px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+	.chats-head { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 8px 0 14px; font-size: 12.5px; font-weight: 650; }
 	.chat-list { flex: 1; overflow-y: auto; padding: 0 6px 12px; }
 	.chat-row { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 10px; border-radius: var(--radius-sm); color: var(--text-2); cursor: pointer; }
 	.chat-row:hover { background: var(--hover); color: var(--text); }
@@ -311,13 +311,13 @@
 	.hello p { margin: 0 auto 24px; max-width: 480px; line-height: 1.55; }
 	.ideas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: left; }
 	.idea { padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface); color: var(--text-2); line-height: 1.4; transition: border-color .15s var(--ease), color .15s var(--ease), background .15s var(--ease); }
-	.idea:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+	.idea:hover { color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 
 	.thread-wrap { max-width: 760px; margin: 0 auto; padding: 24px 24px 12px; }
 
 	.composer-wrap { padding: 8px 24px 14px; }
-	.composer { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 6px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface); transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
-	.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+	.composer { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 6px 14px; border: 1px solid var(--field-border); border-radius: var(--r-lg); background: var(--surface); transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
+	.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; line-height: 1.5; padding: 4px 0; max-height: 220px; }
 	.comp-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
 	.grow { flex: 1; }

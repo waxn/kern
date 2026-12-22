@@ -340,7 +340,7 @@
 	.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
 	.dot.new { background: var(--c-blue); } .dot.learning, .dot.relearning { background: var(--c-orange); } .dot.review { background: var(--c-green); } .dot.susp { background: var(--text-3); }
 	.bbar { display: flex; align-items: center; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
-	.search { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 180px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); }
+	.search { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 180px; height: 28px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: var(--r-sm); }
 	.search input { flex: 1; border: 0; outline: 0; background: none; }
 	.selbar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; margin-bottom: 6px; border-radius: var(--radius); background: var(--surface-2); flex-wrap: wrap; }
 	.danger { color: var(--danger); }

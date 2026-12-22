@@ -6,6 +6,7 @@
 	import { page } from '$app/state';
 	import { prefs } from '#lib/state/prefs.svelte.ts';
 	import { newTab, tabInfo } from '#lib/state/tabs.ts';
+	import { partOf } from '#lib/state/parts.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 	import { modKey } from '#lib/util.ts';
 
@@ -21,7 +22,8 @@
 		<button class="icon-btn desktop-only" title="Show sidebar ({modKey}+\)" aria-label="Show sidebar" onclick={() => (prefs.sidebarOpen = true)}><PanelLeft size={15} /></button>
 	{/if}
 	{#if location}
-		<span class="where truncate" title={info.title}>
+		<span class="where truncate" title={info.title} style:--part="var(--part-{partOf(path)})">
+			<i class="tick" aria-hidden="true"></i>
 			{#if info.icon}<span class="ico">{info.icon}</span>{:else if path.startsWith('/doc/')}<FileText size={13} strokeWidth={1.75} />{/if}
 			{info.title}
 		</span>
@@ -33,7 +35,9 @@
 
 <style>
 	.corner { display: inline-flex; align-items: center; gap: 2px; min-width: 0; color: var(--text-2); }
-	.where { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 2px 6px; font-size: 13px; color: var(--text-2); }
+	/* The one open tab, drawn as the tab strip draws it: the level line on its top edge and the part tick. */
+	.where { display: inline-flex; align-items: center; gap: 7px; max-width: 260px; height: 26px; padding: 2px 8px 0; font-size: 13px; color: var(--text); border-radius: var(--r-sm) var(--r-sm) 0 0; box-shadow: inset 0 var(--level-w) 0 var(--level); }
+	.tick { flex: none; width: 6px; height: 6px; border-radius: 1px; background: var(--part); }
 	.ico { font-size: 13px; line-height: 1; }
 	.plus { width: 24px; height: 24px; color: var(--text-3); }
 	.plus:hover { color: var(--text); }

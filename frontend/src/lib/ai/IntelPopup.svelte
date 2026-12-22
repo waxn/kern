@@ -293,12 +293,12 @@
 	.hello p { margin: 4px 0 14px; line-height: 1.5; }
 	.ideas { display: flex; flex-wrap: wrap; gap: 6px; }
 	.idea { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border-radius: var(--r-lg); border: 1px solid var(--border-strong); color: var(--text-2); font-size: 12.5px; transition: border-color .15s var(--ease), color .15s var(--ease); }
-	.idea:hover:not(:disabled) { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); }
+	.idea:hover:not(:disabled) { color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	.idea:disabled { opacity: 0.45; cursor: default; }
-	.composer { flex: none; display: flex; flex-direction: column; gap: 2px; margin: 0 10px; padding: 6px 6px 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--bg); }
+	.composer { flex: none; display: flex; flex-direction: column; gap: 2px; margin: 0 10px; padding: 6px 6px 5px 12px; border: 1px solid var(--field-border); border-radius: var(--r-md); background: var(--bg); }
 	.comp-foot { display: flex; align-items: center; gap: 6px; min-width: 0; }
 	.grow { flex: 1; }
-	.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }
+	.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.5; padding: 3px 0; max-height: 160px; }
 	.send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); }
 	.send:disabled { opacity: 0.35; cursor: default; }

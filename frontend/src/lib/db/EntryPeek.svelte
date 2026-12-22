@@ -70,7 +70,7 @@
 	header { flex: none; display: flex; align-items: center; gap: 4px; height: 42px; padding: 0 10px 0 20px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
 	.grow { flex: 1; }
 	.body { flex: 1; overflow-y: auto; padding: 20px 40px 40px 56px; }
-	.title { width: 100%; border: 0; outline: 0; resize: none; background: none; padding: 0; margin-bottom: 6px; font: 700 26px/1.25 var(--font-editor); letter-spacing: -0.02em; field-sizing: content; }
+	.title { width: 100%; border: 0; resize: none; background: none; padding: 0; margin-bottom: 6px; font: 700 26px/1.25 var(--font-editor); letter-spacing: -0.02em; field-sizing: content; }
 	.title::placeholder { color: var(--text-3); }
 	@media (max-width: 760px) { .body { padding: 16px 16px 40px 30px; } }
 </style>

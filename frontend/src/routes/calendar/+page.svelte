@@ -507,10 +507,10 @@
 
 	.body { flex: 1; min-height: 0; display: flex; position: relative; }
 	.rail { flex: none; width: 256px; display: flex; flex-direction: column; gap: 18px; padding: 4px 16px 16px 12px; overflow-y: auto; }
-	.create { align-self: flex-start; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 18px 0 16px; border-radius: var(--r-sm); background: var(--pane); color: var(--text); font-size: 14.5px; font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 1px 3px 1px rgba(0, 0, 0, 0.08); transition: box-shadow 0.15s, background 0.15s; }
+	.create { align-self: flex-start; display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 16px 0 14px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--pane); color: var(--text); font-size: 14.5px; font-weight: 550; transition: border-color 0.15s, background 0.15s; }
 	.create :global(svg:first-child) { color: var(--accent); }
 	.create :global(svg:last-child) { color: var(--text-2); margin-left: 4px; }
-	.create:hover { background: color-mix(in srgb, var(--accent) 7%, var(--pane)); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 4px 8px 3px rgba(0, 0, 0, 0.1); }
+	.create:hover { background: var(--surface-2); border-color: var(--field-border); }
 
 	.mini { padding: 0 2px; }
 	.mhead { display: flex; align-items: center; gap: 2px; padding-left: 6px; margin-bottom: 4px; font-size: 14px; font-weight: 550; }
@@ -526,8 +526,8 @@
 	.mday.has:not(.today)::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; background: var(--text-3); }
 
 	.addtask label { display: block; margin: 0 0 6px 6px; font-size: 12.5px; font-weight: 550; color: var(--text-2); }
-	.field { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: var(--r-md); background: var(--pane-sunken); color: var(--text-3); border: 1px solid transparent; }
-	.field:focus-within { background: var(--pane); border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong)); }
+	.field { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: var(--r-md); background: var(--pane-sunken); color: var(--text-3); border: 1px solid var(--field-border); }
+	.field:focus-within { background: var(--pane); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 	.field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13.5px; color: var(--text); }
 	.show h2 { margin: 0 0 6px 6px; font-size: 12.5px; font-weight: 550; color: var(--text-2); }
 	.toggle { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 8px; border-radius: var(--r-sm); font-size: 14px; cursor: pointer; }

@@ -62,6 +62,7 @@ export function relTime(iso: string | null | undefined): string {
 export function ago(iso: string | null | undefined): string {
 	if (!iso) return '';
 	const t = new Date(iso);
+	if (isNaN(t.getTime())) return '';
 	const s = (Date.now() - t.getTime()) / 1000;
 	if (s < 60) return 'now';
 	if (s < 3600) return `${Math.floor(s / 60)}m`;

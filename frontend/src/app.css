@@ -65,6 +65,7 @@
 	--c-gray: #99a29b; --c-brown: #c29d80; --c-orange: #e89a62; --c-yellow: #e2b553;
 	--c-green: #6cc6a0; --c-blue: #7daeea; --c-purple: #ac9bec; --c-pink: #e590c0; --c-red: #ef7b6f;
 	--tint: 18%;
+	--chip-ink: 85%;
 }
 
 :root[data-theme='light'] {
@@ -85,12 +86,15 @@
 	--on-accent: #ffffff;
 	--on-danger: #ffffff;
 	--pane-sunken: color-mix(in srgb, var(--text) 4%, var(--bg-side)); /* tiles and fields: a shade under the canvas */
-	--danger: #b8322a;
+	--danger: #b02a4a;
 	--shadow: 0 10px 30px rgba(22, 34, 26, 0.13), 0 0 0 1px rgba(22, 34, 26, 0.08);
 	--code-bg: rgba(28, 44, 32, 0.06);
 	--c-gray: #626a63; --c-brown: #8a5f44; --c-orange: #a3500e; --c-yellow: #94680a;
 	--c-green: #1d7656; --c-blue: #2867b5; --c-purple: #6d52c2; --c-pink: #ad4079; --c-red: #bf392e;
-	--tint: 14%;
+	--tint: 12%;
+	/* Chip and tag text is the part colour with a quarter of the ink in it: on its own tint, on the
+	   sidebar's darker ground, it still reads at 4.5:1 (checked in theme.test.ts). */
+	--chip-ink: 75%;
 }
 
 /* A page that is one panel on the canvas, with a search field above it (mail, Files, Calendar). */
@@ -139,10 +143,12 @@ button { background: none; border: 0; padding: 0; cursor: pointer; }
 a { color: inherit; }
 ::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); }
 
-/* One focus ring everywhere: solid accent, with a ring of page colour inside it, so it stays visible on
-   any ground and with any accent a user picks. */
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bg); }
-[contenteditable]:focus-visible { outline: none; box-shadow: none; }
+/* One focus ring everywhere: solid accent, offset from the element. The accent reads at 4.5:1 on every
+   ground (a user's own accent is fitted to that in +layout.svelte), so the ring needs no halo. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[contenteditable]:focus-visible { outline: none; }
+/* Text for screen readers only (a count's meaning, say), kept out of the layout. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 
@@ -182,7 +188,7 @@ a { color: inherit; }
 .input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 /* Search pills, filters, clone boxes and selects wrap a borderless field: the wrapper shows its focus,
    the same accent edge an .input gets. A component with its own :focus-within rule keeps that. */
-:is(.search, .searchpill, .find, .copy, .refsel, .sel, .clone, .slug, .add):has(> :is(input, select, textarea):focus-visible) {
+:is(.search, .searchpill, .find, .copy, .refsel, .sel, .clone, .slug, .add, .bar, .quick, .field, .composer, .box):has(> :is(input, select, textarea):focus-visible) {
 	border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent);
 }
 textarea.input { height: auto; padding: 8px 10px; border-radius: var(--r-sm); resize: vertical; }
@@ -220,7 +226,7 @@ kbd {
 .chip {
 	display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px;
 	border-radius: var(--r-xs); font-size: 12px; white-space: nowrap;
-	color: var(--chip, var(--text-2));
+	color: color-mix(in srgb, var(--chip, var(--text-2)) var(--chip-ink), var(--text));
 	background: color-mix(in srgb, var(--chip, var(--text-2)) var(--tint), transparent);
 }
 [data-c='gray'] { --chip: var(--c-gray); } [data-c='brown'] { --chip: var(--c-brown); }
@@ -244,6 +250,10 @@ kbd {
 	:focus-visible { outline: 2px solid Highlight; }
 	.btn, .input, .icon-btn { border: 1px solid ButtonText; }
 	[aria-current='page'], [aria-selected='true'] { outline: 1px solid Highlight; outline-offset: -1px; }
+	.chip, .badge, kbd { border: 1px solid CanvasText; }
+	/* The level line is drawn as a pseudo-element's fill, which forced colours would erase: keep it, in Highlight. */
+	.nav.active::before, .row.active::after { forced-color-adjust: none; }
+	.nav.active::before, .row.active::after { background: Highlight; }
 }
 
 /* ---------- rich text (rendered from stored HTML, hence global) ---------- */
@@ -251,7 +261,7 @@ kbd {
 .rt a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 2px; cursor: pointer; }
 .rt a.ref { text-decoration: none; padding: 0 2px; border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .rt a.ref:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
-.rt a.ref.tag { color: var(--chip, var(--text-2)); background: color-mix(in srgb, var(--chip, var(--text-2)) var(--tint), transparent); padding: 0 5px; border-radius: var(--r-xs); font-size: 0.92em; }
+.rt a.ref.tag { color: color-mix(in srgb, var(--chip, var(--text-2)) var(--chip-ink), var(--text)); background: color-mix(in srgb, var(--chip, var(--text-2)) var(--tint), transparent); padding: 0 5px; border-radius: var(--r-xs); font-size: 0.92em; }
 .rt a.ref.blockref { color: var(--text); background: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 0; padding: 0; }
 .rt a.ref.broken { color: var(--text-3); background: none; text-decoration: line-through; cursor: default; }
 /* Text linked to a page ("Link to page"): reads as prose, a dotted underline marks it; click to peek. */

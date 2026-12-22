@@ -421,7 +421,7 @@
 <style>
 	.graph { display: flex; flex-direction: column; height: 100%; }
 	.controls { flex: none; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
-	.search { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); }
+	.search { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 1px solid var(--field-border); border-radius: var(--radius); }
 	.search input { border: 0; outline: 0; background: none; width: 150px; }
 	.group { display: flex; align-items: center; gap: 10px; }
 	.tog { display: flex; align-items: center; gap: 5px; color: var(--text-2); cursor: pointer; }

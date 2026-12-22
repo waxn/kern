@@ -544,7 +544,7 @@
   .list li { display: flex; align-items: center; gap: 10px; }
   .list li > :first-child { flex: 1; }
   .input.plain { border-color: transparent; background: none; padding-left: 0; }
-  .input.plain:focus { border-color: var(--border-strong); background: var(--bg); padding-left: 8px; }
+  .input.plain:focus { border-color: var(--accent); background: var(--bg); padding-left: 8px; }
   .rules summary { cursor: pointer; display: grid; gap: 2px; }
   .rules table { width: 100%; border-collapse: collapse; margin: 8px 0; }
   .rules td { padding: 6px 0; border-top: 1px solid var(--border); vertical-align: top; }

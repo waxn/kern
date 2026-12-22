@@ -59,7 +59,7 @@
 	.ph { font-size: 34px; opacity: 0.85; }
 	.body { padding: 7px 9px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 	.title { display: flex; align-items: center; gap: 6px; font-weight: 550; min-width: 0; }
-	.title input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-weight: 550; padding: 0; }
+	.title input { flex: 1; min-width: 0; border: 0; background: none; font-weight: 550; padding: 0; }
 	.vals { display: flex; flex-wrap: wrap; gap: 4px; }
 	.v { display: inline-flex; gap: 3px; min-width: 0; max-width: 100%; }
 </style>

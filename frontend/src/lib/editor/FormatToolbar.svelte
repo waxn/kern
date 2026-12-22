@@ -253,7 +253,7 @@
 	.txt { padding: 0 8px; font-size: 12.5px; }
 	.note { display: flex; align-items: center; gap: 5px; }
 	.noteform { display: flex; flex-direction: column; gap: 4px; width: 300px; padding: 2px; }
-	.noteform textarea { width: 100%; resize: vertical; border: 0; outline: 0; background: var(--bg); border-radius: 4px; padding: 6px 8px; font: inherit; font-size: 13px; }
+	.noteform textarea { width: 100%; resize: vertical; border: 0; background: var(--bg); border-radius: 4px; padding: 6px 8px; font: inherit; font-size: 13px; }
 	.noteacts { display: flex; align-items: center; justify-content: space-between; font-size: 11px; }
 	.sep { width: 1px; height: 18px; margin: 0 3px; background: var(--border); }
 	form { display: flex; align-items: center; }
@@ -266,7 +266,7 @@
 	.pi { flex: none; width: 16px; display: grid; place-items: center; font-size: 13px; }
 	.pt { flex: none; max-width: 60%; font-size: 13px; color: var(--text); }
 	.pp { flex: 1; min-width: 0; font-size: 11.5px; text-align: right; }
-	input { width: 240px; height: 28px; padding: 0 8px; border: 0; outline: 0; background: none; }
+	input { width: 240px; height: 28px; padding: 0 8px; border: 0; background: none; }
 	.swatch { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; font-weight: 700; font-size: 13px; color: var(--sw); }
 	.swatch.bg { background: color-mix(in srgb, var(--sw) 45%, transparent); }
 </style>

@@ -471,7 +471,7 @@
 	.topbar { flex: none; display: flex; align-items: center; gap: 6px; height: 60px; padding: 0 14px 0 10px; }
 	.topbar :global(.corner) { flex: none; margin-right: 2px; }
 	.brand { display: flex; align-items: center; gap: 9px; width: 206px; flex: none; padding-left: 8px; font-size: 19px; font-weight: 550; letter-spacing: -0.01em; color: var(--text); }
-	.searchpill { flex: 0 1 720px; min-width: 0; display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 8px 0 18px; border-radius: var(--r-sm); background: var(--pane-sunken); color: var(--text-2); border: 1px solid transparent; cursor: text; transition: background 0.12s, box-shadow 0.12s; }
+	.searchpill { flex: 0 1 720px; min-width: 0; display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 8px 0 18px; border-radius: var(--r-sm); background: var(--pane-sunken); color: var(--text-2); border: 1px solid var(--field-border); cursor: text; transition: background 0.12s, box-shadow 0.12s; }
 	.searchpill:focus-within { background: var(--pane); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow); }
 	.searchpill input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 15px; color: var(--text); }
 	.searchpill input::placeholder { color: var(--text-2); }
@@ -485,11 +485,11 @@
 
 	.body { flex: 1; min-height: 0; display: flex; }
 	.rail { flex: none; width: 236px; display: flex; flex-direction: column; gap: 2px; padding: 4px 12px 12px 10px; overflow-y: auto; }
-	.new { align-self: flex-start; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 24px 0 18px; margin: 2px 0 14px; border-radius: var(--r-sm); background: var(--pane); color: var(--text); font-size: 14.5px; font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), 0 1px 3px 1px rgba(0, 0, 0, 0.08); transition: box-shadow 0.15s, background 0.15s; }
-	.new:hover { background: color-mix(in srgb, var(--accent) 7%, var(--pane)); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 4px 8px 3px rgba(0, 0, 0, 0.1); }
+	.new { align-self: flex-start; display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 20px 0 14px; margin: 2px 0 14px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--pane); color: var(--text); font-size: 14.5px; font-weight: 550; transition: border-color 0.15s, background 0.15s; }
+	.new:hover { background: var(--surface-2); border-color: var(--field-border); }
 	.nav { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 16px; border-radius: var(--r-sm); color: var(--text-2); font-size: 14px; text-align: left; }
 	.nav:hover { background: var(--hover); color: var(--text); }
-	.nav.on { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); font-weight: 600; }
+	.nav.on { background: var(--active); color: var(--text); font-weight: 600; box-shadow: inset var(--level-w) 0 0 var(--level); }
 	.usage { margin: 14px 16px 0; font-size: 12.5px; line-height: 1.5; color: var(--text-3); }
 
 	.panel { flex: 1; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; margin: 0 14px 14px 0; border-radius: var(--pane-radius); background: var(--pane); border: 1px solid var(--pane-border); overflow: hidden; }

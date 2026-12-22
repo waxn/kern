@@ -62,7 +62,8 @@
 
 <style>
   .mail { margin-top: 22px; }
-  .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .head { display: flex; align-items: center; gap: 12px; }
+  .head .section-title { flex: 1; min-width: 0; }
   .more { font-size: 12.5px; color: var(--text-3); text-decoration: none; }
   .list { border-top: 1px solid var(--border); }
   .row { display: grid; grid-template-columns: 22px minmax(0, 0.8fr) minmax(0, 1.6fr) auto; align-items: center; gap: 8px; height: 34px; padding: 0 12px; text-decoration: none; border-bottom: 1px solid var(--border); color: var(--text); border-radius: var(--r-sm); }

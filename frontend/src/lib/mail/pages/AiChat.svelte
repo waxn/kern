@@ -423,13 +423,13 @@
 
   .composer-wrap { flex: none; padding: 8px 24px 14px; }
   .error { max-width: 760px; margin: 0 auto 8px; font-size: 13px; color: var(--danger); }
-  .composer { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 6px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--surface);
+  .composer { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 6px 14px; border: 1px solid var(--field-border); border-radius: var(--r-lg); background: var(--surface);
     transition: border-color .15s var(--ease), box-shadow .15s var(--ease); }
-  .composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
+  .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   textarea { flex: 1; resize: none; border: 0; outline: none; background: none; color: var(--text); font: inherit; line-height: 1.5; padding: 4px 0; max-height: 220px; }
   .comp-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .hint { font-size: 12px; }
-  .pick { font: inherit; font-size: 12px; color: var(--text-2); background: var(--surface); border: 1px solid var(--border);
+  .pick { font: inherit; font-size: 12px; color: var(--text-2); background: var(--surface); border: 1px solid var(--field-border);
           border-radius: var(--r-sm); padding: 2px 6px; max-width: 60%; min-width: 0; text-overflow: ellipsis; cursor: pointer; }
   .pick:hover { background: var(--hover); }
   .grow { flex: 1; }

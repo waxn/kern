@@ -534,7 +534,9 @@
 	.settings { max-width: 1040px; }
 	/* The line is a shadow, not a border, so the active underline covers it without poking out of the strip
 	   (which scrolls sideways and would clip it). */
-	.tabs { display: flex; position: sticky; top: 0; z-index: 3; gap: 2px; margin: 8px 0 16px; padding-top: 4px; background: var(--bg); box-shadow: inset 0 -1px 0 var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+	.tabs { display: flex; position: sticky; top: 0; z-index: 3; gap: 2px; margin: 8px 0 16px; padding: 4px 28px 0 0; background: var(--bg); box-shadow: inset 0 -1px 0 var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+		/* More sections than fit: the strip scrolls, and its right edge fades to say so. */
+		mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 	.tabs button { padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; white-space: nowrap; }
 	.tabs button:hover { color: var(--text-2); }
 	.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
@@ -560,7 +562,7 @@
 	.accents { display: flex; align-items: center; gap: 7px; }
 	.sw { width: 20px; height: 20px; border-radius: 50%; }
 	.sw.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--text-2); }
-	input[type='color'] { width: 22px; height: 22px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: none; overflow: hidden; cursor: pointer; }
+	input[type='color'] { width: 22px; height: 22px; padding: 0; border: 1px solid var(--field-border); border-radius: 50%; background: none; overflow: hidden; cursor: pointer; }
 	input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
 	input[type='color']::-webkit-color-swatch { border: 0; border-radius: 50%; }
 	input[type='color']::-moz-color-swatch { border: 0; border-radius: 50%; }

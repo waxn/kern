@@ -46,7 +46,7 @@
 	.row:hover { background: var(--hover); }
 	.ico { flex: none; width: 20px; display: grid; place-items: center; color: var(--text-2); }
 	.title { flex: 0 1 auto; min-width: 80px; font-weight: 500; }
-	.ti { flex: 1; border: 0; outline: 0; background: none; font-weight: 500; }
+	.ti { flex: 1; border: 0; background: none; font-weight: 500; }
 	.vals { margin-left: auto; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow: hidden; justify-content: flex-end; min-width: 0; }
 	.new { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; color: var(--text-3); }
 	.new:hover { background: var(--hover); color: var(--text-2); }

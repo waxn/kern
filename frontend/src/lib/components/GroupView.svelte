@@ -237,12 +237,12 @@
 	.card.blank b { display: block; color: var(--text); margin-bottom: 2px; }
 	.card.blank p { margin: 0 0 12px; line-height: 1.5; }
 	.row { display: flex; gap: 6px; flex-wrap: wrap; }
-	.ch { display: flex; align-items: center; justify-content: space-between; margin: 0 -4px 6px 0; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+	.ch { display: flex; align-items: center; justify-content: space-between; margin: 0 -4px 6px 0; font-size: 12.5px; font-weight: 650; color: var(--text-3); }
 	.ch .icon-btn { width: 22px; height: 22px; }
 	.pad { margin: 4px 0; font-size: 13px; line-height: 1.5; }
 	.hint { text-align: left; }
 	.hint:hover { color: var(--text-2); }
-	.quick { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; margin-bottom: 8px; border-radius: var(--r-sm); background: var(--hover); }
+	.quick { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; margin-bottom: 8px; border-radius: var(--r-sm); background: var(--hover); border: 1px solid var(--field-border); }
 	.bare { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 13px; }
 	.agenda { display: flex; flex-direction: column; }
 	.day { margin: 8px 0 2px; font-size: 12px; font-weight: 600; color: var(--text-2); }

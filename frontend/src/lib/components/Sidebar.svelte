@@ -137,13 +137,13 @@
 			<House size={15} strokeWidth={1.75} /><span>Home</span>
 		</a>
 		<a class="nav" class:active={path === '/tasks'} aria-current={path === '/tasks' ? 'page' : undefined} href="/tasks" onclick={(e) => nav(e, '/tasks')}>
-			<CircleCheck size={15} strokeWidth={1.75} /><span>Tasks</span>{#if counts.today}<em class="badge due" aria-label="{counts.today} due today">{counts.today}</em>{/if}
+			<CircleCheck size={15} strokeWidth={1.75} /><span>Tasks</span>{#if counts.today}<em class="badge due"><span aria-hidden="true">{counts.today}</span><span class="sr-only">, {counts.today} due today</span></em>{/if}
 		</a>
 		<a class="nav" class:active={path === '/calendar'} aria-current={path === '/calendar' ? 'page' : undefined} href="/calendar" onclick={(e) => nav(e, '/calendar')}>
 			<Calendar size={15} strokeWidth={1.75} /><span>Calendar</span>
 		</a>
 		<a class="nav" class:active={path === '/cards' || path === '/review'} aria-current={path === '/cards' || path === '/review' ? 'page' : undefined} href="/cards" onclick={(e) => nav(e, '/cards')}>
-			<Layers size={15} strokeWidth={1.75} /><span>Flashcards</span>{#if counts.due}<em class="badge due" aria-label="{counts.due} cards due">{counts.due}</em>{/if}
+			<Layers size={15} strokeWidth={1.75} /><span>Flashcards</span>{#if counts.due}<em class="badge due"><span aria-hidden="true">{counts.due}</span><span class="sr-only">, {counts.due} cards due</span></em>{/if}
 		</a>
 		<a class="nav intel" class:active={path === '/intelligence'} aria-current={path === '/intelligence' ? 'page' : undefined} href="/intelligence" onclick={(e) => nav(e, '/intelligence')}>
 			<Sparkle size={15} /><span>Intelligence</span>
@@ -216,7 +216,7 @@
 				{#each links as l (l.href)}
 					{@const on = path === l.href || (l.href === '/tags' && path.startsWith('/tag/')) || (l.href === '/git' && path.startsWith('/git/')) || (l.href === '/apps' && path.startsWith('/apps/'))}
 					<a class="nav sm" class:active={on} aria-current={on ? 'page' : undefined} title={l.label} href={l.href} onclick={(e) => nav(e, l.href)}>
-						<l.icon size={14} strokeWidth={1.75} /><span class="truncate">{l.label}</span>{#if l.href === '/web' && counts.web}<em class="badge" aria-label="{counts.web} watched bookmarks changed">{counts.web}</em>{/if}
+						<l.icon size={14} strokeWidth={1.75} /><span class="truncate">{l.label}</span>{#if l.href === '/web' && counts.web}<em class="badge"><span aria-hidden="true">{counts.web}</span><span class="sr-only">, {counts.web} watched bookmarks changed</span></em>{/if}
 					</a>
 				{/each}
 			</div>
@@ -287,7 +287,7 @@
 	/* On a short window the page tree needs the height: the index folds to one row of icons. Each keeps its
 	   name for screen readers and as a tooltip. */
 	@media (max-height: 820px) {
-		.grid { grid-template-columns: repeat(auto-fill, minmax(26px, 1fr)); gap: 2px; }
+		.grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1px; }
 		.nav.sm { justify-content: center; padding: 0; height: 28px; }
 		.nav.sm span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 		.nav.sm .badge { position: absolute; top: 1px; right: 1px; font-size: 9.5px; }

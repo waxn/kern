@@ -153,7 +153,8 @@
 </div>
 
 <style>
-	.home { max-width: 980px; }
+	/* Clear of the open-tab mark in the corner: the dateline starts on the same beat as other pages' headings. */
+	.page.home { max-width: 980px; padding-top: 56px; }
 	.hello { display: flex; align-items: flex-end; gap: 20px; margin-bottom: 18px; }
 	.greet { flex: 1; min-width: 0; }
 	.dateline { margin: 0 0 4px; font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); }
@@ -169,6 +170,8 @@
 	.find:hover { border-color: var(--accent); color: var(--text-2); }
 	.find span { flex: 1; }
 	.find kbd { border: 0; background: none; }
+	/* A shortcut hint means nothing on a touch screen. */
+	@media (hover: none) and (pointer: coarse) { .find kbd { display: none; } }
 	.new { height: 42px; padding: 0 18px; font-size: 14px; }
 	/* A notice: square on the side of the level line, which marks it. */
 	.news { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 4px; padding: 12px 14px 12px 16px; border-radius: 0 var(--r-sm) var(--r-sm) 0; background: var(--surface); border: 1px solid var(--border); box-shadow: inset var(--level-w) 0 0 var(--level); }

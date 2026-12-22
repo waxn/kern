@@ -205,7 +205,7 @@
 	.hint { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--text-3); }
 	.hint.err { color: var(--danger); }
 	.hint code { font: 11.5px var(--font-mono); color: var(--text-2); }
-	.search { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; margin-bottom: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); }
+	.search { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; margin-bottom: 10px; border: 1px solid var(--field-border); border-radius: var(--radius); }
 	.search input { flex: 1; border: 0; outline: 0; background: none; }
 	.list { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
 	.repo { display: flex; gap: 16px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--border); cursor: pointer; transition: background 0.1s; }
