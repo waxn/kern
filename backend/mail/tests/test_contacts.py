@@ -488,3 +488,15 @@ def test_upgrading_forgets_old_no_icon_marks_so_senders_are_looked_up_again():
     editor.connection = connection
     mig.forget_misses(django_apps, editor)
     assert sorted(ContactPhoto.objects.values_list("address", flat=True)) == ["@acme.test", "pat@acme.test"]
+
+
+def test_inbox_rows_mark_senders_that_may_show_their_logo(loaded, server, engine, api):
+    """The list shows a company's logo (BIMI) next to a thread only when that sender's latest message there
+    passed DMARC for its own domain, like the open message does; a spoof from the same company gets none."""
+    server.deliver("INBOX", signed(1, "reply@rs.email.acme.test"))
+    server.deliver("INBOX", signed(2, "spoof@acme.test", result="fail"))
+    engine.sync_all()
+    rows = [t for v in ("inbox", "junk") for t in api.get(f"/api/mail/threads?view={v}").json()["threads"]]
+    marked = {p["addr"]: p.get("brand", False) for t in rows for p in t["participants"] if not p.get("to")}
+    assert marked["reply@rs.email.acme.test"] is True
+    assert marked["spoof@acme.test"] is False

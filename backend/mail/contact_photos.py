@@ -322,7 +322,9 @@ def _due():
             .filter(Q(sent_count__gt=0) | Q(saved=True) | Q(received_count__gt=0, address__in=junk_free))
             .exclude(address__in=fresh).exclude(address__in=list(my_addresses()))
             .annotate(is_wanted=Exists(wanted.filter(address=OuterRef("address"))))
-            .order_by("-is_wanted", "-starred", "automated", "-sent_count", F("last_seen").desc(nulls_last=True), "id"))
+            # Who you'd see first: opened just now, starred, then by their latest mail, so the top of the
+            # inbox fills in first (company mail too: it's where a company's icon helps most).
+            .order_by("-is_wanted", "-starred", F("last_seen").desc(nulls_last=True), "-sent_count", "id"))
 
 
 def want(addr: str) -> None:

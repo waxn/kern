@@ -49,10 +49,14 @@ def followup_json(f) -> dict:
 
 def thread_json(t: Thread, folders: dict[int, list[int]] | None = None, snoozes: dict | None = None,
                 fups: dict | None = None, muted: set | None = None, pkgs: dict | None = None,
-                me: set | None = None, codes: dict | None = None) -> dict:
+                me: set | None = None, codes: dict | None = None, logos: dict | None = None) -> dict:
     from ..names import participants_label
 
     s = (snoozes or {}).get(t.id)
+    # A sender whose latest message here may show their company's logo (brand.shows_logo: DMARC passed
+    # for that exact domain, not suspicious, not junk) is marked "brand", so the list can show it too.
+    marked = (logos or {}).get(t.id, set())
+    people = [{**p, "brand": True} if (p.get("addr") or "").lower() in marked else p for p in (t.participants or [])]
     f = (fups or {}).get(t.id)
     return {
         "id": t.id,
@@ -64,7 +68,7 @@ def thread_json(t: Thread, folders: dict[int, list[int]] | None = None, snoozes:
         "unread": t.unread_count,
         "starred": t.starred,
         "hasAttachments": t.has_attachments,
-        "participants": t.participants,
+        "participants": people,
         "risk": t.risk_level,
         "labels": t.label_ids,
         "folders": (folders or {}).get(t.id, []),
@@ -481,6 +485,20 @@ def _view_total(view: str, q: str, unread_only: bool, tab: str | None = None) ->
     return qs.count()
 
 
+def _logos(ids: list[int]) -> dict[int, set[str]]:
+    """Per thread, the senders whose latest message in it may show their company's logo."""
+    latest: dict[tuple[int, str], Message] = {}
+    rows = (Message.objects.filter(thread_id__in=ids).select_related("folder")
+            .only("thread_id", "from_addr", "auth_results", "risk_level", "folder__role", "sort_date").order_by("sort_date"))
+    for m in rows:
+        latest[(m.thread_id, (m.from_addr or "").lower())] = m
+    out: dict[int, set[str]] = {}
+    for (tid, addr), m in latest.items():
+        if brand.shows_logo(m):
+            out.setdefault(tid, set()).add(addr)
+    return out
+
+
 def _threads_json(page: list[Thread], q: str = "") -> list[dict]:
     folders_by_thread: dict[int, list[int]] = {}
     for tid, fid in ThreadFolder.objects.filter(thread_id__in=[t.id for t in page]).values_list("thread_id", "folder_id"):
@@ -492,7 +510,8 @@ def _threads_json(page: list[Thread], q: str = "") -> list[dict]:
     pkgs = _package_chips(ids)
     codes = _fresh_codes(ids)
     me = my_addresses()
-    out = [thread_json(t, folders_by_thread, snoozes, fups, muted, pkgs, me, codes) for t in page]
+    logos = _logos(ids)
+    out = [thread_json(t, folders_by_thread, snoozes, fups, muted, pkgs, me, codes, logos) for t in page]
     if q:
         found = search.hits(q, ids)
         for t in out:

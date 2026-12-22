@@ -446,7 +446,7 @@
               aria-label={`${t.unread ? 'Unread: ' : ''}${t.subject || '(no subject)'}, from ${participantsLabel(t.participants, info.address)}, ${shortDate(t.lastDate)}${t.risk === 'high' ? ', high phishing risk' : ''}${t.starred ? ', starred' : ''}`}
               onclick={() => open(t)}></button>
       <span class="pick">
-        <Avatar addr={person.addr} name={person.name} size={34} />
+        <Avatar addr={person.addr} name={person.name} size={34} brand={!!person.brand} />
         <input type="checkbox" class="sel" checked={list.selected.has(t.id)} onclick={(e) => toggle(t, e)} aria-label="Select" />
       </span>
       <div class="content">
