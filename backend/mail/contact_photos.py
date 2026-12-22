@@ -228,7 +228,11 @@ def _may_visit(c: Correspondent) -> bool:
     return mail.exclude(folder__role__in=NOT_FROM).exists()
 
 
-def site_shared(addresses=None) -> dict[str, str]:
+SHARED_VERSIONS = 1_000_000  # a company icon's versions, apart from an address's own (1, 2, …): its URL changes when
+                             # the address later gets a picture of its own. Numbers: the Android app reads ints.
+
+
+def site_shared(addresses=None) -> dict[str, int]:
     """address -> version of its company's website icon (``~<domain>``), for addresses with no picture
     of their own: one lookup per company covers every address at it. Not for senders with mail in Junk
     or marked suspicious (unless you wrote to them), nor where the company has its own logo (BIMI)."""
@@ -253,7 +257,7 @@ def site_shared(addresses=None) -> dict[str, str]:
         dom = brand.domain_of(addr)
         if dom and brand.key(dom) in logos:
             continue
-        out[addr] = f"d{v}"  # its own namespace: an address's own picture later gets a fresh URL
+        out[addr] = SHARED_VERSIONS + v
     return out
 
 

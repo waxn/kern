@@ -9,7 +9,7 @@ import { safeNext } from './session.svelte.ts';
 export type Mode = 'notes' | 'mail';
 
 /** Pages shared by both modes. */
-const SHARED = ['/', '/settings', '/intelligence'];
+const SHARED = ['/', '/home', '/settings', '/intelligence'];
 
 export function isShared(path: string): boolean {
 	return SHARED.includes(path);

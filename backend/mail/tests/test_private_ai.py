@@ -908,8 +908,8 @@ def test_presets_and_routers_have_no_price_ahead_of_time():
 
 
 def test_the_model_knows_the_time_and_reads_general_rules(loaded, on, reachable, engine, server, api, monkeypatch):
-    """Rules about time ("codes older than an hour are junk") need the clock, and name no sender."""
-    api.post("/api/private-ai", {"guidance": "Login codes older than an hour are junk.\n"
+    """Rules about time ("sales that already ended are junk") need the clock, and name no sender."""
+    api.post("/api/private-ai", {"guidance": "Sales that have already ended are junk.\n"
                                              "Mail from deals@shop.test is junk."})
     seen = []
     monkeypatch.setattr(private_ai, "complete", lambda s, p, **k: seen.append((s, p)) or "VERDICT: inbox\nREASON: Fine.")
@@ -921,7 +921,7 @@ def test_the_model_knows_the_time_and_reads_general_rules(loaded, on, reachable,
     head = prompt.split("<email-")[0]                       # the trusted part, before the email itself
     assert re.search(r"It is now \w+day \d{4}-\d\d-\d\d \d\d:\d\d \(", head)
     assert re.search(r"The email arrived \w+day .* \((just now|\d+ \w+ ago)\)", head)
-    assert "Login codes older than an hour are junk." in head
+    assert "Sales that have already ended are junk." in head
     assert "deals@shop.test" not in prompt                  # a rule about someone else stays out
 
 

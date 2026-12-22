@@ -196,7 +196,20 @@ def contact_impersonation(x: RiskInput):
         return None
     addrs = x.contact_names.get(name)
     if addrs and x.from_addr not in addrs:
+        # A company writes from many addresses under one name (orders@, noreply@eu.mail.…): another address
+        # at the same registrable domain is them when the mail passed DMARC for its own domain.
+        if _dmarc_aligned(x) and any(org_domain(a.rpartition("@")[2]) == x.from_org for a in addrs):
+            return None
         return f"\"{x.from_name}\" is a contact of yours, but they've never written from {x.from_addr}."
+
+
+def _dmarc_aligned(x: RiskInput) -> bool:
+    """The receiving server (trusted) says the mail passed DMARC for the From address's own domain."""
+    a = x.auth or {}
+    if not a.get("trusted") or a.get("dmarc") != "pass":
+        return False
+    header_from = (a.get("dmarc_from") or "").lower().rstrip(".")
+    return not header_from or header_from == x.from_domain
 
 
 @rule("Display name contains a different address")

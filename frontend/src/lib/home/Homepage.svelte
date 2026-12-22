@@ -14,7 +14,7 @@
 	import AppSwitcher from '#lib/components/AppSwitcher.svelte';
 	import PartMark from '#lib/components/PartMark.svelte';
 	import { logout, session } from '#lib/state/session.svelte.ts';
-	import { addresses } from '#lib/state/surface.ts';
+	import { addresses, surface } from '#lib/state/surface.ts';
 	import { describe } from './weather.ts';
 	import { crumbs, host, hueOf, until } from './present.ts';
 
@@ -31,7 +31,11 @@
 	type Parcel = { id: number; carrierName: string; statusLabel: string; expectedText: string; threadId: number | null; hidden: boolean };
 	type MailDay = { connected: boolean; needs?: string; unread?: number; latest?: { threadId: number; from: string; subject: string; date: string }[]; packages?: Parcel[]; scheduledToday?: number };
 
+	// Its own start page on the home address; /home on Kern's own address (one address, apps apart).
 	const a = addresses();
+	const root = surface() === 'home' ? '/' : '/home';
+	const notesAt = a.notes ?? '';
+	const mailAt = a.mail ?? '';
 	const name = $derived(session.site?.site_name || 'Kern');
 	const user = $derived(session.user);
 
@@ -84,11 +88,11 @@
 		e.preventDefault();
 		const v = input.trim();
 		searchEl?.blur();
-		if (!v) return goto('/');
+		if (!v) return goto(root);
 		goto(href(v));
 	}
 	function href(query: string, cat = category) {
-		return `/?q=${encodeURIComponent(query)}${cat !== 'general' ? `&c=${cat}` : ''}`;
+		return `${root}?q=${encodeURIComponent(query)}${cat !== 'general' ? `&c=${cat}` : ''}`;
 	}
 	async function move(by: number) {
 		const n = found?.results.length ?? 0;
@@ -198,7 +202,7 @@
 		{#if me}
 			<div class="menu" role="menu">
 				<div class="who"><span class="avatar big" aria-hidden="true">{initial}</span><b class="truncate">{user?.username}</b></div>
-				<a role="menuitem" href={a.notes + '/settings'}><Settings size={16} />Settings</a>
+				<a role="menuitem" href={notesAt + '/settings'}><Settings size={16} />Settings</a>
 				<button role="menuitem" onclick={() => logout()}><LogOut size={16} />Sign out everywhere</button>
 			</div>
 		{/if}
@@ -216,7 +220,7 @@
 <div class="home" class:results={!!q}>
 	{#if q}
 		<header class="rbar">
-			<a class="mark" href="/" title="{name} home"><PartMark part="search" size={34} /></a>
+			<a class="mark" href={root} title="{name} home"><PartMark part="search" size={34} /></a>
 			<div class="rsearch">{@render searchBox(false)}</div>
 			<span class="grow"></span>
 			<AppSwitcher />
@@ -290,9 +294,9 @@
 
 			<div class="day">
 				<section class="card agenda" aria-labelledby="h-today">
-					<div class="head"><h2 id="h-today"><PartMark part="calendar" size={24} />Today</h2><a class="link" href={a.notes + '/calendar'}>Calendar<ChevronRight size={14} /></a></div>
+					<div class="head"><h2 id="h-today"><PartMark part="calendar" size={24} />Today</h2><a class="link" href={notesAt + '/calendar'}>Calendar<ChevronRight size={14} /></a></div>
 					{#if today}
-						{#if allDay.length}<div class="allday">{#each allDay as e (e.id + e.occurrence_start)}<a href={a.notes + '/calendar'} class="truncate">{e.title}</a>{/each}</div>{/if}
+						{#if allDay.length}<div class="allday">{#each allDay as e (e.id + e.occurrence_start)}<a href={notesAt + '/calendar'} class="truncate">{e.title}</a>{/each}</div>{/if}
 						{#if timed.length}
 							<ol class="timeline">
 								{#each timed as e (e.id + e.occurrence_start)}
@@ -300,17 +304,17 @@
 									{@const isNext = e.occurrence_start === nextAt}
 									<li class:past={!isNext && at.getTime() < now.getTime()} class:next={isNext}>
 										<span class="t">{at.getTime() < startOfDay ? 'Ongoing' : time(e.occurrence_start)}</span>
-										<a class="ev" href={a.notes + '/calendar'}><span class="truncate">{e.title}</span>{#if e.location}<small class="truncate">{e.location}</small>{/if}</a>
+										<a class="ev" href={notesAt + '/calendar'}><span class="truncate">{e.title}</span>{#if e.location}<small class="truncate">{e.location}</small>{/if}</a>
 										{#if isNext && until(at, now)}<span class="soon">{until(at, now)}</span>{/if}
 									</li>
 								{/each}
 							</ol>
 						{/if}
 						{#if today.tasks.length}
-							<div class="subhead"><span>Tasks · {today.tasks.length}</span><a class="link" href={a.notes + '/tasks'}>All tasks</a></div>
+							<div class="subhead"><span>Tasks · {today.tasks.length}</span><a class="link" href={notesAt + '/tasks'}>All tasks</a></div>
 							{#each today.tasks as t (t.id)}
 								<div class="task"><button class="check" title="Mark done" aria-label="Mark {t.title} done" onclick={() => tickTask(t)}><Check size={12} strokeWidth={3} /></button>
-									<a class="truncate" href={a.notes + '/tasks'}>{t.title}</a>{#if t.due && t.due < isoDay}<span class="late">Overdue</span>{/if}</div>
+									<a class="truncate" href={notesAt + '/tasks'}>{t.title}</a>{#if t.due && t.due < isoDay}<span class="late">Overdue</span>{/if}</div>
 							{/each}
 						{/if}
 						{#if !today.tasks.length && !today.events.length}<p class="note">Nothing planned today.</p>{/if}
@@ -345,27 +349,27 @@
 
 				{#if session.site?.allow_mail !== false}
 					<section class="card mail" aria-labelledby="h-mail">
-						<div class="head"><h2 id="h-mail"><PartMark part="mail" size={24} />Mail</h2><a class="link" href={a.mail + '/mail/inbox'}>Inbox<ChevronRight size={14} /></a></div>
+						<div class="head"><h2 id="h-mail"><PartMark part="mail" size={24} />Mail</h2><a class="link" href={mailAt + '/mail/inbox'}>Inbox<ChevronRight size={14} /></a></div>
 						{#if mail?.connected}
 							<div class="count"><b>{mail.unread ?? 0}</b><span>unread</span></div>
 							{#each threads as m (m.threadId)}
-								<a class="msg" href="{a.mail}/mail/inbox/t/{m.threadId}"><span class="from truncate">{m.from}</span><span class="subj truncate">{m.subject || '(no subject)'}</span></a>
+								<a class="msg" href="{mailAt}/mail/inbox/t/{m.threadId}"><span class="from truncate">{m.from}</span><span class="subj truncate">{m.subject || '(no subject)'}</span></a>
 							{:else}
 								<p class="note">You're all caught up.</p>
 							{/each}
 							{#if parcels.length}
 								<div class="subhead"><span>Packages</span></div>
 								{#each parcels as p (p.id)}
-									<a class="parcel" href={p.threadId ? `${a.mail}/mail/inbox/t/${p.threadId}` : a.mail + '/mail/inbox'}><Package size={16} strokeWidth={1.75} /><span class="truncate"><b>{p.carrierName}</b> · {p.statusLabel}</span>{#if p.expectedText}<small>{p.expectedText}</small>{/if}</a>
+									<a class="parcel" href={p.threadId ? `${mailAt}/mail/inbox/t/${p.threadId}` : mailAt + '/mail/inbox'}><Package size={16} strokeWidth={1.75} /><span class="truncate"><b>{p.carrierName}</b> · {p.statusLabel}</span>{#if p.expectedText}<small>{p.expectedText}</small>{/if}</a>
 								{/each}
 							{/if}
 							{#if mail.scheduledToday}<p class="note">{mail.scheduledToday} scheduled to send today.</p>{/if}
 						{:else if mail?.needs === '2fa'}
-							<p class="note">Mail needs two-factor sign-in. Turn it on in <a href={a.notes + '/settings?s=account'}>Settings → Account</a>.</p>
+							<p class="note">Mail needs two-factor sign-in. Turn it on in <a href={notesAt + '/settings?s=account'}>Settings → Account</a>.</p>
 						{:else if mail?.needs === '2fa_session'}
 							<p class="note">Sign out and in again with your authenticator code to see mail here.</p>
 						{:else if mail}
-							<p class="note">No mailbox connected yet. <a href={a.mail + '/settings?s=mail'}>Connect one</a>.</p>
+							<p class="note">No mailbox connected yet. <a href={mailAt + '/settings?s=mail'}>Connect one</a>.</p>
 						{:else}
 							<div class="skel" aria-hidden="true"><i></i><i></i></div>
 						{/if}

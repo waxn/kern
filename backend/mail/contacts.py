@@ -116,7 +116,7 @@ def suggest(q: str, limit: int = 12) -> list:
     return list(_scored(qs).order_by("-starred", "automated", "-score", F("last_seen").desc(nulls_last=True), "address")[:limit])
 
 
-def photo_versions(addresses=None) -> dict[str, int | str]:
+def photo_versions(addresses=None) -> dict[str, int]:
     """address -> picture version: each address's own picture, else its company's website icon."""
     from .contact_photos import site_shared
 

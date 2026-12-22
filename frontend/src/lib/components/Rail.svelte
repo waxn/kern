@@ -13,7 +13,7 @@
 	import { partOf } from '#lib/state/parts.ts';
 	import { prefs } from '#lib/state/prefs.svelte.ts';
 	import { safeNext, session } from '#lib/state/session.svelte.ts';
-	import { addresses, link, separate, surface } from '#lib/state/surface.ts';
+	import { addresses, link, searchHref, separate, surface } from '#lib/state/surface.ts';
 	import { open } from '#lib/state/tabs.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
 
@@ -59,7 +59,7 @@
 			{ key: 'git', label: 'Git', href: link('/git'), icon: GitBranch, tool: true },
 			!!site?.apps && { key: 'apps', label: 'Apps', href: link('/apps'), icon: AppWindow, tool: true },
 			{ key: 'web', label: 'Web', href: link('/web'), icon: Globe, tool: true, badge: surface() === 'mail' ? 0 : counts.web, badgeLabel: 'watched bookmarks changed' },
-			separate() && { key: 'search', label: 'Search', href: (addresses().home ?? '') + '/', icon: Search }
+			!!searchHref() && { key: 'search', label: 'Search', href: searchHref()!, icon: Search }
 		];
 		return all.filter((p): p is Item => !!p);
 	});

@@ -4,7 +4,7 @@
 // so this works on one address as well as on four (surface.ts decides which address serves a path).
 import { safeNext, session } from './session.svelte.ts';
 import { prefs } from './prefs.svelte.ts';
-import { addresses, link, separate, surface } from './surface.ts';
+import { addresses, link, searchHref, separate, surface } from './surface.ts';
 
 export type PartKey = 'search' | 'notes' | 'mail' | 'files' | 'calendar' | 'apps';
 
@@ -20,6 +20,7 @@ export const PART_LABEL: Record<PartKey, string> = {
 /** Which service a page belongs to. */
 export function partOf(path: string, here = surface()): PartKey {
 	if (here === 'home') return 'search';
+	if (path === '/home' && here !== 'notes' && searchHref() === '/home') return 'search';
 	if (path === '/mail' || path.startsWith('/mail/')) return 'mail';
 	if (path === '/files') return 'files';
 	if (path === '/calendar') return 'calendar';
@@ -33,7 +34,8 @@ export type Service = { key: PartKey; label: string; href: string; hint: string 
 export function services(): Service[] {
 	const site = session.site;
 	const out: Service[] = [];
-	if (separate()) out.push({ key: 'search', label: 'Search', href: addresses().home + '/', hint: 'Web search and your day' });
+	const search = searchHref();
+	if (search) out.push({ key: 'search', label: 'Search', href: search, hint: 'Web search and your day' });
 	// Saved paths are checked like a sign-in redirect (safeNext): only a path on this site becomes a link.
 	const last = safeNext(prefs.lastNotesPath);
 	const notesPath = last && !last.startsWith('/mail') ? last : '/';

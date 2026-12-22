@@ -833,8 +833,9 @@ newsletters; social is social-network notifications (friend requests, comments, 
 orders, shipping, bills, statements, account and security notices, and automatic alerts; forums is mailing
 lists and discussion groups. Pick a tab even for junk.
 The owner's own rules, when given with the email, always beat these general categories.
-The current time and when the email arrived are given with each email (outside it, so they can be trusted).
-Use them when a rule depends on time: the time of day, the weekday, or how old the mail is."""
+The current time and when the email arrived are given with each email, outside it (by the owner's own server).
+Use them when a rule depends on the date or time: the time of day, the weekday, or a date the email mentions
+(a sale that has already ended, an event that is already over)."""
 
 TABS = ("primary", "promotions", "social", "updates", "forums")
 
@@ -955,8 +956,8 @@ def _ago(secs: float) -> str:
 
 
 def clock_line(arrived: datetime | None = None) -> str:
-    """Now in the owner's time zone, and when the email arrived (by this server's clock, not the sender's
-    Date: header, which the sender writes): for rules about the time of day, the weekday or the mail's age."""
+    """Now in the owner's time zone, and when the email arrived (when the mail server received it, never the
+    sender's Date: header, which the sender writes): for rules about the time of day, the weekday or dates."""
     from django.utils import timezone as dj_tz
 
     try:
@@ -1001,10 +1002,11 @@ def classify(message, body_text: str, *, test: bool = False, timeout: int | None
     # about other senders would only cost tokens and could pull the verdict the wrong way.
     rules = rules_text(c)
     mine = split_rules(rules, message.from_addr)[0]
-    # Mail judged before delivery has no stored time yet: it is arriving now.
+    # When the mail server received it (IMAP's INTERNALDATE), not the Date: header the sender wrote; mail
+    # judged before delivery has no stored time yet: it is arriving now.
     from django.utils import timezone as dj_tz
 
-    rules_part = clock_line(getattr(message, "sort_date", None) or dj_tz.now()) + "\n\n"
+    rules_part = clock_line(getattr(message, "internal_date", None) or dj_tz.now()) + "\n\n"
     general = general_rules(rules)
     if general:
         rules_part += ("The owner's general rules, for any email they fit (they beat the general guidance):\n"

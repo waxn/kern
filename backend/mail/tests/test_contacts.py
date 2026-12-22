@@ -415,7 +415,7 @@ def test_a_company_icon_stands_for_every_address_under_its_domain(mailbox, engin
     contact_photos.site_icon("acme.test")                     # one lookup, at the registrable domain
     assert sum("acme.test/apple" in u for u in asked) == 1 and not any("eu.us.acme.test" in u for u in asked)
     shown = contacts.photo_versions()
-    assert shown["noreply@eu.us.acme.test"] == shown["billing@acme.test"]
+    assert shown["noreply@eu.us.acme.test"] == shown["billing@acme.test"] == contact_photos.SHARED_VERSIONS + 1  # an int
     assert "security@acme.test" not in shown                  # its mail went to Junk: no borrowed face
     r = api.get(f"/api/mail/avatar?a=noreply%40eu.us.acme.test&v={shown['noreply@eu.us.acme.test']}")
     assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
@@ -435,3 +435,32 @@ def test_known_company_icons_dont_wait_for_the_pause(mailbox, engine, monkeypatc
     asked = fake_web(monkeypatch, {"acme.test/apple": ICON})
     assert contact_photos.refresh(limit=1) >= 5              # one website asked, then the rest of acme at once
     assert sum("acme.test/apple" in u for u in asked) == 1
+
+
+def test_a_company_writing_from_another_address_is_not_an_impersonation(loaded, server, engine, monkeypatch):
+    """Companies send from many addresses under one name. Having written to "Acme Support" at acme.test
+    doesn't make "Acme Support" <noreply@eu.us.acme.test> an impersonation when that mail passed DMARC for
+    its own domain; mail that failed it still is one. Only the first gets the company's icon."""
+    from django.core.management import call_command
+
+    def acme(n, sender, result):
+        ar = f"{corpus.AUTHSERV}; spf={result} smtp.mailfrom={sender.rpartition('@')[2]}; dmarc={result} header.from={sender.rpartition('@')[2]}"
+        return corpus.msg([("Authentication-Results", ar), ("From", f"Acme Support <{sender}>"), ("To", corpus.ME),
+                           ("Subject", f"Ticket {n}"), ("Message-ID", f"<imp{n}@x.test>"),
+                           ("Date", f"Mon, 16 Nov 2026 12:0{n}:00 +0000")], "Hello", auth=None)
+
+    server.deliver("Sent", corpus.msg([("From", corpus.ME), ("To", "Acme Support <help@acme.test>"), ("Subject", "Help"),
+                                       ("Message-ID", "<imp0@x.test>"), ("Date", "Mon, 16 Nov 2026 09:00:00 +0000")], "Hi"))
+    server.deliver("INBOX", acme(1, "noreply@eu.us.acme.test", "pass"))
+    server.deliver("INBOX", acme(2, "alerts@acme.test", "fail"))
+    server.deliver("INBOX", acme(3, "help@acme-support.test", "pass"))  # another domain: still an impersonation
+    engine.sync_all()
+    call_command("reprocess", stage=["risk"], verbosity=0)
+    rules = lambda a: [f.get("rule") for f in Message.objects.get(from_addr=a).risk_findings or []]  # noqa: E731
+    assert "contact_impersonation" not in rules("noreply@eu.us.acme.test")
+    assert "contact_impersonation" in rules("alerts@acme.test")
+    assert "contact_impersonation" in rules("help@acme-support.test")
+    fake_web(monkeypatch, {"acme.test/apple": ICON})
+    contact_photos.site_icon("acme.test")
+    shown = contacts.photo_versions()
+    assert "noreply@eu.us.acme.test" in shown and "alerts@acme.test" not in shown

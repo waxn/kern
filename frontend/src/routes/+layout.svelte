@@ -13,7 +13,7 @@
 	import { loadRemotePrefs, persistPrefs, prefs, resolvedTheme } from '#lib/state/prefs.svelte.ts';
 	import { fitAccent, onAccent } from '#lib/state/accent.ts';
 	import { loadSession, session } from '#lib/state/session.svelte.ts';
-	import { elsewhere, moved, surface } from '#lib/state/surface.ts';
+	import { elsewhere, moved, searchHref, surface } from '#lib/state/surface.ts';
 	import { setFaviconPart } from '#lib/state/favicon.ts';
 	import { partOf } from '#lib/state/parts.ts';
 	import Homepage from '#lib/home/Homepage.svelte';
@@ -116,6 +116,7 @@
 		if (site.needs_setup) return 'setup';
 		if (away) return 'loading';
 		if (site.user && surface() === 'home') return path === '/' ? 'home' : 'loading';
+		if (site.user && path === '/home' && searchHref() === '/home') return 'home';
 		if (site.user) return 'app';
 		if (path === '/signup') return site.signup_mode === 'closed' ? 'login' : 'signup';
 		if (path === '/login') return 'login';

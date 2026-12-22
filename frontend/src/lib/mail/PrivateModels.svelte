@@ -272,9 +272,9 @@
         </div>
       {/each}
       <div class="item col">
-        <div><b>Your sorting rules</b><span>One rule per line, e.g. “Anything from pentel.com is junk.” or “Login codes older than an hour are junk.”
+        <div><b>Your sorting rules</b><span>One rule per line, e.g. “Anything from pentel.com is junk.” or “Shop newsletters that arrive on a weekend are junk.”
           A line that names an address or domain is shown only with that sender's mail; a line that names none is shown with every email.
-          The model also knows the current time and when each email arrived, so rules can be about the time of day, the weekday or how old mail is.</span></div>
+          The model also knows the current date and time and when each email arrived, so rules can be about the time of day, the weekday, or dates in the email (“Sales that have already ended are junk.”).</span></div>
         <textarea class="input" rows="4" maxlength="6000" bind:value={guidance} placeholder="Mail from myschool.edu is always inbox." aria-label="Your own sorting rules"></textarea>
         <div class="row"><button class="btn" disabled={!!busy || guidance === (priv.guidance || '')} onclick={() => post({ guidance })}>Save rules</button></div>
         {#if priv.learned?.length}

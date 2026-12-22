@@ -80,7 +80,8 @@ describe('Kern on one address, apps on another', () => {
 		expect(link('/doc/4')).toBe('/doc/4');
 		expect(appUrl('/hens/')).toBe('https://a.example.com/hens/');
 		expect(services().find((x) => x.key === 'mail')!.href).toBe('/mail/inbox');
-		expect(services().some((x) => x.key === 'search')).toBe(false);
+		expect(services().find((x) => x.key === 'search')!.href).toBe('/home'); // the search page, here
+		expect(partOf('/home')).toBe('search');
 		expect(moved('/mail/inbox')).toBeNull();
 	});
 	it('an old notes or mail address sends the page on to Kern', async () => {

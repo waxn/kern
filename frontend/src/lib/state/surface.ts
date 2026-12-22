@@ -55,6 +55,15 @@ export function link(path: string): string {
 	return elsewhere(u.pathname, u.search, u.hash) ?? path;
 }
 
+/**
+ * Where the search home page (web search and the day) opens: the home address's start page with four
+ * addresses, /home on Kern's own address when only apps have one of their own, else nowhere.
+ */
+export function searchHref(): string | null {
+	if (separate()) return (addresses().home ?? '') + '/';
+	return addresses().home ? '/home' : null;
+}
+
 /** Where an app at ``path`` (/<slug>/…) is opened: the apps address, or this one. */
 export function appUrl(path: string): string {
 	const apps = addresses().apps;
