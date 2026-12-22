@@ -91,12 +91,20 @@
 	// Mail draws its own top bar (with this corner in it) on every mail page.
 	// Calendar and Files are services of their own (own top bar, own panel, the app switcher), like Google's:
 	// no Notes sidebar beside them on a desktop. On a phone the menu still opens it.
-	const ownApp = $derived(path === '/calendar' || path === '/files');
-	const ownHeader = $derived(path.startsWith('/doc/') || path === '/mail' || path.startsWith('/mail/') || path === '/files' || path === '/calendar');
+	// Git, Apps and Web are tools of their own too: the rail beside them, not the Notes page tree.
+	const canvasApp = $derived(path === '/calendar' || path === '/files');
+	const ownApp = $derived(canvasApp || path === '/web' || path === '/git' || path.startsWith('/git/') || path === '/apps' || path.startsWith('/apps/'));
+	const ownHeader = $derived(path === '/graph' || path.startsWith('/doc/') || path === '/mail' || path.startsWith('/mail/') || path === '/files' || path === '/calendar');
 	const showTabs = $derived(prefs.tabs.length > 1);
 	// What is to the rail's right, so its current part joins it: the sidebar's ground, also on Calendar
-	// and Files (their own canvas is that ground), or the page when the sidebar is hidden.
-	const joinGround = $derived(!ownApp && !prefs.sidebarOpen ? 'var(--bg)' : 'var(--bg-side)');
+	// and Files (their own canvas is that ground), or the page when there is no sidebar beside it.
+	const joinGround = $derived(canvasApp || (!ownApp && prefs.sidebarOpen) ? 'var(--bg-side)' : 'var(--bg)');
+
+	function skipToMain(e: MouseEvent) {
+		e.preventDefault();
+		// Focus the page itself: the next Tab goes to its first control.
+		document.getElementById('main')?.focus();
+	}
 
 	function hasTextSelection(): boolean {
 		const s = getSelection();
@@ -148,6 +156,8 @@
 
 <svelte:window onkeydown={keydown} />
 
+<!-- First stop for the keyboard: past the rail and the sidebar to the page (WCAG 2.4.1). -->
+<a class="skip" href="#main" onclick={skipToMain}>Skip to content</a>
 <div class="app" class:own-app={ownApp} class:side-closed={!prefs.sidebarOpen || ui.focusMode} class:focus={ui.focusMode} class:mobile-nav={ui.mobileNav}>
 	<!-- The rail and the sidebar of the part you are in; together the drawer on a phone. -->
 	<div class="nav" style:--join={joinGround}>
@@ -156,7 +166,7 @@
 	</div>
 	<!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
 	<div class="scrim" onclick={() => (ui.mobileNav = false)}></div>
-	<main>
+	<main id="main" tabindex="-1">
 		{#if !ui.focusMode && showTabs}<TabBar />{/if}
 		{#if ws.offline && !ui.focusMode}
 			<div class="offline" role="status"><CloudOff size={14} />You're offline. Pages you've opened before are available, and your edits are kept on this device until you reconnect.</div>
@@ -194,6 +204,9 @@
 	.own-app .side { display: none; }
 	.focus .side { display: none !important; }
 	main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+	main:focus { outline: none; }
+	.skip { position: fixed; z-index: 1000; top: 8px; left: 8px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--surface); color: var(--text); box-shadow: var(--shadow); text-decoration: none; transform: translateY(-200%); }
+	.skip:focus { transform: none; outline: 2px solid var(--accent); outline-offset: 2px; }
 	.content { flex: 1; min-height: 0; position: relative; }
 	.offline { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px; font-size: 12.5px; color: var(--text); background: color-mix(in srgb, var(--c-orange) 18%, var(--bg)); border-bottom: 1px solid var(--border); }
 	.scrim { display: none; }

@@ -299,8 +299,8 @@
 <div class="page-scroll">
 	<div class="page settings">
 		<h1>Settings</h1>
-		<nav class="tabs">
-			{#each sections as [s, label] (s)}<button class:on={section === s} onclick={() => pick(s)}>{label}</button>{/each}
+		<nav class="tabs" aria-label="Settings sections">
+			{#each sections as [s, label] (s)}<button class:on={section === s} aria-current={section === s ? 'page' : undefined} onclick={() => pick(s)}>{label}</button>{/each}
 		</nav>
 
 		{#if section === 'appearance'}
@@ -537,6 +537,11 @@
 	.tabs { display: flex; position: sticky; top: 0; z-index: 3; gap: 2px; margin: 8px 0 16px; padding: 4px 28px 0 0; background: var(--bg); box-shadow: inset 0 -1px 0 var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 		/* More sections than fit: the strip scrolls, and its right edge fades to say so. */
 		mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+	/* On a desktop every section shows: the strip wraps to a second row rather than hiding some off the
+	   edge (a mouse has no easy sideways scroll). Phones keep the scrolling strip. */
+	@media (min-width: 761px) and (hover: hover) {
+		.tabs { flex-wrap: wrap; overflow: visible; mask-image: none; padding-right: 0; }
+	}
 	.tabs button { padding: 7px 10px; color: var(--text-3); border-bottom: 2px solid transparent; white-space: nowrap; }
 	.tabs button:hover { color: var(--text-2); }
 	.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }

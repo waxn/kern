@@ -12,7 +12,7 @@
 	import { isShared } from '#lib/state/mode.ts';
 	import { partOf } from '#lib/state/parts.ts';
 	import { prefs } from '#lib/state/prefs.svelte.ts';
-	import { session } from '#lib/state/session.svelte.ts';
+	import { safeNext, session } from '#lib/state/session.svelte.ts';
 	import { addresses, link, separate, surface } from '#lib/state/surface.ts';
 	import { open } from '#lib/state/tabs.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
@@ -42,15 +42,19 @@
 	const items = $derived.by(() => {
 		const site = session.site;
 		// Notes opens where it was left (a page of Notes itself: Calendar and Files have their own items).
-		const last = prefs.lastNotesPath ?? '';
-		const notesPath = last && partOf(last.split('?')[0], 'all') === 'notes' && !['/tasks', '/web'].includes(last) && !last.startsWith('/git') ? last : '/';
+		// Saved paths are checked like a sign-in redirect (safeNext): only a path on this site becomes a link.
+		const last = safeNext(prefs.lastNotesPath) ?? '/';
+		const lastPath = last.split(/[?#]/)[0];
+		const notesPath = partOf(lastPath, 'all') === 'notes' && !['/tasks', '/web'].includes(lastPath) && !lastPath.startsWith('/git') ? last : '/';
+		const mailLast = safeNext(prefs.lastMailPath);
+		const mailPath = mailLast && /^\/mail(\/|$|\?)/.test(mailLast) ? mailLast : '/mail/inbox';
 		const onNotes = surface() === 'notes' || surface() === 'all';
 		const all: (Item | false)[] = [
 			{ key: 'notes', label: 'Notes', href: onNotes ? notesPath : (addresses().notes ?? '') + notesPath, icon: NotebookPen },
 			{ key: 'tasks', label: 'Tasks', href: link('/tasks'), icon: CircleCheck, badge: surface() === 'mail' ? 0 : counts.today, badgeLabel: 'due today' },
 			{ key: 'calendar', label: 'Calendar', href: link('/calendar'), icon: Calendar },
 			site?.allow_mail !== false &&
-				{ key: 'mail', label: 'Mail', href: link(prefs.lastMailPath?.startsWith('/mail') ? prefs.lastMailPath : '/mail/inbox'), icon: Mail, badge: unread, badgeLabel: 'unread' },
+				{ key: 'mail', label: 'Mail', href: link(mailPath), icon: Mail, badge: unread, badgeLabel: 'unread' },
 			{ key: 'files', label: 'Files', href: link('/files'), icon: FolderOpen, tool: true },
 			{ key: 'git', label: 'Git', href: link('/git'), icon: GitBranch, tool: true },
 			!!site?.apps && { key: 'apps', label: 'Apps', href: link('/apps'), icon: AppWindow, tool: true },
@@ -94,9 +98,10 @@
 	   cut from it (AppShell sets it: the sidebar, or the page when the sidebar is hidden). */
 	.rail { flex: none; width: 64px; height: 100%; display: flex; flex-direction: column; gap: 2px; padding: 8px 0 8px 6px; overflow-y: auto; scrollbar-width: none; background: var(--bg-rail); user-select: none; }
 	.rail::-webkit-scrollbar { display: none; }
-	.part { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 50px; margin-right: 6px; border-radius: var(--r-md); color: var(--text-3); text-decoration: none; }
+	.part { position: relative; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 50px; margin-right: 6px; border-radius: var(--r-md); color: var(--text-2); text-decoration: none; }
 	.part:hover { color: var(--text); background: var(--hover); }
 	.part:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+	/* Small text: in --text-2, the sidebar rows' ink, so it reads at 4.5:1 or better on the rail (theme.test.ts). */
 	.lbl { font-size: 10.5px; font-weight: 550; line-height: 1; letter-spacing: 0.01em; }
 	/* The part you are in: the sidebar's own ground reaching out to the rail, with curved corners where
 	   the tab meets it. */

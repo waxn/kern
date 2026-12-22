@@ -4,6 +4,7 @@
 import { goto } from '$app/navigation';
 import { prefs } from './prefs.svelte';
 import { surface } from './surface.ts';
+import { safeNext } from './session.svelte.ts';
 
 export type Mode = 'notes' | 'mail';
 
@@ -35,6 +36,6 @@ export function trackMode(path: string, search = '') {
 
 export function switchMode(to: Mode) {
 	prefs.appMode = to;
-	const target = to === 'mail' ? prefs.lastMailPath || '/mail/inbox' : prefs.lastNotesPath || '/';
+	const target = safeNext(to === 'mail' ? prefs.lastMailPath : prefs.lastNotesPath) ?? (to === 'mail' ? '/mail/inbox' : '/');
 	goto(target.startsWith(to === 'mail' ? '/mail' : '/') ? target : to === 'mail' ? '/mail/inbox' : '/');
 }

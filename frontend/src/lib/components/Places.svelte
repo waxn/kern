@@ -20,6 +20,15 @@
 		{ key: 'trash', label: 'Trash', href: '/trash', icon: Trash2, on: path === '/trash' }
 	]);
 
+	// The row for the page you are on is in view, not cut off at the foot of the sidebar's scroll.
+	let list = $state<HTMLElement>();
+	// (After the page tree above has loaded and laid out, which moves this list.)
+	$effect(() => {
+		void path;
+		const t = setTimeout(() => list?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' }), 400);
+		return () => clearTimeout(t);
+	});
+
 	function go(e: MouseEvent, p: Place) {
 		ui.mobileNav = false;
 		e.preventDefault();
@@ -34,7 +43,7 @@
 	</a>
 {/snippet}
 
-<nav class="places" aria-label="Library">
+<nav class="places" aria-label="Library" bind:this={list}>
 	<button class="sec" aria-expanded={!prefs.sections.index} onclick={() => (prefs.sections.index = !prefs.sections.index)}>
 		<ChevronRight size={11} class={prefs.sections.index ? '' : 'open'} /><span>Library</span>
 	</button>

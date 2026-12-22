@@ -5,6 +5,8 @@
 	import { api } from '#lib/api.ts';
 	import { open } from '#lib/state/tabs.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
+	import { prefs } from '#lib/state/prefs.svelte.ts';
+	import TabCorner from '#lib/components/TabCorner.svelte';
 
 	type Kind = 'child' | 'ref' | 'tag' | 'relation';
 	interface GNode {
@@ -359,6 +361,8 @@
 
 <div class="graph">
 	<div class="controls">
+		<!-- The tab's name and new-tab button sit in this bar, not floating over it (AppShell ownHeader). -->
+		{#if prefs.tabs.length <= 1 && !ui.focusMode}<TabCorner />{/if}
 		<div class="search">
 			<Search size={14} class="faint" />
 			<input bind:value={query} placeholder="Find a node…" onkeydown={searchKey} />
@@ -423,7 +427,7 @@
 	.controls { flex: none; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
 	.search { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 1px solid var(--field-border); border-radius: var(--radius); }
 	.search input { border: 0; outline: 0; background: none; width: 150px; }
-	.group { display: flex; align-items: center; gap: 10px; }
+	.group { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; min-width: 0; }
 	.tog { display: flex; align-items: center; gap: 5px; color: var(--text-2); cursor: pointer; }
 	.tog input { accent-color: var(--accent); }
 	.tog i { width: 14px; height: 2px; border-radius: 1px; background: var(--border-strong); }

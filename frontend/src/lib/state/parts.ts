@@ -2,7 +2,7 @@
 // Notes, Mail, Files, Calendar and Apps. Files and Calendar live on the notes address but get a mark of
 // their own, like the other tools of an office suite. Which one a page belongs to comes from its path,
 // so this works on one address as well as on four (surface.ts decides which address serves a path).
-import { session } from './session.svelte.ts';
+import { safeNext, session } from './session.svelte.ts';
 import { prefs } from './prefs.svelte.ts';
 import { addresses, link, separate, surface } from './surface.ts';
 
@@ -34,12 +34,15 @@ export function services(): Service[] {
 	const site = session.site;
 	const out: Service[] = [];
 	if (separate()) out.push({ key: 'search', label: 'Search', href: addresses().home + '/', hint: 'Web search and your day' });
-	const notesPath = prefs.lastNotesPath && !prefs.lastNotesPath.startsWith('/mail') ? prefs.lastNotesPath : '/';
+	// Saved paths are checked like a sign-in redirect (safeNext): only a path on this site becomes a link.
+	const last = safeNext(prefs.lastNotesPath);
+	const notesPath = last && !last.startsWith('/mail') ? last : '/';
 	// "/" is each address's own start page, so notes opens on the notes address unless this is it.
 	const onNotes = surface() === 'notes' || surface() === 'all';
 	out.push({ key: 'notes', label: 'Notes', href: onNotes ? notesPath : (addresses().notes ?? '') + notesPath, hint: 'Pages, tasks and cards' });
 	if (site?.allow_mail !== false) {
-		const mailPath = prefs.lastMailPath?.startsWith('/mail') ? prefs.lastMailPath : '/mail/inbox';
+		const mailLast = safeNext(prefs.lastMailPath);
+		const mailPath = mailLast && /^\/mail(\/|$|\?)/.test(mailLast) ? mailLast : '/mail/inbox';
 		out.push({ key: 'mail', label: 'Mail', href: link(mailPath), hint: 'Your inbox' });
 	}
 	out.push({ key: 'files', label: 'Files', href: link('/files'), hint: 'Uploads and attachments' });

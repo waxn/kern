@@ -100,7 +100,7 @@
 				<span class="marker num" contenteditable="false">{number}.</span>
 			{:else if b.type === 'todo'}
 				<span class="marker" contenteditable="false">
-					<button class="box" role="checkbox" aria-checked={!!b.props.checked} tabindex="-1" onclick={() => doc.toggleChecked(id)}>
+					<button class="box" role="checkbox" aria-checked={!!b.props.checked} aria-label="Done" title={b.props.checked ? 'Mark as not done' : 'Mark as done'} tabindex="-1" onclick={() => doc.toggleChecked(id)}>
 						{#if b.props.checked}<Check size={11} strokeWidth={3.2} />{/if}
 					</button>
 				</span>

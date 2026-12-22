@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { session } from './session.svelte.ts';
 import { partOf, services } from './parts.ts';
+import { prefs } from './prefs.svelte.ts';
 
 const ADDR = { home: 'https://k.example.com', notes: 'https://n.example.com', mail: 'https://m.example.com', apps: 'https://a.example.com' };
 function on(surface: string, addresses: Record<string, string> = ADDR, extra: object = {}) {
@@ -46,5 +47,25 @@ describe('services', () => {
 	it('leaves out what the account cannot use', () => {
 		on('all', {}, { allow_mail: false, apps: false });
 		expect(services().map((x) => x.key)).toEqual(['notes', 'files', 'calendar']);
+	});
+});
+
+describe('saved paths', () => {
+	it('only a path on this site becomes a link, however the saved value is spelled', () => {
+		on('all', {});
+		for (const bad of ['javascript:alert(1)', '//evil.example', '/\\evil.example', 'https://evil.example/', '/login']) {
+			prefs.lastNotesPath = bad;
+			prefs.lastMailPath = bad;
+			const h = Object.fromEntries(services().map((x) => [x.key, x.href]));
+			expect(h.notes, bad).toBe('/');
+			expect(h.mail, bad).toBe('/mail/inbox');
+		}
+		prefs.lastNotesPath = '/doc/4?x=1';
+		prefs.lastMailPath = '/mail/sent';
+		const h = Object.fromEntries(services().map((x) => [x.key, x.href]));
+		expect(h.notes).toBe('/doc/4?x=1');
+		expect(h.mail).toBe('/mail/sent');
+		prefs.lastNotesPath = '/';
+		prefs.lastMailPath = '/mail/inbox';
 	});
 });
