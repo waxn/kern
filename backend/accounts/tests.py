@@ -256,12 +256,15 @@ class IsolationTests(TransactionTestCase):
         site.mark_setup_complete()
         self.alice = User.objects.create_user("alice", password=PW)
         self.bob = User.objects.create_user("bob", password=PW)
-        # Django's test guard only knows the databases that existed when the class was set up.
-        extra = {tenancy.alias_of(i) for i in range(1, 12)}
+        # Django's test guard only knows the databases that existed when the class was set up. User ids keep
+        # counting across the whole run (other suites make users first), so cover the ids this test will use,
+        # not a fixed 1 to 11: with a fixed range the test failed whenever it ran after another suite.
+        self._ids = range(1, self.bob.id + 10)
+        extra = {tenancy.alias_of(i) for i in self._ids}
         type(self).databases = frozenset(type(self).databases) | extra
 
     def tearDown(self):
-        for i in range(1, 12):
+        for i in self._ids:
             tenancy.forget_db(i)
         type(self).databases = frozenset({"default"})  # so the end-of-test flush skips the user databases
         self._o.disable()

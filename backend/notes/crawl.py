@@ -300,12 +300,15 @@ def crawl(a: WebArchive, depth: int) -> None:
                     stopped = "asked"
                 elif _free(a) < MIN_FREE_BYTES:
                     stopped = "disk"
-            if not stopped and done + failed + len(running) >= MAX_PAGES and frontier:
+            # Pages that finished out of order and wait their turn to be saved count too, or the cap is
+            # passed by as many pages as are waiting.
+            taken = lambda: done + failed + len(running) + len(finished_early)  # noqa: E731
+            if not stopped and taken() >= MAX_PAGES and frontier:
                 stopped = "pages"
             if not stopped and html_bytes + store.bytes >= MAX_CRAWL_BYTES:
                 stopped = "bytes"
             while not stopped and len(running) < PAGE_WORKERS and frontier and start_next(pool):
-                if done + failed + len(running) >= MAX_PAGES:
+                if taken() >= MAX_PAGES:
                     break
             if not running:
                 break  # stopped, or nothing can start
