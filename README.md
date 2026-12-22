@@ -111,6 +111,8 @@ database.
   enter all four in Settings → Server → Addresses. The form checks each one (a tick when it
   reaches the right port). Saving switches over; sign in again on the home address.
 - Set `KERN_HTTPS=1` and `KERN_TRUSTED_PROXIES` as above: they apply to all four ports.
+- Health checks (Pangolin, Traefik, uptime monitors): `/api/health` on home, notes and mail;
+  `/health` (or `/`) on the apps address, which serves no Kern API.
 - A wrong address? `docker compose exec backend python manage.py kern_addresses --clear` goes back
   to one address (`kern_addresses` alone shows them, `--set home=… notes=… mail=… apps=…` sets them).
 

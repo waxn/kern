@@ -229,6 +229,15 @@ class Gateway:
         if addrs and not on_apps:
             return _no_app()  # separate addresses: apps only on the apps address
         spa = not on_apps  # the apps port has no Kern page to fall back to, with or without separate addresses
+        if on_apps and path in ("/", "/health"):
+            # The apps address's own root (no app is at "/"; "health" can't be a slug, core.RESERVED). A 200
+            # here is what reverse proxies and tunnels check (Pangolin, Traefik, uptime monitors): a 404
+            # marked the whole address unhealthy, and they stopped sending it any traffic. Answered by
+            # this service, not nginx, so the check still fails while the apps service is down.
+            if path == "/health":
+                return web.Response(text="ok", headers={"Cache-Control": "no-store"})
+            return _page("Apps", "Each app here has a path of its own, like <code>/my-app/</code>. "
+                         "Open one from Kern's Apps page.", 200, "◇")
         if addrs:
             request["kern_frame_ancestors"] = f"'self' {addrs['notes']} {addrs['home']}"
         m = re.match(r"^/([a-z0-9][a-z0-9-]{0,39})(/.*)?$", path)

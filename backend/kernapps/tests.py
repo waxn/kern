@@ -221,10 +221,20 @@ class GatewayAddressTests(SimpleTestCase):
 
     def test_no_app_on_the_apps_port_is_a_plain_404_before_addresses_are_set(self):
         # The apps port has no Kern page: a redirect to one made nginx loop (a 500 at its root).
-        for path in ("/", "/nothing/"):
-            status, h = self.run_gw({}, path, "apps")
-            self.assertEqual(status, 404)
-            self.assertNotIn("X-Accel-Redirect", h)
+        status, h = self.run_gw({}, "/nothing/", "apps")
+        self.assertEqual(status, 404)
+        self.assertNotIn("X-Accel-Redirect", h)
+
+    def test_the_apps_port_root_and_health_answer_200(self):
+        # Reverse proxies (Pangolin, Traefik…) health-check "/" or "/health": a 404 took the address offline.
+        for addrs in ({}, self.ADDR):
+            for path in ("/", "/health"):
+                status, h = self.run_gw(addrs, path, "apps")
+                self.assertEqual(status, 200, (path, addrs))
+                self.assertNotIn("X-Accel-Redirect", h)
+        # Not on Kern's own addresses: there "/" and "/health" stay Kern's page.
+        status, h = self.run_gw(self.ADDR, "/health", "home")
+        self.assertEqual(h.get("X-Accel-Redirect"), "/_kern_spa")
 
     def test_separate_addresses_serve_apps_only_on_the_apps_address(self):
         rt = mock.Mock(app={**self.a, "owner_ok": True})
