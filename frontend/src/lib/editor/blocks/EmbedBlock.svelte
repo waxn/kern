@@ -131,8 +131,8 @@
 	.grow { flex: 1; min-width: 0; }
 	.grow .input { width: 100%; }
 	.results { margin-top: 4px; }
-	.frame { position: relative; padding: 4px 8px 4px 34px; border-left: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 0 var(--radius) var(--radius) 0; background: color-mix(in srgb, var(--accent) 4%, transparent); }
-	.frame.doc { padding-top: 8px; border: 1px solid var(--border); border-left: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); }
+	.frame { position: relative; padding: 4px 8px 4px 34px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+	.frame.doc { padding-top: 8px; }
 	.src { display: inline-flex; align-items: center; gap: 4px; margin-left: -26px; font-size: 11.5px; color: var(--text-3); text-decoration: none; }
 	.src:hover { color: var(--accent); }
 	.big { font-size: 15px; font-weight: 650; color: var(--text); }

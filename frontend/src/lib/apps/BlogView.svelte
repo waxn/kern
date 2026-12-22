@@ -286,7 +286,7 @@
 	.prev :global(p), .prev :global(ul), .prev :global(ol), .prev :global(blockquote), .prev :global(pre), .prev :global(hr) { margin: 0 0 1em; }
 	.prev :global(ul), .prev :global(ol) { padding-left: 1.5em; }
 	.prev :global(li + li) { margin-top: 0.25em; }
-	.prev :global(blockquote) { padding: 0.1em 0 0.1em 1em; border-left: 3px solid var(--accent); color: var(--text-2); }
+	.prev :global(blockquote) { padding: 0.1em 0 0.1em 1em; border-left: 3px solid var(--border-strong); color: var(--text-2); }
 	.prev :global(pre) {
 		padding: 12px 14px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-sm);
 		background: var(--surface-2); font: 13px/1.55 var(--font-mono);

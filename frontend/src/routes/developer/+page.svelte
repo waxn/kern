@@ -55,7 +55,7 @@
 		]],
 		['Tasks', '', [
 			['GET', '/api/tasks?view=&today=&tag=&project=&priority=&q=&sort=', 'view: inbox, today, upcoming, open, completed.'],
-			['POST', '/api/tasks', 'Body: title, description, due, start, priority (0–3), recurrence {freq: day | week | month | year, interval}, project, document, tags — or block (turns a checklist block into a task).'],
+			['POST', '/api/tasks', 'Body: title, description, due, start, priority (0–3), recurrence {freq: day | week | month | year, interval}, project, document, tags; or block (turns a checklist block into a task).'],
 			['GET / PATCH / DELETE', '/api/tasks/{id}', 'PATCH done: true completes it (recurring tasks move to their next date).'],
 			['GET', '/api/tasks/summary?today=', 'Counts for the dashboard.']
 		]],
@@ -105,7 +105,7 @@
 	h2 { font-size: 16px; margin: 26px 0 6px; }
 	pre { padding: 10px 12px; border-radius: var(--radius); background: var(--surface); font: 12.5px var(--font-mono); overflow-x: auto; }
 	code { font-family: var(--font-mono); font-size: 12.5px; }
-	p code { background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
+	p code { background: var(--code-bg); padding: 0 4px; border-radius: var(--r-xs); }
 	.table { border: 1px solid var(--border); border-radius: var(--r-sm); overflow: hidden; }
 	.row { display: grid; grid-template-columns: 130px minmax(0, 1.3fr) minmax(0, 2fr); gap: 12px; padding: 7px 12px; border-top: 1px solid var(--border); align-items: baseline; }
 	.row:first-child { border-top: 0; }

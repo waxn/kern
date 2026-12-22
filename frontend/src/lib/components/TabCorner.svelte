@@ -35,8 +35,8 @@
 
 <style>
 	.corner { display: inline-flex; align-items: center; gap: 2px; min-width: 0; color: var(--text-2); }
-	/* The one open tab, drawn as the tab strip draws it: the level line on its top edge and the part tick. */
-	.where { display: inline-flex; align-items: center; gap: 7px; max-width: 260px; height: 26px; padding: 2px 8px 0; font-size: 13px; color: var(--text); border-radius: var(--r-sm) var(--r-sm) 0 0; box-shadow: inset 0 var(--level-w) 0 var(--level); }
+	/* The one open tab, drawn as the tab strip draws it, with the part tick. */
+	.where { display: inline-flex; align-items: center; gap: 7px; max-width: 260px; height: 26px; padding: 2px 8px 0; font-size: 13px; color: var(--text); border-radius: var(--r-sm) var(--r-sm) 0 0; }
 	.tick { flex: none; width: 6px; height: 6px; border-radius: 1px; background: var(--part); }
 	.ico { font-size: 13px; line-height: 1; }
 	.plus { width: 24px; height: 24px; color: var(--text-3); }

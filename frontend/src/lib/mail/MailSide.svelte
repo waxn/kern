@@ -55,8 +55,6 @@
   .nav { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; height: var(--row-h); padding: 0 8px; border-radius: var(--r-sm); color: var(--text-2); text-decoration: none; }
   .nav:hover { background: var(--hover); color: var(--text); }
   .nav.active { background: var(--active); color: var(--text); }
-  /* The level line: the page you are on, marked at the sidebar's edge. */
-  .nav.active::before { content: ''; position: absolute; left: -8px; top: 5px; bottom: 5px; width: var(--level-w); background: var(--level); border-radius: 0 1px 1px 0; }
   .nav span { flex: 1; text-align: left; }
   /* Compose: Notes' "New page" row (ink, accent on the icon), a step stronger: a faint accent wash and a ruled edge. */
   .compose {

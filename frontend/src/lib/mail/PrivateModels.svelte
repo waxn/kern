@@ -126,10 +126,10 @@
 
   const money = (n) => '$' + Number(n).toFixed(2);
   const pct = (r) => Math.round((r || 0) * 100);
-  const usd = (n) => (n == null ? '—' : n === 0 ? '$0' : n < 0.01 && n > 0 ? '<$0.01' : '$' + n.toFixed(n < 1 ? 3 : 2));
-  const exact = (n) => (n == null ? '—' : n >= 0.01 || n === 0 ? usd(n) : '$' + Number(n.toPrecision(2))); // one call's cost
+  const usd = (n) => (n == null ? '–' : n === 0 ? '$0' : n < 0.01 && n > 0 ? '<$0.01' : '$' + n.toFixed(n < 1 ? 3 : 2));
+  const exact = (n) => (n == null ? '–' : n >= 0.01 || n === 0 ? usd(n) : '$' + Number(n.toPrecision(2))); // one call's cost
   const perM = (n) => (n == null ? '?' : n === 0 ? '$0' : '$' + (n < 0.1 ? Number(n.toPrecision(2)) : Number(n.toFixed(2))));
-  const num = (n) => (n == null ? '—' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : n.toLocaleString());
+  const num = (n) => (n == null ? '–' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : n.toLocaleString());
   const resetDay = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
   const dayLabel = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const monthLabel = (ym) => new Date(ym + '-15T12:00:00').toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
@@ -352,7 +352,7 @@
                     <td class="num">{num(e.prompt)}</td>
                     <td class="num">{num(e.completion)}</td>
                     <td class="num">{e.estimated && e.estimated >= e.cost - 1e-9 && e.cost ? '≈ ' : ''}{usd(e.cost)}</td>
-                    <td class="num">{e.perCall != null ? usd(e.perCall) : '—'}</td>
+                    <td class="num">{e.perCall != null ? usd(e.perCall) : '–'}</td>
                     <td class="share"><span class="bar" style="width:{modelTotal ? Math.round((e.cost / modelTotal) * 100) : 0}%"></span></td>
                   </tr>
                 {/each}
@@ -372,8 +372,8 @@
               {#each sp.byUse as p (p.kind)}
                 <tr>
                   <td><i class="sw" style="background:{useVar(p.kind)}"></i>{p.label}</td>
-                  <td class="num">{p.calls != null ? p.calls.toLocaleString() : '—'}</td>
-                  <td class="num">{p.tokens != null ? num(p.tokens) : '—'}</td>
+                  <td class="num">{p.calls != null ? p.calls.toLocaleString() : '–'}</td>
+                  <td class="num">{p.tokens != null ? num(p.tokens) : '–'}</td>
                   <td class="num">{usd(p.cost || 0)}</td>
                   <td class="share"><span class="bar" style="width:{total ? Math.round((p.cost / total) * 100) : 0}%"></span></td>
                 </tr>

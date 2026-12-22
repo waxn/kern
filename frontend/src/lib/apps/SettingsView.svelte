@@ -281,7 +281,7 @@
 	.muted { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 	section > h3 + .muted { margin-top: 6px; }
 	.muted a { color: var(--accent); }
-	code { font: 0.9em var(--font-mono); padding: 0 3px; border-radius: 3px; background: var(--code-bg); }
+	code { font: 0.9em var(--font-mono); padding: 0 3px; border-radius: var(--r-xs); background: var(--code-bg); }
 	.grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: end; }
 	.grid.two { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 	.span { grid-column: 1 / -1; }

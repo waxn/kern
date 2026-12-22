@@ -153,7 +153,7 @@
 				</button>
 			{/if}
 			{#if cardCount}
-				<button class="cards" contenteditable="false" title="{cardCount} {cardCount === 1 ? 'flashcard' : 'flashcards'} — click to view" onclick={openCards}>
+				<button class="cards" contenteditable="false" title="{cardCount} {cardCount === 1 ? 'flashcard' : 'flashcards'}. Click to view" onclick={openCards}>
 					<Layers size={10} />{cardCount}
 				</button>
 			{/if}
@@ -167,7 +167,7 @@
 			<div class="kids synced-body">
 				{#each kids as kid, i (kid)}<Self id={kid} index={i} />{/each}
 				{#if !kids.length}
-					<button class="hollow" onclick={() => doc.focus(doc.insert(doc.make('paragraph'), id, 0), 'start')}>Empty synced block — click to write</button>
+					<button class="hollow" onclick={() => doc.focus(doc.insert(doc.make('paragraph'), id, 0), 'start')}>Empty synced block. Click to write</button>
 				{/if}
 			</div>
 		{:else if kids.length && !b.collapsed}
@@ -175,7 +175,7 @@
 				{#each kids as kid, i (kid)}<Self id={kid} index={i} />{/each}
 			</div>
 		{:else if b.type === 'toggle' && !b.collapsed}
-			<button class="hollow" onclick={() => doc.focus(doc.insert(doc.make('paragraph'), id, 0), 'start')}>Empty toggle — click to add content</button>
+			<button class="hollow" onclick={() => doc.focus(doc.insert(doc.make('paragraph'), id, 0), 'start')}>Empty toggle. Click to add content</button>
 		{/if}
 	</div>
 
@@ -194,7 +194,7 @@
 
 	.gutter { position: absolute; left: -62px; top: var(--block-gap); height: var(--lh); display: flex; align-items: center; opacity: 0; transition: opacity 0.1s; user-select: none; }
 	.row:hover > .gutter { opacity: 1; }
-	.g { width: 20px; height: 22px; display: grid; place-items: center; border-radius: 3px; color: var(--text-3); }
+	.g { width: 20px; height: 22px; display: grid; place-items: center; border-radius: var(--r-xs); color: var(--text-3); }
 	.g:hover { background: var(--hover); color: var(--text); }
 	.grip { cursor: grab; }
 
@@ -213,9 +213,9 @@
 	.box { width: 15px; height: 15px; display: grid; place-items: center; border: 1.5px solid var(--text-3); border-radius: 3.5px; color: var(--on-accent); transition: background 0.1s, border-color 0.1s; }
 	.box:hover { border-color: var(--accent); }
 	.box[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
-	.tog { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 3px; color: var(--text-2); }
+	.tog { width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--r-xs); color: var(--text-2); }
 	.tog:hover { background: var(--hover); }
-	.emoji { font-size: 16px; line-height: 1; border-radius: 3px; width: 24px; height: 24px; }
+	.emoji { font-size: 16px; line-height: 1; border-radius: var(--r-xs); width: 24px; height: 24px; }
 	.emoji:hover { background: var(--hover); }
 
 	.content { flex: 1; min-width: 0; min-height: var(--lh); line-height: 1.6; outline: none; white-space: pre-wrap; padding: 0 2px; cursor: text; }
@@ -254,7 +254,7 @@
 	.synced-head span:last-child { opacity: 0; transition: opacity 0.12s; }
 	.row:hover > .synced-head span:last-child { opacity: 1; }
 	.kids.synced-body { margin-left: 0; padding: 2px 6px 2px 8px; border: 1px solid color-mix(in srgb, var(--c-orange) 45%, transparent); border-radius: var(--radius); }
-	.hollow { margin-left: 26px; padding: 2px 4px; color: var(--text-3); border-radius: 3px; }
+	.hollow { margin-left: 26px; padding: 2px 4px; color: var(--text-3); border-radius: var(--r-xs); }
 	.hollow:hover { background: var(--hover); }
 
 	@media (hover: none) {

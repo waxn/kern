@@ -11,5 +11,5 @@ export function describe(code: number | null | undefined, day = true) {
 	if ((c >= 61 && c <= 67) || (c >= 80 && c <= 82)) return { text: c >= 80 ? 'Showers' : 'Rain', icon: CloudRain };
 	if ((c >= 71 && c <= 77) || c === 85 || c === 86) return { text: 'Snow', icon: CloudSnow };
 	if (c >= 95) return { text: 'Thunderstorm', icon: CloudLightning };
-	return { text: '—', icon: Cloud };
+	return { text: '–', icon: Cloud };
 }

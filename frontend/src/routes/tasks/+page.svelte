@@ -194,7 +194,7 @@
 				{#if view !== 'completed'}
 					<form class="add" onsubmit={(e) => { e.preventDefault(); add(); }}>
 						<Plus size={16} class="faint" />
-						<input bind:this={input} bind:value={draft} placeholder="Add a task — try “Call Sam tomorrow !2 #work every week”" />
+						<input bind:this={input} bind:value={draft} placeholder="Add a task, like “Call Sam tomorrow !2 #work every week”" />
 						{#if parsed && parsed.tokens.length}
 							<span class="tokens">
 								{#if parsed.due}<span class="chip">{fmtDue(parsed.due, today)}</span>{/if}

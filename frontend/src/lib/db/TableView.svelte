@@ -64,7 +64,7 @@
 			...(c.def
 				? [
 						{ separator: true },
-						{ label: 'Move left', icon: ArrowLeft, onSelect: () => db.moveProperty(c.id, -1), hint: i === 0 ? '—' : '' },
+						{ label: 'Move left', icon: ArrowLeft, onSelect: () => db.moveProperty(c.id, -1), hint: i === 0 ? '–' : '' },
 						{ label: 'Move right', icon: ArrowRight, onSelect: () => db.moveProperty(c.id, 1) },
 						{ label: 'Hide in view', icon: EyeOff, onSelect: () => db.updateView(view, { hidden: [...(view.config.hidden ?? []), c.id] }) },
 						{ separator: true },

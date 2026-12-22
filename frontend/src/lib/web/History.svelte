@@ -114,7 +114,7 @@
 						<div class="sub small" class:down={dir === 'down'} class:up={dir === 'up'}>
 							{changeText(v.change) || `Price ${v.price}`}
 							{#if v.change && 'type' in v.change && v.change.type === 'posts'}
-								<span class="faint">— {v.change.added.slice(0, 3).map((p) => p.title).filter(Boolean).join(' · ')}</span>
+								<span class="faint">· {v.change.added.slice(0, 3).map((p) => p.title).filter(Boolean).join(' · ')}</span>
 							{/if}
 						</div>
 					{/if}

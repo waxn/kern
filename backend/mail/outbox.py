@@ -44,7 +44,7 @@ class Gone(Exception):
     at once, without retries, so it never holds up the ops behind it."""
 
 
-INTERRUPTED_SEND = "Sending was interrupted — check Sent before sending again"
+INTERRUPTED_SEND = "Sending was interrupted. Check Sent before sending again"
 
 
 def enqueue(kind: str, *, delay: float = 0, **payload) -> OutboxOp:

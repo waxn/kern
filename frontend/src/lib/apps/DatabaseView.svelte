@@ -303,7 +303,7 @@
 											{#each table.columns as c (c.name)}
 												<tr>
 													<td class="mono">{c.name}{#if c.pk}<KeyRound size={11} />{/if}</td>
-													<td class="mono faint">{c.type || '—'}</td>
+													<td class="mono faint">{c.type || '–'}</td>
 												</tr>
 											{/each}
 										</tbody>
@@ -389,7 +389,7 @@
 	.count { flex: none; font-size: 11.5px; font-variant-numeric: tabular-nums; }
 	section { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 	.fhead { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; min-height: 41px; }
-	.tag { padding: 1px 6px; border-radius: 4px; font-size: 11px; background: var(--surface-2); color: var(--text-2); }
+	.tag { padding: 1px 6px; border-radius: var(--r-xs); font-size: 11px; background: var(--surface-2); color: var(--text-2); }
 	.schema-wrap { position: relative; }
 	.pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: 240px; max-width: min(380px, 80vw); max-height: 320px; overflow: auto; padding: 8px 0; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: var(--surface-2); box-shadow: var(--shadow); }
 	.pop-head { padding: 0 12px 6px; font-weight: 600; font-size: 12.5px; border-bottom: 1px solid var(--border); }
@@ -408,7 +408,7 @@
 	.rn { position: sticky; left: 0; z-index: 1; min-width: 40px; padding: 4px 8px; text-align: right; color: var(--text-3); background: var(--surface); font-size: 11.5px; user-select: none; }
 	thead .rn { z-index: 3; }
 	.rn { white-space: nowrap; }
-	.edit { display: inline-flex; margin-right: 6px; padding: 2px; border-radius: 4px; color: var(--text-3); vertical-align: -3px; }
+	.edit { display: inline-flex; margin-right: 6px; padding: 2px; border-radius: var(--r-xs); color: var(--text-3); vertical-align: -3px; }
 	.edit:hover { color: var(--text); background: var(--active); }
 	.cell { display: block; width: 100%; padding: 4px 10px; text-align: left; font: inherit; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 	td.open { max-width: 640px; }

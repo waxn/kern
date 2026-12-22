@@ -120,7 +120,7 @@
 		]);
 	}
 
-	let deckName = (id: string | null) => (id ? decks.find((d) => d.id === id)?.name ?? '—' : 'Default');
+	let deckName = (id: string | null) => (id ? decks.find((d) => d.id === id)?.name ?? '–' : 'Default');
 	const strip = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 
 	// ----- charts
@@ -187,7 +187,7 @@
 					<div class="tile"><span>Due today</span><b>{stats.due_today}</b>{#if stats.due_total > stats.due_today}<em>{stats.due_total - stats.due_today} over the daily limit</em>{/if}</div>
 					<div class="tile"><span>New available</span><b>{stats.new_available}</b><em>{stats.counts.new} new in total</em></div>
 					<div class="tile"><span>Reviewed today</span><b>{stats.reviewed_today}</b><em>{Math.round(stats.time_today_ms / 60000)} min</em></div>
-					<div class="tile"><span>Recall</span><b>{stats.accuracy_30d ?? '—'}{#if stats.accuracy_30d !== null}%{/if}</b><em>last 30 days{#if stats.accuracy_today !== null}{' '}· {stats.accuracy_today}% today{/if}</em></div>
+					<div class="tile"><span>Recall</span><b>{stats.accuracy_30d ?? '–'}{#if stats.accuracy_30d !== null}%{/if}</b><em>last 30 days{#if stats.accuracy_today !== null}{' '}· {stats.accuracy_today}% today{/if}</em></div>
 					<div class="tile"><span>Streak</span><b>{streak}</b><em>{streak === 1 ? 'day' : 'days'} in a row</em></div>
 				</div>
 
@@ -295,7 +295,7 @@
 						<span class="faint">{c.reps}{#if c.lapses}{' '}· {c.lapses} lapses{/if}</span>
 						{#if c.document}
 							<a class="truncate" href="/doc/{c.document}" onclick={(e) => { e.preventDefault(); open(`/doc/${c.document}${c.block ? '#' + c.block : ''}`, e); }}>{c.doc_title || 'Untitled'}</a>
-						{:else}<span class="faint">—</span>{/if}
+						{:else}<span class="faint">–</span>{/if}
 					</div>
 				{:else}
 					<div class="empty">{query || deckFilter || stateFilter ? 'No cards match.' : 'No cards yet.'}</div>
@@ -315,7 +315,7 @@
 	.tabs button { padding: 3px 12px; border-radius: var(--r-xs); color: var(--text-2); }
 	.tabs button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
 	.grow { flex: 1; }
-	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
+	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: var(--r-xs); }
 	.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 	.tile { display: flex; flex-direction: column; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); }
 	.tile span { font-size: 12px; color: var(--text-3); }

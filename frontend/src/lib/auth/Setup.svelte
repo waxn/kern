@@ -92,7 +92,7 @@
 			let data: any = null;
 			try { data = JSON.parse(xhr.responseText); } catch { /* not json */ }
 			if (xhr.status >= 200 && xhr.status < 300 && data?.user) {
-				phase = 'Done — opening your workspace';
+				phase = 'Done. Opening your workspace';
 				finishRestore(data);
 				return;
 			}
@@ -156,7 +156,7 @@
 		<label>
 			<span><KeyRound size={13} /> Setup code</span>
 			<input class="input mono" bind:value={code} placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" autocapitalize="characters" maxlength="40" autofocus onkeydown={(e) => e.key === 'Enter' && canNext && next()} />
-			<small>Proves you control this server. Find it with <code>docker compose logs backend</code> — it is printed in a box near the start.</small>
+			<small>Proves you control this server. Find it with <code>docker compose logs backend</code>. It is printed in a box near the start.</small>
 		</label>
 	{:else if step === 1}
 		<h1>{mode === 'restore' ? 'Restore from a backup' : 'Create the administrator'}</h1>
@@ -312,7 +312,7 @@
 	label em { font-style: normal; font-weight: 400; color: var(--text-3); }
 	label small, .row small, .choice small { color: var(--text-3); font-size: 12px; line-height: 1.4; }
 	small.bad { color: var(--danger); }
-	code { font-family: var(--font-mono); font-size: 0.92em; background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
+	code { font-family: var(--font-mono); font-size: 0.92em; background: var(--code-bg); padding: 0 4px; border-radius: var(--r-xs); }
 	.input { height: 34px; padding: 0 10px; font-size: 14px; }
 	.input.mono { font-family: var(--font-mono); letter-spacing: 0.14em; text-transform: uppercase; font-size: 16px; height: 40px; }
 	.input.badline { border-color: var(--danger); }

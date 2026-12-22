@@ -139,7 +139,7 @@
 		{:else if !q.card}
 			<div class="finished">
 				<div class="big">✓</div>
-				<h2>{done ? `Done for now — ${done} ${done === 1 ? 'card' : 'cards'} reviewed` : 'Nothing to review'}</h2>
+				<h2>{done ? `Done for now: ${done} ${done === 1 ? 'card' : 'cards'} reviewed` : 'Nothing to review'}</h2>
 				{#if q.next_learning}
 					<p class="muted">Cards you are learning come back at {new Date(q.next_learning).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}. Stay here and they appear automatically.</p>
 				{:else}

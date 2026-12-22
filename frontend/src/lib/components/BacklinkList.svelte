@@ -29,7 +29,7 @@
 	.doc:hover { background: var(--hover); }
 	.ico { flex: none; display: grid; place-items: center; width: 16px; color: var(--text-2); }
 	.item { display: block; margin: 2px 0 2px 9px; padding: 4px 8px; border-left: 2px solid var(--border-strong); color: var(--text-2); text-decoration: none; font-size: 12.5px; line-height: 1.5; }
-	.item:hover { background: var(--hover); border-left-color: var(--accent); color: var(--text); }
+	.item:hover { background: var(--hover); color: var(--text); }
 	.item :global(a) { pointer-events: none; }
 	.ctx { display: block; font-size: 11.5px; color: var(--text-3); }
 	.none { margin: 4px; }

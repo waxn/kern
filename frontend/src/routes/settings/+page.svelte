@@ -203,7 +203,7 @@
 	async function restore(name: string | null, file?: File) {
 		const ok = await ui.confirm({
 			title: 'Restore this backup?',
-			message: 'Everything in the workspace — pages, databases, cards, tasks, files, bookmarks, git repositories and settings — is replaced by the backup. A safety backup of the current state is made first. (Backups without videos keep the videos you have now; older backups without git repositories keep your current repositories. Apps are not put back: their settings and data stay in the backup, under apps/.)',
+			message: 'Everything in the workspace (pages, databases, cards, tasks, files, bookmarks, git repositories and settings) is replaced by the backup. A safety backup of the current state is made first. (Backups without videos keep the videos you have now; older backups without git repositories keep your current repositories. Apps are not put back: their settings and data stay in the backup, under apps/.)',
 			confirmLabel: 'Restore backup', danger: true
 		});
 		if (!ok) return;
@@ -415,7 +415,7 @@
 								</div>
 							</div>
 						{/if}
-						<div class="item"><div><b>Model</b><span>{aiDetecting ? 'Detecting models…' : aiModels.length ? `${aiModels.length} models detected — pick one or type another.` : aiModelNote ? aiModelNote : aiForm.provider === 'anthropic' ? 'Claude Opus 5.5 is the default; Sonnet 5.5 and Haiku 5.5 are faster and cheaper.' : 'Detect the list from the server, or type the name exactly as your provider spells it.'}</span></div>
+						<div class="item"><div><b>Model</b><span>{aiDetecting ? 'Detecting models…' : aiModels.length ? `${aiModels.length} models detected. Pick one or type another.` : aiModelNote ? aiModelNote : aiForm.provider === 'anthropic' ? 'Claude Opus 5.5 is the default; Sonnet 5.5 and Haiku 5.5 are faster and cheaper.' : 'Detect the list from the server, or type the name exactly as your provider spells it.'}</span></div>
 							<div class="row">
 								<input class="input wide" list="ai-models" bind:value={aiForm.model} placeholder="model name" />
 								<button class="btn ghost" disabled={aiDetecting || !aiForm.provider || (aiForm.provider !== 'anthropic' && !aiForm.base_url.trim())} onclick={detectAiModels}>{aiDetecting ? 'Detecting…' : 'Detect models'}</button>
@@ -479,7 +479,7 @@
 			</div>
 			<div class="section-title">Export</div>
 			<div class="grid">
-				<div class="item"><div><b>Whole workspace</b><span>Every page as Markdown or HTML in folders, databases as CSV, with attachments — readable without Kern. JSON keeps everything for re-importing.</span></div>
+				<div class="item"><div><b>Whole workspace</b><span>Every page as Markdown or HTML in folders, databases as CSV, with attachments, readable without Kern. JSON keeps everything for re-importing.</span></div>
 					<div class="row">
 						<button class="btn" onclick={() => download('/export/workspace?as=md')}><Download size={14} />Markdown</button>
 						<button class="btn" onclick={() => download('/export/workspace?as=html')}>HTML</button>
@@ -597,5 +597,5 @@
 	.wide { width: min(320px, 100%); }
 	.test.ok { color: var(--c-green); }
 	.test.bad { color: var(--danger); }
-	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
+	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: var(--r-xs); }
 </style>

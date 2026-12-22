@@ -257,7 +257,7 @@
 
 <style>
   /* The same grammar as the Notes sidebar: ruled section heads, nav rows in --r-sm, the current row marked
-     by the level line at the sidebar's edge, counts as bare mono numerals. */
+     by a soft background, counts as bare mono numerals. */
   .sidebar {
     width: var(--sidebar-w);
     flex: none;
@@ -306,7 +306,6 @@
   li a:hover { background: var(--bg-hover); color: var(--text); }
   li a:global(.drop-hover) { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--accent); }
   li a.active { background: var(--bg-active); color: var(--text); }
-  li a.active::before { content: ''; position: absolute; left: -8px; top: 5px; bottom: 5px; width: var(--level-w); background: var(--level); border-radius: 0 1px 1px 0; }
   li a :global(svg) { flex: none; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Counts are readouts: bare mono numerals, in the accent when mail is waiting. */

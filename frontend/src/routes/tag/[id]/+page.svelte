@@ -189,7 +189,7 @@
 	.bms { display: flex; flex-direction: column; gap: 2px; }
 	.bm { display: flex; align-items: center; gap: 10px; padding: 5px 6px; border-radius: var(--radius-sm); color: inherit; text-decoration: none; font-size: 14px; }
 	.bm:hover { background: var(--hover); }
-	.th { flex: none; width: 40px; height: 24px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
+	.th { flex: none; width: 40px; height: 24px; border-radius: var(--r-xs); overflow: hidden; background: var(--surface-2); }
 	.th img { width: 100%; height: 100%; object-fit: cover; }
 	.bt { flex: 0 1 auto; }
 	.bm .faint { flex: 1; font-size: 12.5px; }

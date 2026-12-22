@@ -394,7 +394,7 @@
 	.job { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); text-align: left; font-size: 13px; color: var(--text-2); }
 	.job:first-child { border-top: 0; }
 	.job:hover { background: var(--hover); color: var(--text); }
-	.job.on { background: var(--surface-2); color: var(--text); font-weight: 550; box-shadow: inset 2px 0 0 var(--accent); }
+	.job.on { background: var(--surface-2); color: var(--text); font-weight: 550; }
 	.jnote { margin: 0 0 6px; font-size: 12.5px; color: var(--text-2); }
 	.logwrap { position: relative; }
 	.log { height: min(62vh, 640px); min-height: 220px; overflow: auto; padding: 8px 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--code-bg); font: 12.5px/1.55 var(--font-mono); }

@@ -46,7 +46,7 @@
 <div class="eq" class:editing>
 	<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 	<div class="view" onclick={edit} title="Click to edit">
-		{#if (editing ? draft : block.props.tex)?.trim()}{@html rendered}{:else}<span class="faint">Empty equation — click to write LaTeX</span>{/if}
+		{#if (editing ? draft : block.props.tex)?.trim()}{@html rendered}{:else}<span class="faint">Empty equation. Click to write LaTeX</span>{/if}
 	</div>
 	{#if editing}
 		<textarea class="input" bind:this={area} bind:value={draft} rows="2" spellcheck="false" placeholder="e = mc^2"

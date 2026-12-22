@@ -482,7 +482,7 @@
 	.found { display: grid; grid-template-columns: minmax(0, var(--col)) minmax(0, 360px); gap: 56px; padding: 14px 16px 72px var(--gut); }
 	.col { min-width: 0; }
 	.found article { position: relative; padding: 12px 0 14px; }
-	.found article.active::before { content: ''; position: absolute; left: -16px; top: 12px; bottom: 14px; width: var(--level-w); background: var(--level); }
+	.found article.active { background: var(--hover); box-shadow: 0 0 0 10px var(--hover); border-radius: var(--r-xs); }
 	.src { display: flex; align-items: center; gap: 10px; min-width: 0; margin-bottom: 4px; color: var(--text); }
 	.badge { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-size: 13px; font-weight: 600; color: hsl(var(--hue) 45% 34%); background: hsl(var(--hue) 55% 92%); }
 	:global(:root:not([data-theme='light'])) .badge { color: hsl(var(--hue) 70% 80%); background: hsl(var(--hue) 22% 23%); }

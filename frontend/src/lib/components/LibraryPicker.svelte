@@ -44,7 +44,7 @@
 	.grid { overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
 	.item { display: flex; flex-direction: column; gap: 3px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius); text-align: left; }
 	.item:hover { border-color: var(--accent); }
-	.item img, .ico { width: 100%; height: 86px; object-fit: cover; border-radius: 4px; background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
+	.item img, .ico { width: 100%; height: 86px; object-fit: cover; border-radius: var(--r-sm); background: var(--surface-2); display: grid; place-items: center; color: var(--text-3); }
 	.name { font-size: 12.5px; }
 	.sz { font-size: 11px; }
 </style>

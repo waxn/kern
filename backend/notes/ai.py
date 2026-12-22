@@ -643,7 +643,7 @@ def _openai_compatible(cfg: dict, key: str, system: str, prompt: str) -> str:
         if e.code in (401, 403):
             raise AIError(f"The provider rejected the API key{': ' + detail if detail else '.'}", e.code)
         if e.code == 404:
-            raise AIError(f"Not found — check the base URL and model name{': ' + detail if detail else '.'}", 404)
+            raise AIError(f"Not found. Check the base URL and model name{': ' + detail if detail else '.'}", 404)
         if e.code == 429:
             raise AIError("The provider's rate limit was reached. Try again in a minute.", 429)
         raise AIError(f"The provider returned an error ({e.code}){': ' + detail if detail else '.'}", 502)

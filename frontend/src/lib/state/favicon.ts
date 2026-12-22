@@ -63,8 +63,8 @@ export function faviconSvg(part: PartKey, dot = false, day = new Date().getDate(
 	const id = `kg${part}${++uid}`; // unique: several marks share one page
 	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">`
 		+ `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs>`
-		+ `<rect width="32" height="32" rx="5" fill="url(#${id})"/>`
-		+ `<rect x=".5" y=".5" width="31" height="31" rx="4.5" fill="none" stroke="#fff" stroke-opacity=".14"/>`
+		+ `<rect width="32" height="32" rx="7" fill="url(#${id})"/>`
+		+ `<rect x=".5" y=".5" width="31" height="31" rx="6.5" fill="none" stroke="#fff" stroke-opacity=".14"/>`
 		+ glyph(part, bottom, day)
 		+ (dot ? `<circle cx="25.6" cy="6.4" r="5.4" fill="#ffd23f" stroke="${bottom}" stroke-width="2"/>` : '')
 		+ `</svg>`;

@@ -173,8 +173,8 @@
 	/* A shortcut hint means nothing on a touch screen. */
 	@media (hover: none) and (pointer: coarse) { .find kbd { display: none; } }
 	.new { height: 42px; padding: 0 18px; font-size: 14px; }
-	/* A notice: square on the side of the level line, which marks it. */
-	.news { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 4px; padding: 12px 14px 12px 16px; border-radius: 0 var(--r-sm) var(--r-sm) 0; background: var(--surface); border: 1px solid var(--border); box-shadow: inset var(--level-w) 0 0 var(--level); }
+	/* A notice: a soft panel on the page. */
+	.news { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 18px 0 4px; padding: 12px 14px 12px 16px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border); }
 	.news div { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 2px; }
 	.news span { color: var(--text-2); font-size: 12.5px; }
 	.news a.btn { text-decoration: none; }

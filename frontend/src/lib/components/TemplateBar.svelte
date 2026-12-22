@@ -49,7 +49,7 @@
 		</label>
 		<label>Apply when tagged
 			<select class="input" value={t.template_tag ?? ''} onchange={(e) => bind({ template_tag: e.currentTarget.value || null })}>
-				<option value="">—</option>
+				<option value="">None</option>
 				{#each ws.tags as tag (tag.id)}<option value={tag.id}>#{tag.name}</option>{/each}
 			</select>
 		</label>

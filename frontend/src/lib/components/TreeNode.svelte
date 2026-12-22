@@ -130,14 +130,12 @@
 	.row { position: relative; display: flex; align-items: center; height: var(--row-h); padding-right: 4px; border-radius: var(--r-sm); color: var(--text-2); }
 	.row:hover { background: var(--hover); color: var(--text); }
 	.row.active { background: var(--active); color: var(--text); }
-	/* The level line: the page you are on, marked at the sidebar's edge. */
-	.row.active::after { content: ''; position: absolute; left: -6px; top: 5px; bottom: 5px; width: var(--level-w); background: var(--level); border-radius: 0 1px 1px 0; }
 	.row.dragging { opacity: 0.4; }
 	.row.drop-inside { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 	.row.drop-before::before, .row.drop-after::after { content: ''; position: absolute; left: 8px; right: 4px; height: 2px; background: var(--accent); border-radius: 1px; }
 	.row.drop-before::before { top: -1px; }
 	.row.drop-after::after { bottom: -1px; }
-	.chev { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 3px; color: var(--text-3); }
+	.chev { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: var(--r-xs); color: var(--text-3); }
 	.chev:hover { background: var(--active); color: var(--text); }
 	.chev :global(svg) { transition: transform 0.12s var(--ease); }
 	.chev.open :global(svg) { transform: rotate(90deg); }

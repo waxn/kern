@@ -179,7 +179,7 @@
 	.rel .truncate { flex: 1; }
 	.why { font-size: 11px; white-space: nowrap; }
 	.none { margin: 4px; }
-	.quote { margin: 0 4px 8px; padding-left: 8px; border-left: 2px solid var(--accent); color: var(--text-2); }
+	.quote { margin: 0 4px 8px; padding-left: 8px; border-left: 2px solid var(--border-strong); color: var(--text-2); }
 	dl { display: grid; grid-template-columns: 74px 1fr; gap: 4px 8px; margin: 0 4px; font-size: 12.5px; }
 	dt { color: var(--text-3); }
 	dd { margin: 0; color: var(--text-2); }

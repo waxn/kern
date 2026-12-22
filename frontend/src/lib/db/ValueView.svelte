@@ -50,7 +50,7 @@
 {/if}
 
 <style>
-	.rel { display: inline-flex; align-items: center; gap: 3px; padding: 0 5px; border-radius: 4px; background: var(--active); font-size: 12px; height: 19px; max-width: 180px; overflow: hidden; white-space: nowrap; }
+	.rel { display: inline-flex; align-items: center; gap: 3px; padding: 0 5px; border-radius: var(--r-xs); background: var(--active); font-size: 12px; height: 19px; max-width: 180px; overflow: hidden; white-space: nowrap; }
 	.txt { font-size: 12.5px; color: var(--text-2); }
 	.link { color: var(--accent); }
 	.stars { color: var(--accent); font-size: 12px; letter-spacing: 1px; }

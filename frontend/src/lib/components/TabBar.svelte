@@ -36,7 +36,7 @@
 
 <style>
 	/* Index tabs, like the cut tabs down a field book's edge: the open one takes the page's colour, joins the
-	   page through the bar's bottom rule, and carries the level line on its top edge. Each tab has a
+	   page through the bar's bottom rule. Each tab has a
 	   small tick in its service's colour, so a Mail tab among Notes tabs shows which it is. */
 	.tabbar { flex: none; display: flex; align-items: flex-end; gap: 4px; height: 36px; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--bg-side); user-select: none; }
 	.tabbar > .icon-btn { align-self: center; }
@@ -44,7 +44,7 @@
 	.tab { position: relative; flex: 0 1 200px; min-width: 76px; display: flex; align-items: center; gap: 7px; height: 31px; padding: 0 4px 0 10px; border-radius: var(--r-sm) var(--r-sm) 0 0; color: var(--text-3); cursor: pointer; transition: background 0.12s var(--ease), color 0.12s var(--ease); }
 	.tab + .tab::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 1px; background: var(--border-strong); }
 	.tab:hover { background: var(--hover); color: var(--text-2); }
-	.tab.active { height: 32px; margin-bottom: -1px; background: var(--bg); color: var(--text); box-shadow: inset 0 var(--level-w) 0 var(--level), inset 1px 0 0 var(--border), inset -1px 0 0 var(--border); }
+	.tab.active { height: 32px; margin-bottom: -1px; background: var(--bg); color: var(--text); box-shadow: inset 1px 0 0 var(--border), inset -1px 0 0 var(--border), inset 0 1px 0 var(--border); }
 	.tab.active::before, .tab.active + .tab::before { display: none; }
 	.tab:focus-visible { outline-offset: -2px; }
 	.tick { flex: none; width: 6px; height: 6px; border-radius: 1px; background: var(--part); }

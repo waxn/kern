@@ -129,11 +129,11 @@ class Log:
         return self.phases[-1] if self.phases and self.phases[-1].get("status") == "running" else None
 
     def phase(self, name: str, detail: str = ""):
-        """End the running phase (as done) and begin another: ``[12:00:01] ▸ name — detail``."""
+        """End the running phase (as done) and begin another: ``[12:00:01] ▸ name: detail``."""
         self.end()
         now = time.time()
         self.phases.append({"name": name, "status": "running", "t": now, "started": _iso(now), "seconds": None, "detail": detail})
-        self.line(f"\n{stamp(now)} ▸ {name}" + (f" — {detail}" if detail else ""))
+        self.line(f"\n{stamp(now)} ▸ {name}" + (f": {detail}" if detail else ""))
         self._save()
 
     def end(self, ok: bool = True, note: str = ""):
@@ -360,7 +360,7 @@ def finish(dep: Deployment, ok: bool, error: str = "", note: str = "") -> None:
         lg.end(ok, "" if ok else "failed")
         total = f" · {fmt_seconds(time.time() - dep.started.timestamp())} in total" if dep.started else ""
         if ok:
-            lg.line(f"\n{stamp()} ✓ Live{' — ' + note if note else ''}{total}")
+            lg.line(f"\n{stamp()} ✓ Live{': ' + note if note else ''}{total}")
         elif error == "Cancelled.":
             lg.line(f"\n{stamp()} ✗ Cancelled{total}")
         else:

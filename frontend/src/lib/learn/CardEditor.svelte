@@ -102,7 +102,7 @@
 			</div>
 
 			{#if kind === 'cloze'}
-				<div class="lbl">Text <span class="faint">— wrap answers in {'{{double braces}}'}; add a hint with {'{{answer::hint}}'}</span></div>
+				<div class="lbl">Text <span class="faint">(wrap answers in {'{{double braces}}'}; add a hint with {'{{answer::hint}}'})</span></div>
 				<RichField bind:this={frontField} bind:value={front} cloze autofocus placeholder={'The capital of France is {{Paris}}.'} minRows={3} />
 				<div class="row">
 					<button class="btn" onclick={() => frontField?.makeCloze()} title="Ctrl+Shift+C"><Braces size={13} />Make selection a gap</button>
@@ -160,7 +160,7 @@
 	.preview { padding: 12px 14px; border-radius: var(--radius); background: var(--surface-2); }
 	.preview hr { border: 0; border-top: 1px solid var(--border-strong); margin: 10px 0; }
 	.note { margin: 0; color: var(--text-2); font-size: 13px; }
-	.note code { font-family: var(--font-mono); background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
+	.note code { font-family: var(--font-mono); background: var(--code-bg); padding: 0 4px; border-radius: var(--r-xs); }
 	.foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 	.deck { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
 	.grow { flex: 1; }

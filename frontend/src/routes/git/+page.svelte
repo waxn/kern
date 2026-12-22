@@ -25,7 +25,7 @@
 	const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 	let nameError = $derived(
 		!name ? '' : !NAME_RE.test(name) ? 'Letters, digits, “.”, “-” and “_” only; start with a letter or digit.'
-			: /\.git$/i.test(name) ? 'Leave off the “.git” — it is added to the clone URL.'
+			: /\.git$/i.test(name) ? 'Leave off the “.git”. It is added to the clone URL.'
 			: name.includes('..') ? 'No “..” please.'
 			: repos.some((r) => r.name === name) ? 'A repository with that name already exists.' : ''
 	);

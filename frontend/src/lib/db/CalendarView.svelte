@@ -139,7 +139,7 @@
 	.today .num { background: var(--accent); color: var(--on-accent); font-weight: 650; }
 	.add { width: 20px; height: 20px; opacity: 0; margin-right: auto; }
 	.day:hover .add { opacity: 1; }
-	.ev { display: block; padding: 2px 6px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); text-decoration: none; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.ev { display: block; padding: 2px 6px; border-radius: var(--r-xs); background: var(--surface); border: 1px solid var(--border); text-decoration: none; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.ev:hover { border-color: var(--border-strong); background: var(--surface-2); }
 	@media (max-width: 760px) { .day { min-height: 70px; } .ev { font-size: 11px; padding: 1px 3px; } }
 </style>

@@ -168,7 +168,7 @@
 	.item span { font-size: 12px; }
 	button.item:hover { background: var(--hover); }
 	.item.on { background: var(--active); }
-	.item.current { border-left: 3px solid var(--accent); border-radius: 0 var(--radius) var(--radius) 0; margin-bottom: 4px; }
+	.item.current { background: var(--active); border-radius: var(--radius); margin-bottom: 4px; }
 	.none { padding: 10px; font-size: 12.5px; }
 	main { flex: 1; min-width: 0; overflow-y: auto; }
 	.banner { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 20px; background: color-mix(in srgb, var(--c-orange) 16%, var(--bg)); border-bottom: 1px solid var(--border); }

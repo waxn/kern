@@ -79,7 +79,7 @@
 	}
 </script>
 
-<p class="lede">Each person has a separate workspace. You can add accounts, approve sign-ups and remove people here — you cannot read anyone's pages.</p>
+<p class="lede">Each person has a separate workspace. You can add accounts, approve sign-ups and remove people here, but you cannot read anyone's pages.</p>
 
 {#if pending.length}
 	<div class="notice">

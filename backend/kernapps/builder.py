@@ -571,17 +571,17 @@ def _context(app: App, sess: Session) -> str:
     gd, sha = sess._head()
     files = [f["path"] for f in source.list_files(app, gd, sha)] if sha else []
     lines = [
-        f"App: {app.name} — served at /{app.slug}/ (Kern strips /{app.slug} before requests reach it: "
+        f"App: {app.name}, served at /{app.slug}/ (Kern strips /{app.slug} before requests reach it: "
         f"{'yes' if app.strip_prefix else 'no'}).",
         f"Description: {app.description or '(none)'}",
         f"Who can open it: {dict(App._meta.get_field('access').choices)[app.access]}. Public paths: {', '.join(app.public_paths or []) or 'none'}.",
-        f"State: {app.state}{' — ' + app.state_detail if app.state_detail else ''}.",
+        f"State: {app.state}{': ' + app.state_detail if app.state_detail else ''}.",
         f"Code: {'Kern repository ' + app.repo if app.source == 'kern' else app.git_url}, branch {app.branch}.",
         f"Environment variables set in Kern: {', '.join(sorted(core.get_env(app))) or 'none'}.",
         f"Files: {', '.join(files[:80]) or 'none yet'}{' …' if len(files) > 80 else ''}.",
     ]
     if dep:
-        lines.append(f"Newest deployment: #{dep.number}, {dep.status}{' — ' + dep.error if dep.error else ''}.")
+        lines.append(f"Newest deployment: #{dep.number}, {dep.status}{': ' + dep.error if dep.error else ''}.")
     lines.append(f"Today is {timezone.localdate():%A %Y-%m-%d}.")
     return "\n".join(lines)
 

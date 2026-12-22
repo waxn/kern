@@ -11,29 +11,29 @@
 	--font-num: 'Atkinson Hyperlegible Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 	--font-mono: var(--font-num);
 	--font-editor: var(--font-sans);
-	/* Shape: cut corners, not pills. Round is kept only where round means something (a task's check
-	   circle, a radio, a switch knob).
-	   - things you press, fields, nav rows, tabs and menu items: 4px (--r-sm)
-	   - chips, code, kbd and highlights: 2px (--r-xs)
-	   - menus and popovers: 6px; dialogs, cards and panes: 8px
+	/* Shape: soft corners, not pills. Fully round is kept for what round means (a task's check circle,
+	   a radio, a switch knob, an avatar).
+	   - things you press, fields, nav rows, tabs and menu items: 7px (--r-sm)
+	   - chips, code, kbd and highlights: 4px (--r-xs)
+	   - menus and popovers: 10px; dialogs, cards and panes: 14px
 	   A corner inside another keeps the gap even: inner radius = outer radius - padding. */
-	--r-xs: 2px;
-	--r-sm: 4px;
-	--r-md: 6px;
-	--r-lg: 8px;
+	--r-xs: 4px;
+	--r-sm: 7px;
+	--r-md: 10px;
+	--r-lg: 14px;
 	--r-full: 999px;
 	--radius: var(--r-sm);
 	--radius-sm: var(--r-xs);
-	--row-h: 28px;
+	--row-h: 30px;
 	--block-gap: 1px;
 	--editor-size: 15.5px;
 	--ease: cubic-bezier(0.2, 0, 0, 1);
-	/* The level line: the one line of colour, and its one job is to mark position (the open tab, the
-	   current row, the edge of a notice). Drawn in the accent, so a user's own accent repaints it. */
+	/* The underline under a chosen tab (mail's categories). The current row elsewhere is marked by its
+	   soft background alone: no coloured stripes down the side of things. */
 	--level: var(--accent);
 	--level-w: 2px;
-	/* The fold down the middle of the home spread: decoration only, so it may be fainter than 3:1. */
-	--rule: color-mix(in srgb, var(--accent) 45%, var(--border));
+	/* The fold down the middle of the home spread: a plain neutral rule, decoration only. */
+	--rule: var(--border-strong);
 }
 
 /* Colours, "Ink & paper". Each theme has its own neutral ramp (dark is not light turned upside down), all
@@ -101,7 +101,7 @@
 :root {
 	--pane: var(--surface);
 	--pane-border: color-mix(in srgb, var(--border) 75%, transparent);
-	--pane-radius: 8px;
+	--pane-radius: var(--r-lg);
 	/* Each service's mark (Search, Notes, Mail, Files, Calendar, Apps): told apart by hue and shape, never
 	   by the accent (Calendar's blue is a near neighbour of the ink, so it is the mark's shape that tells), which stays the one colour for things you can click (lib/state/parts.ts). */
 	--part-search: var(--c-pink);
@@ -113,7 +113,7 @@
 }
 
 :root[data-density='compact'] {
-	--row-h: 24px;
+	--row-h: 26px;
 	--editor-size: 14.5px;
 }
 :root[data-size='small'] { --editor-size: 14px; }
@@ -245,15 +245,14 @@ kbd {
 .empty { padding: 28px 16px; text-align: center; color: var(--text-2); border: 1px dashed var(--border-strong); border-radius: var(--r-lg); }
 .empty b { display: block; color: var(--text); font-weight: 650; margin-bottom: 2px; }
 
-/* Windows high contrast drops backgrounds and shadows: keep focus, the current row and the level line. */
+/* Windows high contrast drops backgrounds and shadows: keep focus and the current row. */
 @media (forced-colors: active) {
 	:focus-visible { outline: 2px solid Highlight; }
 	.btn, .input, .icon-btn { border: 1px solid ButtonText; }
 	[aria-current='page'], [aria-selected='true'] { outline: 1px solid Highlight; outline-offset: -1px; }
 	.chip, .badge, kbd { border: 1px solid CanvasText; }
-	/* The level line is drawn as a pseudo-element's fill, which forced colours would erase: keep it, in Highlight. */
-	.nav.active::before, .row.active::after { forced-color-adjust: none; }
-	.nav.active::before, .row.active::after { background: Highlight; }
+	/* The current row is only a background, which forced colours erase: outline it instead. */
+	.nav.active, .row.active, .row.open, a.active { outline: 1px solid Highlight; outline-offset: -1px; }
 }
 
 /* ---------- rich text (rendered from stored HTML, hence global) ---------- */

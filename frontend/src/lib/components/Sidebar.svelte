@@ -236,14 +236,13 @@
 </aside>
 
 <style>
-	/* A step under the page, so the work leads. Rows are ruled, not pills; the page you are on carries the
-	   level line at the sidebar's edge. */
+	/* A step under the page, so the work leads. The page you are on is marked by a soft background. */
 	.sidebar { position: relative; flex: none; display: flex; flex-direction: column; height: 100%; background: var(--bg-side); border-right: 1px solid var(--border); user-select: none; }
 	.top { padding: 2px 8px 4px; }
 	.nav { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; height: var(--row-h); padding: 0 8px; border-radius: var(--r-sm); color: var(--text-2); text-decoration: none; }
 	.nav:hover { background: var(--hover); color: var(--text); }
 	.nav.active { background: var(--active); color: var(--text); }
-	.nav.active::before { content: ''; position: absolute; left: -8px; top: 5px; bottom: 5px; width: var(--level-w); background: var(--level); border-radius: 0 1px 1px 0; }
+	.nav.active::before { content: none; }
 	.nav span { flex: 1; text-align: left; }
 	.intel :global(.sparkle) { transition: transform .35s var(--ease); }
 	.intel:hover :global(.sparkle) { transform: rotate(45deg) scale(1.08); }
@@ -291,7 +290,6 @@
 		.nav.sm { justify-content: center; padding: 0; height: 28px; }
 		.nav.sm span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 		.nav.sm .badge { position: absolute; top: 1px; right: 1px; font-size: 9.5px; }
-		.nav.sm.active::before { left: 3px; right: 3px; top: auto; bottom: 0; width: auto; height: var(--level-w); }
 	}
 	.who { flex: none; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 8px 0 10px; border-top: 1px solid var(--border); }
 	.av { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--r-sm); font-size: 11px; font-weight: 700; color: var(--text-2); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border-strong); }

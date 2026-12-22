@@ -124,5 +124,5 @@
 	.seg { display: flex; padding: 2px; border-radius: var(--r-sm); background: var(--surface-2); }
 	.seg button { padding: 3px 11px; border-radius: var(--r-xs); color: var(--text-2); }
 	.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--border-strong); }
-	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
+	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: var(--r-xs); }
 </style>

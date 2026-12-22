@@ -404,7 +404,7 @@
 											<span class="uses">
 												{#each f.used_in.slice(0, 2) as u (u.id ?? u.title)}
 													{#if u.id}<a href="/doc/{u.id}" class:trashed={u.trashed} onclick={(e) => { e.preventDefault(); open(`/doc/${u.id}`, e); }}>{u.title || 'Untitled'}</a>{:else}<span>{u.title}</span>{/if}
-												{:else}<span class="faint">—</span>{/each}
+												{:else}<span class="faint">–</span>{/each}
 												{#if f.used_in.length > 2}<span class="faint">+{f.used_in.length - 2}</span>{/if}
 											</span>
 										</td>
@@ -489,7 +489,7 @@
 	.new:hover { background: var(--surface-2); border-color: var(--field-border); }
 	.nav { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 16px; border-radius: var(--r-sm); color: var(--text-2); font-size: 14px; text-align: left; }
 	.nav:hover { background: var(--hover); color: var(--text); }
-	.nav.on { background: var(--active); color: var(--text); font-weight: 600; box-shadow: inset var(--level-w) 0 0 var(--level); }
+	.nav.on { background: var(--active); color: var(--text); font-weight: 600; }
 	.usage { margin: 14px 16px 0; font-size: 12.5px; line-height: 1.5; color: var(--text-3); }
 
 	.panel { flex: 1; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; margin: 0 14px 14px 0; border-radius: var(--pane-radius); background: var(--pane); border: 1px solid var(--pane-border); overflow: hidden; }
@@ -545,7 +545,7 @@
 	.table th button:hover { background: var(--hover); }
 	.table td { height: 48px; padding: 0 8px; border-bottom: 1px solid var(--border); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.table tbody tr:not(.grouprow):hover { background: var(--hover); }
-	.table tr.playing td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+	.table tr.playing td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 	.grouprow td { height: 40px; padding-top: 10px; font-weight: 550; color: var(--text); border-bottom: 0; }
 	.namecell { display: inline-flex; align-items: center; gap: 14px; max-width: 100%; min-width: 0; color: var(--text); font-weight: 500; text-align: left; vertical-align: middle; }
 	.infolder { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; font-size: 12px; color: var(--text-3); vertical-align: middle; }

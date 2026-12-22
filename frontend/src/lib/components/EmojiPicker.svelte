@@ -45,6 +45,6 @@
 	.top .input { flex: 1; }
 	.scroll { max-height: 260px; overflow-y: auto; }
 	.grid { display: grid; grid-template-columns: repeat(10, 1fr); }
-	.grid button { height: 30px; border-radius: 4px; font-size: 18px; line-height: 1; }
+	.grid button { height: 30px; border-radius: var(--r-sm); font-size: 18px; line-height: 1; }
 	.grid button:hover { background: var(--hover); }
 </style>

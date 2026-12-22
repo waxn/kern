@@ -647,11 +647,11 @@
     transition: background .1s;
   }
   .row:hover { background: color-mix(in srgb, var(--text) 3.5%, var(--pane)); }
-  /* The open conversation: a tint, and the level line on its left edge. */
-  .row.open { background: var(--bg-selected); box-shadow: inset var(--level-w) 0 0 var(--level); }
+  /* The open conversation: a tint. */
+  .row.open { background: var(--bg-selected); }
   .row.checked { background: color-mix(in srgb, var(--accent) 12%, var(--pane)); }
   .row.focus { box-shadow: inset 0 0 0 1px var(--line-strong); }
-  .row.open.focus { box-shadow: inset var(--level-w) 0 0 var(--level), inset 0 0 0 1px var(--line-strong); }
+  .row.open.focus { box-shadow: inset 0 0 0 1px var(--line-strong); }
   .hit { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; z-index: 0; padding: 0; }
   .hit:focus-visible { outline-offset: -2px; }
   /* The picture; the select box takes its place on hover, and stays while anything is picked. */
@@ -745,7 +745,7 @@
     .content { grid-template-columns: clamp(140px, 22%, 220px) minmax(0, 1fr) auto; grid-template-areas: 'who line2 meta' '. chips .'; column-gap: 16px; }
     .line2 { margin-top: 0; gap: 0; }
     .subject { max-width: 60%; }
-    .subject + .snippet:not(:empty)::before { content: '–\00a0'; margin-left: 6px; }
+    .subject + .snippet:not(:empty)::before { content: '-\00a0'; margin-left: 6px; }
     .line2 .otp { margin-left: 8px; }
     .chips { margin-top: 4px; }
     .star, .rowmenu { margin-top: 0; }

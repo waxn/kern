@@ -122,6 +122,6 @@
 	.state { width: 16px; display: grid; place-items: center; color: var(--text-3); }
 	.warn { grid-column: 2; color: var(--danger); font-size: 12px; margin: 0; }
 	p.warn { margin: 8px 0; }
-	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: 3px; overflow-wrap: anywhere; }
+	code { font-family: var(--font-mono); font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: var(--r-xs); overflow-wrap: anywhere; }
 	@media (max-width: 520px) { .part { grid-template-columns: 1fr; } .warn { grid-column: 1; } }
 </style>

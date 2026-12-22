@@ -202,7 +202,7 @@
 	.help { font-size: 12px; color: var(--text-2); }
 	.help summary { cursor: pointer; color: var(--text-3); }
 	.help p { margin: 6px 0; }
-	.help code { font-family: var(--font-mono); font-size: 11.5px; background: var(--code-bg); padding: 0 3px; border-radius: 3px; }
+	.help code { font-family: var(--font-mono); font-size: 11.5px; background: var(--code-bg); padding: 0 3px; border-radius: var(--r-xs); }
 	.actions { display: flex; gap: 6px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
 	.danger-text { color: var(--danger); }
 </style>

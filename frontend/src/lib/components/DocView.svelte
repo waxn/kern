@@ -189,9 +189,9 @@
 				{#if prefs.tabs.length <= 1}<TabCorner location={false} menu={false} />{/if}
 			</nav>
 			<span class="save" class:show={doc.saveState !== 'saved'} class:err={doc.saveState === 'error'} aria-live="polite">
-				{#if doc.conflict}<CloudOff size={13} /> Not saved — conflict
-				{:else if doc.saveState === 'error' && ws.offline}<CloudOff size={13} /> Offline — saved on this device
-				{:else if doc.saveState === 'error'}<CloudOff size={13} /> Not saved — retrying
+				{#if doc.conflict}<CloudOff size={13} /> Not saved: conflict
+				{:else if doc.saveState === 'error' && ws.offline}<CloudOff size={13} /> Offline, saved on this device
+				{:else if doc.saveState === 'error'}<CloudOff size={13} /> Not saved, retrying
 				{:else if doc.saveState === 'saved'}Saved{:else}Saving…{/if}
 			</span>
 			{#if doc.cardCount}

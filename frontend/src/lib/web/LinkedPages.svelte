@@ -175,7 +175,7 @@
 	.row { display: flex; align-items: center; gap: 2px; border-radius: var(--r-sm); }
 	.row:hover { background: var(--hover); }
 	.row.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-	.tw { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--text-3); }
+	.tw { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: var(--r-xs); color: var(--text-3); }
 	button.tw { cursor: pointer; }
 	.tw :global(svg) { transition: transform 0.12s; }
 	.tw.open :global(svg) { transform: rotate(90deg); }
