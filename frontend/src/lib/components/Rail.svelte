@@ -34,6 +34,7 @@
 		if (p === '/git' || p.startsWith('/git/')) return 'git';
 		if (p === '/apps' || p.startsWith('/apps/')) return 'apps';
 		if (p === '/web') return 'web';
+		if (p === '/home' || (p === '/' && surface() === 'home')) return 'search';
 		if (surface() === 'mail' || (isShared(p) && prefs.appMode === 'mail')) return 'mail';
 		return 'notes';
 	}

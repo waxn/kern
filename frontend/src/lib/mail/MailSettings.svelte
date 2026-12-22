@@ -4,6 +4,7 @@
   // images, templates, block list, phishing rules and changes that failed.
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import { CircleAlert, CircleCheck, KeyRound, Plug, Unplug } from '@lucide/svelte';
   import { ui } from '#lib/state/ui.svelte.ts';
   import { api } from './api.svelte.js';
@@ -21,6 +22,15 @@
   ];
   const blank = { address: '', login: '', from_name: '', imap_host: '', imap_port: 993, smtp_host: '', smtp_port: 465, smtp_security: 'ssl',
                   tls_verify: true, server_saves_sent: false, authserv_id: '', aliases: [] };
+
+  // One part at a time instead of one long page; the part is in the address (?s=mail&m=…), so a link or reload keeps it.
+  const PARTS = [['account', 'Account'], ['sorting', 'Sorting'], ['writing', 'Writing'], ['reading', 'Reading'], ['privacy', 'Privacy']];
+  const part = $derived(PARTS.some(([k]) => k === page.url.searchParams.get('m')) ? page.url.searchParams.get('m') : 'account');
+  function pickPart(k) {
+    const u = new URL(page.url);
+    u.searchParams.set('m', k);
+    goto(u.pathname + u.search, { replaceState: true, reset: false });
+  }
 
   let form = $state({ ...blank });
   let aliases = $state('');
@@ -297,7 +307,26 @@
     </div>
   </div>
 {:else}
+  <nav class="parts" aria-label="Mail settings">
+    {#each PARTS as [k, label] (k)}
+      {#if k !== 'sorting' || st.connected}
+        <button class:on={part === k} aria-current={part === k ? 'page' : undefined} onclick={() => pickPart(k)}>{label}{#if k === 'account' && failed.length}<i class="dot" aria-label="needs attention"></i>{/if}</button>
+      {/if}
+    {/each}
+  </nav>
+
+  {#if part === 'account'}
   <p class="lede">Kern syncs your mailbox over IMAP and sends over SMTP. The mail server stays the source of truth: changes on your phone show up here and the other way round. Your password is encrypted on this server and never sent back to the browser.</p>
+
+  {#if failed.length}
+    <div class="section-title">Changes that couldn't be saved</div>
+    <div class="group">
+      {#each failed as op (op.id)}
+        <div class="item"><div><b>{op.description}</b><span title={op.error}>{op.error.split(':')[0]} · {when(op.failedAt)}</span></div>
+          <div class="row"><button class="btn" onclick={() => opAction(op, 'retry')}>Retry</button><button class="btn ghost" onclick={() => opAction(op, 'dismiss')}>Dismiss</button></div></div>
+      {/each}
+    </div>
+  {/if}
 
   <div class="section-title">Account</div>
   <div class="group">
@@ -401,11 +430,14 @@
         {/if}
       </div>
     </div>
+  {/if}
+  {/if}
 
+  {#if part === 'sorting' && st.connected}
     <PrivateModels />
   {/if}
 
-  {#if prefsSrv.loaded}
+  {#if prefsSrv.loaded && part === 'writing'}
     <div class="section-title">Writing</div>
     <div class="group">
       {#if face}
@@ -449,7 +481,9 @@
         {:else}<span class="faint">None yet.</span>{/if}
       </div>
     </div>
+  {/if}
 
+  {#if prefsSrv.loaded && part === 'reading'}
     <div class="section-title">Reading</div>
     <div class="group">
       <div class="item"><div><b>Mark as read</b></div>{@render seg(prefsSrv.mark_read, [['open', 'When opened'], ['delay', 'After 2 s'], ['manual', 'Manually']], (v) => setPref({ mark_read: v }))}</div>
@@ -461,6 +495,7 @@
     </div>
   {/if}
 
+  {#if part === 'privacy'}
   <div class="section-title">Privacy and safety</div>
   <div class="group">
     <div class="item col"><div><b>Images</b><span>Remote images are blocked until you load them. These senders' images load automatically, through Kern's image proxy, so senders never see your address or browser.</span></div>
@@ -491,19 +526,15 @@
       </details>
     {/if}
   </div>
-
-  {#if failed.length}
-    <div class="section-title">Changes that couldn't be saved</div>
-    <div class="group">
-      {#each failed as op (op.id)}
-        <div class="item"><div><b>{op.description}</b><span title={op.error}>{op.error.split(':')[0]} · {when(op.failedAt)}</span></div>
-          <div class="row"><button class="btn" onclick={() => opAction(op, 'retry')}>Retry</button><button class="btn ghost" onclick={() => opAction(op, 'dismiss')}>Dismiss</button></div></div>
-      {/each}
-    </div>
   {/if}
 {/if}
 
 <style>
+  .parts { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 14px; }
+  .parts button { position: relative; height: 32px; padding: 0 14px; border: 1px solid var(--border); border-radius: 99px; background: none; color: var(--text-2); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; }
+  .parts button:hover { color: var(--text); background: var(--surface-2); }
+  .parts button.on { color: var(--text); background: var(--surface-2); border-color: var(--border-strong, var(--border)); }
+  .parts .dot { position: absolute; top: 5px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--danger, #d33); }
   .group { border: 1px solid var(--border); border-radius: var(--r-sm); margin-bottom: 8px; }
   .item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; border-top: 1px solid var(--border); flex-wrap: wrap; }
   .item.col { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }

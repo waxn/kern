@@ -17,6 +17,7 @@
 	import { setFaviconPart } from '#lib/state/favicon.ts';
 	import { partOf } from '#lib/state/parts.ts';
 	import Homepage from '#lib/home/Homepage.svelte';
+	import Rail from '#lib/components/Rail.svelte';
 
 	let { children } = $props();
 	let systemLight = $state(false);
@@ -151,7 +152,11 @@
 {#if view === 'app'}
 	<AppShell {children} />
 {:else if view === 'home'}
-	<Homepage />
+	<!-- The search page keeps the rail of parts on the left, like every other page (a phone has the launcher instead). -->
+	<div class="home-shell" style:--join="var(--bg)">
+		<Rail />
+		<div class="home-main"><Homepage /></div>
+	</div>
 {:else if view === 'setup'}
 	<Setup />
 {:else if view === 'landing'}
@@ -172,4 +177,7 @@
 <style>
 	.splash { height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--text-2); text-align: center; padding: 20px; }
 	.splash b { color: var(--text); font-weight: 600; }
+	.home-shell { display: flex; height: 100dvh; background: var(--bg-rail); }
+	.home-main { flex: 1; min-width: 0; overflow-y: auto; }
+	@media (max-width: 760px) { .home-shell > :global(.rail) { display: none; } }
 </style>

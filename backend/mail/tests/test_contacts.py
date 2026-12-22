@@ -464,3 +464,27 @@ def test_a_company_writing_from_another_address_is_not_an_impersonation(loaded, 
     contact_photos.site_icon("acme.test")
     shown = contacts.photo_versions()
     assert "noreply@eu.us.acme.test" in shown and "alerts@acme.test" not in shown
+
+
+def test_upgrading_forgets_old_no_icon_marks_so_senders_are_looked_up_again():
+    """Migration 0014: the old rules marked most senders "nothing found" for a month; those marks go,
+    found pictures and BIMI logo checks stay."""
+    import importlib
+
+    from django.apps import apps as django_apps
+    from django.db import connection
+
+    now = timezone.now()
+    ContactPhoto.objects.create(address="noreply@eu.us.acme.test", checked_at=now)
+    ContactPhoto.objects.create(address="~acme.test", checked_at=now)
+    ContactPhoto.objects.create(address="@acme.test", checked_at=now)
+    ContactPhoto.objects.create(address="pat@acme.test", source="site", data=b"png", checked_at=now, version=1)
+    mig = importlib.import_module("mail.migrations.0014_look_again_for_company_icons")
+
+    class Editor:
+        pass
+
+    editor = Editor()
+    editor.connection = connection
+    mig.forget_misses(django_apps, editor)
+    assert sorted(ContactPhoto.objects.values_list("address", flat=True)) == ["@acme.test", "pat@acme.test"]
