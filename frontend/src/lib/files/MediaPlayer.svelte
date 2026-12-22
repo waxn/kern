@@ -118,7 +118,7 @@
 			const g = c.getContext('2d')!;
 			g.scale(dpr, dpr);
 			const css = getComputedStyle(c);
-			const on = css.getPropertyValue('--accent').trim() || '#bccf68';
+			const on = css.getPropertyValue('--accent').trim() || '#7db1e6';
 			const off = css.getPropertyValue('--wave-off').trim() || '#666';
 			const bars = Math.max(20, Math.floor(w / 3));
 			const played = (pct / 100) * bars;

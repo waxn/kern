@@ -24,11 +24,11 @@ describe('fitAccent', () => {
 		return (x + 0.05) / (y + 0.05);
 	};
 	it('leaves an accent that already reads alone', () => {
-		expect(fitAccent('#bccf68', '#131714')).toBe('#bccf68');
-		expect(fitAccent('#55700f', '#f4f7f5')).toBe('#55700f');
+		expect(fitAccent('#7db1e6', '#171411')).toBe('#7db1e6');
+		expect(fitAccent('#2c68a0', '#f8f5f2')).toBe('#2c68a0');
 	});
 	it('deepens a pale pick on a light page and lightens a dark pick on a dark one', () => {
-		for (const [a, page] of [['#e2a85a', '#f4f7f5'], ['#dc8fb9', '#f4f7f5'], ['#2a3f80', '#131714']])
+		for (const [a, page] of [['#e2a85a', '#f8f5f2'], ['#dc8fb9', '#f8f5f2'], ['#2a3f80', '#171411']])
 			expect(ratio(fitAccent(a, page), page)).toBeGreaterThanOrEqual(4.5);
 	});
 	it('ignores anything that is not a hex color', () => expect(fitAccent('tomato', '#fff')).toBe('tomato'));

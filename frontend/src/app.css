@@ -1,8 +1,8 @@
 @import '@fontsource-variable/atkinson-hyperlegible-next';
 @import '@fontsource-variable/atkinson-hyperlegible-mono';
 
-/* Kern's look, "Transit Book": the field book a surveyor keeps for himself. A cool green-grey paper (and
-   its night side), ruled rows instead of floating cards, every number set as a readout in the mono
+/* Kern's look, "Transit Book": the field book a surveyor keeps for himself. Warm grey paper written in
+   blue-black ink (and its night side), ruled rows instead of floating cards, every number set as a readout in the mono
    companion face, 4px cuts instead of pills, and one line of colour that only ever means "you are here". */
 :root {
 	--font-sans: 'Atkinson Hyperlegible Next Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -36,33 +36,33 @@
 	--rule: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 
-/* Colours. Each theme has its own neutral ramp (dark is not light turned upside down), all from one cool
-   green-grey: the sidebar sits a step under the page so the work leads, surfaces get lighter as they
-   rise, one accent (spirit-level yellow-green, in the gap between the Notes and Files marks) for what you
-   can act on, and danger only for danger. Token names stay put; theme.test.ts checks every pair. */
+/* Colours, "Ink & paper". Each theme has its own neutral ramp (dark is not light turned upside down), all
+   from one warm, barely-tinted grey: the sidebar sits a step under the page so the work leads, surfaces
+   get lighter as they rise, one accent (ink blue) for what you can act on, and danger, a brick red that
+   stays apart from the ink for red-green colour-blind eyes, only for danger. Token names stay put; theme.test.ts checks every pair. */
 :root,
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--bg-side: #0f1210;
-	--bg: #131714;
-	--surface: #191e1a;
-	--surface-2: #212722;
-	--hover: rgba(214, 230, 218, 0.055);
-	--active: rgba(214, 230, 218, 0.1);
-	--border: #272e29;
-	--border-strong: #38413a;
-	--field-border: #66716a; /* a field's edge: 3:1 on every ground (WCAG 1.4.11) */
-	--text: #e3e8e2;
-	--text-2: #a5aea6;
-	--text-3: #87918a;
-	--accent: #bccf68;
-	--on-accent: #161c05;
-	--on-danger: #1a0b08;
+	--bg-side: #12100d;
+	--bg: #171411;
+	--surface: #1e1b18;
+	--surface-2: #25221f;
+	--hover: rgba(236, 230, 222, 0.055);
+	--active: rgba(236, 230, 222, 0.1);
+	--border: #2c2a26;
+	--border-strong: #3b3935;
+	--field-border: #706d69; /* a field's edge: 3:1 on every ground (WCAG 1.4.11) */
+	--text: #ebe9e6;
+	--text-2: #b1ada9;
+	--text-3: #8d8a86;
+	--accent: #7db1e6;
+	--on-accent: #0b1723;
+	--on-danger: #1d0c0b;
 	--pane-sunken: color-mix(in srgb, var(--text) 7%, var(--surface)); /* tiles and fields: lighter than the panel in the dark */
-	--danger: #f2776d;
-	--shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(214, 230, 218, 0.08);
-	--code-bg: rgba(214, 230, 218, 0.07);
-	--c-gray: #99a29b; --c-brown: #c29d80; --c-orange: #e89a62; --c-yellow: #e2b553;
+	--danger: #db7472;
+	--shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(236, 230, 222, 0.08);
+	--code-bg: rgba(236, 230, 222, 0.07);
+	--c-gray: #a39e98; --c-brown: #c29d80; --c-orange: #e89a62; --c-yellow: #e2b553;
 	--c-green: #6cc6a0; --c-blue: #7daeea; --c-purple: #ac9bec; --c-pink: #e590c0; --c-red: #ef7b6f;
 	--tint: 18%;
 	--chip-ink: 85%;
@@ -70,26 +70,26 @@
 
 :root[data-theme='light'] {
 	color-scheme: light;
-	--bg-side: #e7ebe8;
-	--bg: #f4f7f5;
-	--surface: #fbfcfb;
-	--surface-2: #ecf0ed;
-	--hover: rgba(28, 44, 32, 0.05);
-	--active: rgba(28, 44, 32, 0.09);
-	--border: #d6dcd8;
-	--border-strong: #bec7c1;
-	--field-border: #7c8680;
-	--text: #141a17;
-	--text-2: #48524d;
-	--text-3: #5f6964;
-	--accent: #55700f;
+	--bg-side: #ece9e4;
+	--bg: #f8f5f2;
+	--surface: #fdfbfa;
+	--surface-2: #f1ede9;
+	--hover: rgba(48, 40, 32, 0.05);
+	--active: rgba(48, 40, 32, 0.09);
+	--border: #dcd8d4;
+	--border-strong: #cac7c2;
+	--field-border: #878480;
+	--text: #181613;
+	--text-2: #4e4b48;
+	--text-3: #6a6763;
+	--accent: #2c68a0;
 	--on-accent: #ffffff;
 	--on-danger: #ffffff;
 	--pane-sunken: color-mix(in srgb, var(--text) 4%, var(--bg-side)); /* tiles and fields: a shade under the canvas */
-	--danger: #b02a4a;
-	--shadow: 0 10px 30px rgba(22, 34, 26, 0.13), 0 0 0 1px rgba(22, 34, 26, 0.08);
-	--code-bg: rgba(28, 44, 32, 0.06);
-	--c-gray: #626a63; --c-brown: #8a5f44; --c-orange: #a3500e; --c-yellow: #94680a;
+	--danger: #ad3a3e;
+	--shadow: 0 10px 30px rgba(40, 32, 24, 0.13), 0 0 0 1px rgba(40, 32, 24, 0.08);
+	--code-bg: rgba(48, 40, 32, 0.06);
+	--c-gray: #67625c; --c-brown: #8a5f44; --c-orange: #a3500e; --c-yellow: #94680a;
 	--c-green: #1d7656; --c-blue: #2867b5; --c-purple: #6d52c2; --c-pink: #ad4079; --c-red: #bf392e;
 	--tint: 12%;
 	/* Chip and tag text is the part colour with a quarter of the ink in it: on its own tint, on the
@@ -103,7 +103,7 @@
 	--pane-border: color-mix(in srgb, var(--border) 75%, transparent);
 	--pane-radius: 8px;
 	/* Each service's mark (Search, Notes, Mail, Files, Calendar, Apps): told apart by hue and shape, never
-	   by the accent, which stays the one colour for things you can click (lib/state/parts.ts). */
+	   by the accent (Calendar's blue is a near neighbour of the ink, so it is the mark's shape that tells), which stays the one colour for things you can click (lib/state/parts.ts). */
 	--part-search: var(--c-pink);
 	--part-notes: var(--c-yellow);
 	--part-mail: var(--c-red);
