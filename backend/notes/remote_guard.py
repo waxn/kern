@@ -1,4 +1,5 @@
-"""Which remote addresses Kern may connect to on a user's behalf (push mirrors, webhooks).
+"""Which remote addresses Kern may connect to on a user's behalf (push mirrors, webhooks, S3
+backups).
 
 SECURITY: users type in URLs and the server connects to them. Without a check, any Kern user
 could make the server talk to machines on its private network (the database, a router's admin
@@ -75,8 +76,8 @@ def check_url(url: str, *, http: str = "yes") -> dict:
     addrs = resolve(u.hostname, port)
     public = all(_is_public(ipaddress.ip_address(a)) for a in addrs)
     if not public and not local_allowed():
-        raise RemoteNotAllowed(f"{u.hostname} is on a private network. An administrator can allow local git "
-                               "remotes and webhooks in Settings → Server.")
+        raise RemoteNotAllowed(f"{u.hostname} is on a private network. An administrator can allow git, "
+                               "webhooks and S3 on the local network in Settings → Server.")
     if u.scheme == "http" and http == "local" and public:
         raise RemoteNotAllowed("Only https:// URLs are allowed for public servers.")
     return {"url": url, "scheme": u.scheme, "host": u.hostname, "port": port, "addrs": addrs}

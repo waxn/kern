@@ -2,8 +2,10 @@
 import hashlib
 import base64
 import json
+import logging
 import os
 import re
+import sqlite3
 import tempfile
 import zipfile
 
@@ -17,10 +19,12 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from . import backup, porting, versions
+from . import backup, offsite, porting, versions
 from .models import Attachment, Block, CardNote, Database, Document, DocVersion, FileFolder
 from .views import as_uuid, attachment_json, bad, block_json, get_doc
 from .views_db import get_db
+
+log = logging.getLogger(__name__)
 
 
 def download(data: bytes, filename: str, mime: str, inline=False) -> HttpResponse:
@@ -376,8 +380,82 @@ def import_view(request):
 @api_view(["GET", "POST"])
 def backups(request):
     if request.method == "POST":
-        return Response(backup.create("manual"), status=201)
+        try:
+            made = backup.create("manual")
+        except (OSError, ValueError, sqlite3.DatabaseError) as e:
+            log.exception("a manual backup failed")
+            return bad(f"The backup could not be made. {backup.explain(e)}", 507 if "disk is full" in backup.explain(e) else 500)
+        _sync_later()
+        return Response(made, status=201)
     return Response(backup.list_backups())
+
+
+def _sync_later() -> None:
+    """Send the newest backup to S3 in the background, if that is set up."""
+    if not offsite.ready(offsite.config()):
+        return
+
+    def run():
+        try:
+            offsite.sync(now=True)
+        finally:
+            tenancy.close_connections()
+
+    tenancy.spawn(run)
+
+
+@api_view(["GET"])
+def backup_status(request):
+    return Response(backup.auto_status())
+
+
+@api_view(["GET", "PUT", "DELETE"])
+def backup_s3(request):
+    """Encrypted copies on S3 (offsite.py): the settings and how the last upload went."""
+    if request.method == "DELETE":
+        offsite.disconnect()
+        return Response(status=204)
+    if request.method == "PUT":
+        if not isinstance(request.data, dict):
+            return bad("Expected an object.")
+        try:
+            out = offsite.save(request.data)
+        except offsite.OffsiteError as e:
+            return bad(str(e))
+        _sync_later()
+        return Response(out)
+    return Response(offsite.public())
+
+
+@api_view(["POST"])
+def backup_s3_key(request):
+    """A new recovery key (shown this once), or {"confirm": <public half>}: the user has saved it."""
+    try:
+        if request.data.get("confirm"):
+            out = offsite.confirm(str(request.data["confirm"]))
+            _sync_later()
+            return Response(out)
+        return Response(offsite.renew_key())
+    except offsite.OffsiteError as e:
+        return bad(str(e))
+
+
+@api_view(["POST"])
+def backup_s3_sync(request):
+    """Try the upload of the newest backup again now."""
+    _sync_later()
+    return Response(offsite.public(), status=202)
+
+
+@api_view(["GET", "POST"])
+def backup_s3_copies(request):
+    """List the copies in the bucket, or bring one back into the list of backups: {name, recovery_key}."""
+    try:
+        if request.method == "POST":
+            return Response(offsite.fetch(str(request.data.get("name") or ""), request.data.get("recovery_key")), status=202)
+        return Response(offsite.remote_list())
+    except offsite.OffsiteError as e:
+        return bad(str(e))
 
 
 @api_view(["GET", "DELETE"])
@@ -417,6 +495,7 @@ def backup_upload_restore(request):
         for chunk in f.chunks():
             tmp.write(chunk)
         tmp.close()
+        offsite.open_upload(tmp.name, request.data.get("recovery_key"))  # an encrypted copy from S3
         return Response(backup.restore(tmp.name))
     except (ValueError, OSError, KeyError) as e:
         return bad(str(e))

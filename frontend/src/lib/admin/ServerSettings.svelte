@@ -89,8 +89,8 @@
 			<Toggle checked={cfg.allow_local_mail} label="Local mail servers" onchange={(v) => save({ allow_local_mail: v })} />
 		</div>
 		<div class="item">
-			<div><b>Git mirrors and webhooks on the local network</b><span>Off: push mirrors and webhooks may only reach public addresses, so nobody can point Kern at machines on your private network. Turn on to mirror to or notify a server you run at home.</span></div>
-			<Toggle checked={cfg.allow_local_git_remotes} label="Local git remotes and webhooks" onchange={(v) => save({ allow_local_git_remotes: v })} />
+			<div><b>Git mirrors, webhooks and S3 on the local network</b><span>Off: push mirrors, webhooks and S3 backups may only reach public addresses, so nobody can point Kern at machines on your private network. Turn on to mirror to, notify or back up to a server you run at home.</span></div>
+			<Toggle checked={cfg.allow_local_git_remotes} label="Local git remotes, webhooks and S3" onchange={(v) => save({ allow_local_git_remotes: v })} />
 		</div>
 		<div class="item">
 			<div><b>AI models on the local network</b><span>On: people can point Intelligence at a model server on your network (Ollama, LM Studio). Off: AI addresses must be public, so nobody can use Kern to probe machines on your private network.</span></div>

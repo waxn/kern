@@ -153,8 +153,8 @@ def remove_orphans() -> list[int]:
     if not found:
         return []
     if not App.objects.exists():
-        # Folders but no apps at all: more likely an empty or wrong database than everything deleted. App data
-        # is not in Kern's backups, so these folders may be the only copy: keep them.
+        # Folders but no apps at all: more likely an empty or wrong database than everything deleted. These
+        # folders may be newer than any backup, or the only copy: keep them.
         log.warning("apps: %s app folder(s) but no apps in the database; not removing any", len(found))
         return []
     known = set(App.objects.filter(pk__in=found).values_list("pk", flat=True))

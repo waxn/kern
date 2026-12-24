@@ -13,6 +13,9 @@
 	// Restoring from a backup
 	let file = $state<File | null>(null);
 	let dragging = $state(false);
+	/** An encrypted copy from S3 (.zip.age) opens with its recovery key. */
+	const sealed = $derived(!!file && file.name.endsWith('.age'));
+	let recoveryKey = $state('');
 	let needAccount = $state(false); // older backups carry no account
 	let progress = $state<number | null>(null);
 	let phase = $state('');
@@ -45,7 +48,7 @@
 
 	const canNext = $derived(
 		step === 0 ? code.trim().length >= 4
-		: mode === 'restore' ? !!file && (!needAccount || (userOk && pwOk))
+		: mode === 'restore' ? !!file && (!sealed || !!recoveryKey.trim()) && (!needAccount || (userOk && pwOk))
 		: step === 1 ? userOk && pwOk : step === 2 ? true : step === 3 ? addressesOk : siteName.trim().length > 0
 	);
 
@@ -70,6 +73,7 @@
 		const form = new FormData();
 		form.append('code', code.trim());
 		form.append('file', file);
+		if (sealed) form.append('recovery_key', recoveryKey.trim());
 		if (needAccount) {
 			form.append('username', username.trim());
 			form.append('email', email.trim());
@@ -183,14 +187,21 @@
 			ondragleave={() => (dragging = false)}
 			ondrop={(e) => { e.preventDefault(); dragging = false; pick(e.dataTransfer?.files?.[0]); }}
 		>
-			<input type="file" accept=".zip,application/zip" hidden disabled={busy} onchange={(e) => pick((e.currentTarget as HTMLInputElement).files?.[0])} />
+			<input type="file" accept=".zip,.age,application/zip" hidden disabled={busy} onchange={(e) => pick((e.currentTarget as HTMLInputElement).files?.[0])} />
 			<FileArchive size={22} />
 			{#if file}
 				<b>{file.name}</b><small>{size(file.size)} · click to choose another</small>
 			{:else}
-				<b>Choose a backup file</b><small>or drop a <code>kern-….zip</code> here</small>
+				<b>Choose a backup file</b><small>or drop a <code>kern-….zip</code> or an encrypted <code>kern-….zip.age</code> here</small>
 			{/if}
 		</label>
+		{#if sealed}
+			<label>
+				<span><KeyRound size={13} /> Recovery key</span>
+				<input class="input mono" type="password" bind:value={recoveryKey} placeholder="AGE-SECRET-KEY-1…" autocomplete="off" spellcheck="false" disabled={busy} />
+				<small>This copy is encrypted. The key was shown when S3 backups were set up.</small>
+			</label>
+		{/if}
 		{#if needAccount}
 			<p class="sub warn">This backup was made before backups saved the account. Choose the administrator's username and password; everything else is restored from the backup.</p>
 			<div class="grid">

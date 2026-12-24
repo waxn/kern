@@ -76,7 +76,12 @@
 			['GET / POST', '/api/backups', 'List, or create a backup now.'],
 			['GET / DELETE', '/api/backups/{name}', 'Download or delete.'],
 			['POST', '/api/backups/{name}/restore', 'Replace the workspace with a backup (a safety backup is made first).'],
-			['POST', '/api/backups/upload-restore', 'Restore from an uploaded backup (multipart field file).'],
+			['POST', '/api/backups/upload-restore', 'Restore from an uploaded backup (multipart field file; an encrypted one also needs recovery_key).'],
+			['GET', '/api/backups/status', 'When the last automatic backup was made, and why the last try failed.'],
+			['GET / PUT / DELETE', '/api/backups/s3', 'Encrypted copies on S3: state, settings (checked against the bucket), or stop copying.'],
+			['POST', '/api/backups/s3/key', 'Make a new recovery key, or {"confirm": pending} once it is saved.'],
+			['POST', '/api/backups/s3/sync', 'Try the upload of the newest backup again now.'],
+			['GET / POST', '/api/backups/s3/copies', 'List the copies, or bring one back: {"name", "recovery_key"}.'],
 			['GET', '/api/storage', 'Sizes and counts.'],
 			['GET / PATCH', '/api/settings', 'Key/value settings: prefs, flashcards, data.']
 		]]

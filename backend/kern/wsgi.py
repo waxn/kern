@@ -14,3 +14,8 @@ monitor.start()
 from accounts import housekeeping  # noqa: E402
 
 housekeeping.start()
+
+# The daily backup and its encrypted copy, also on days nobody opens Kern (notes/backup.py).
+from notes import backup  # noqa: E402
+
+backup.start()

@@ -6,11 +6,14 @@ repositories. Downloaded videos are optional ("backup_downloads" in the "data" s
 they are large and can be downloaded again. account.json holds the account the backup belongs
 to (username, email, password hash) and, for administrators, the server settings, so a new
 server can be set up straight from a backup. apps/<slug>/ holds each of the owner's apps: its
-settings (app.json) and its own data folder (data/), so one download has everything. Not included:
+settings (app.json) and its own data folder (data/), so one download has everything. offsite.json
+says where encrypted copies go (notes/offsite.py), without any key. Not included:
 the backups themselves and the secret key (a new one is made when missing), so settings Kern keeps
 encrypted (mail and AI keys, an app's environment) only open again on the server that made the backup.
 """
 import datetime as dt
+import errno
+import fcntl
 import json
 import logging
 import os
@@ -19,10 +22,12 @@ import shutil
 import sqlite3
 import tempfile
 import threading
+import time
 import zipfile
 
 from django.conf import settings
 from django.core.management import call_command
+from django.db import DatabaseError
 from kern import tenancy
 from django.utils import timezone
 
@@ -57,11 +62,65 @@ def __getattr__(name):  # backup.BACKUP_DIR: the active user's backup folder
     raise AttributeError(name)
 
 
-class _UserLock:
-    """One backup/restore at a time per user."""
+class _FileLock:
+    """A lock shared by every thread and process (Kern runs several web workers): a thread lock for
+    this process and flock() on a file for the others. The system lets go of it when a process dies."""
 
-    def _l(self):
-        return _locks.setdefault(tenancy.current_uid(), threading.Lock())
+    def __init__(self, path):
+        self.path = path
+        self._thread = threading.Lock()
+        self._fd = None
+
+    def _open(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        return os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+
+    def acquire(self, blocking: bool = True) -> bool:
+        if not self._thread.acquire(blocking):
+            return False
+        fd = None
+        try:
+            fd = self._open()
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except BaseException as e:
+            if fd is not None:
+                os.close(fd)
+            self._thread.release()
+            if isinstance(e, BlockingIOError):
+                return False
+            raise
+        self._fd = fd
+        return True
+
+    def release(self) -> None:
+        fd, self._fd = self._fd, None
+        os.close(fd)  # lets go of the flock
+        self._thread.release()
+
+    def locked(self) -> bool:
+        if self._thread.locked():
+            return True
+        if not os.path.exists(self.path):
+            return False
+        fd = self._open()
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
+        return False
+
+
+class _UserLock:
+    """One job of a kind at a time per user, whichever web worker it runs in."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def _l(self) -> _FileLock:
+        path = str(tenancy.data_dir() / f".{self.name}.lock")
+        return _locks.setdefault(path, _FileLock(path))
 
     def __enter__(self):
         self._l().acquire()
@@ -73,7 +132,44 @@ class _UserLock:
         return self._l().locked()
 
 
-_lock = _UserLock()
+_lock = _UserLock("backup")  # one backup or restore at a time
+
+
+def read_state(name: str) -> dict:
+    """A small JSON file in the user's folder. Kept out of the database, which a restore replaces."""
+    try:
+        with open(tenancy.data_dir() / name, encoding="utf-8") as f:
+            value = json.load(f)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(name: str, value: dict) -> None:
+    path = tenancy.data_dir() / name
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{name}-")  # mode 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(value, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def explain(e: BaseException) -> str:
+    """Why a backup failed, in words for Settings (the details are in the server log)."""
+    if isinstance(e, OSError):
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            return "The disk is full."
+        return e.strerror or str(e) or "A file could not be read or written."
+    if isinstance(e, sqlite3.OperationalError) and "disk is full" in str(e):
+        return "The disk is full."
+    if isinstance(e, ValueError):
+        return str(e)
+    return "Something went wrong; the server log has the details."
 
 
 def _db_path():
@@ -155,11 +251,97 @@ def create(kind: str = "manual", downloads: bool | None = None) -> dict:
         return _create(kind, downloads)
 
 
+TMP_PREFIX = ".backup-work-"  # working folders of _create; any found while the lock is held were left by a crash
+
+
+def _clean_leftovers() -> None:
+    """What a backup cut short (a restart, a full disk) left behind. The caller holds the lock."""
+    for n in os.listdir(tenancy.data_dir()):
+        if n.startswith(TMP_PREFIX):
+            shutil.rmtree(tenancy.data_dir() / n, ignore_errors=True)
+    for n in os.listdir(_bdir()):
+        if n.endswith(".zip.part") and NAME_RE.match(n[:-5]):
+            (_bdir() / n).unlink(missing_ok=True)
+
+
+def _stage_repo(repo, dest: str) -> bool:
+    """A consistent copy of a repository (hard links, so it takes no space). Git may be receiving a
+    push or tidying up at the same time: branches are read before objects, so none can name an object
+    that is not in the copy, and when an object goes away (repacked into another file) it starts over.
+    False if the repository was deleted meanwhile."""
+    for attempt in range(6):
+        shutil.rmtree(dest, ignore_errors=True)
+        try:
+            _link_repo(str(repo), dest)
+            return True
+        except FileNotFoundError:
+            if not os.path.isdir(repo):
+                shutil.rmtree(dest, ignore_errors=True)
+                return False
+            time.sleep(0.2 * (attempt + 1))
+    raise ValueError(f"The git repository {os.path.basename(repo)} kept changing while it was backed up.")
+
+
+def _link_repo(repo: str, dest: str) -> None:
+    def fail(e):
+        raise e
+
+    def take(rel_dir, strict, skip=()):
+        for dirpath, dirs, files in os.walk(os.path.join(repo, rel_dir), onerror=fail if strict else None):
+            if dirpath == os.path.join(repo, rel_dir):
+                dirs[:] = [d for d in dirs if d not in skip]
+            dirs[:] = [d for d in dirs if not d.startswith("tmp_")]  # a push still coming in
+            out = os.path.join(dest, os.path.relpath(dirpath, repo))
+            os.makedirs(out, exist_ok=True)
+            for f in files:
+                link(os.path.join(dirpath, f), os.path.join(out, f), strict)
+
+    def link(src, dst, strict):
+        name = os.path.basename(src)
+        if name.endswith(".lock") or name.startswith("tmp_"):  # a write in progress; its result is not final yet
+            return
+        try:
+            try:
+                os.link(src, dst)
+            except FileNotFoundError:
+                raise
+            except OSError:  # another disk, or one without hard links
+                shutil.copy2(src, dst)
+        except FileNotFoundError:
+            if strict:
+                raise
+
+    os.makedirs(dest)
+    # Loose branches, then packed ones (git packs a branch before it removes the loose file), then the
+    # rest, then loose objects and last the packs they may be moved into.
+    take("refs", False)
+    if os.path.exists(os.path.join(repo, "packed-refs")):
+        link(os.path.join(repo, "packed-refs"), os.path.join(dest, "packed-refs"), False)
+    for e in list(os.scandir(repo)):
+        if e.is_dir(follow_symlinks=False):
+            if e.name not in ("refs", "objects"):
+                take(e.name, False)
+        elif e.name != "packed-refs":
+            link(e.path, os.path.join(dest, e.name), False)
+    take("objects", True, skip=("pack",))
+    if os.path.isdir(os.path.join(repo, "objects", "pack")):
+        take(os.path.join("objects", "pack"), True)
+
+
+def _add(z: zipfile.ZipFile, full, name: str, compress_type=zipfile.ZIP_DEFLATED) -> None:
+    """Add a file, unless it was deleted since the folder was listed."""
+    try:
+        z.write(full, name, compress_type=compress_type)
+    except FileNotFoundError:
+        log.info("backup: %s was removed while the backup was made", name)
+
+
 def _create(kind: str, downloads: bool | None) -> dict:
     """create() without taking the lock (the caller holds it)."""
     if downloads is None:
         downloads = include_downloads_default()
     _bdir().mkdir(parents=True, exist_ok=True)
+    _clean_leftovers()
     stamp = timezone.now().strftime("%Y%m%d-%H%M%S")
     suffix = "" if kind == "manual" else "-" + kind
     name = f"kern-{stamp}{suffix}.zip"
@@ -168,64 +350,99 @@ def _create(kind: str, downloads: bool | None) -> dict:
         n += 1
         name = f"kern-{stamp}-{n}{suffix}.zip"
     path = _bdir() / name
-    tmpdir = tempfile.mkdtemp(dir=tenancy.data_dir())
+    partial = str(path) + ".part"
+    tmpdir = tempfile.mkdtemp(dir=tenancy.data_dir(), prefix=TMP_PREFIX)
     try:
         snap = os.path.join(tmpdir, "kern.sqlite3")
         tenancy.conn().ensure_connection()
         dst = sqlite3.connect(snap)
-        with dst:
-            tenancy.conn().connection.backup(dst)  # consistent even while the app is writing
-        from mail import lifecycle as mail_lifecycle
-        mail_lifecycle.scrub_backup(dst)  # downloaded messages stay out (they're on the mail server)
-        dst.execute("VACUUM")
-        dst.close()
+        damaged = False
+        try:
+            with dst:
+                tenancy.conn().connection.backup(dst)  # consistent even while the app is writing
+            if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("quick_check found damage")
+            from mail import lifecycle as mail_lifecycle
+            mail_lifecycle.scrub_backup(dst)  # downloaded messages stay out (they're on the mail server)
+            dst.execute("VACUUM")
+        except sqlite3.DatabaseError as e:
+            if isinstance(e, sqlite3.OperationalError):  # a full disk, say
+                raise
+            if kind != "prerestore":
+                # It must not push the good backups out of the last seven.
+                raise ValueError("The database is damaged, so no backup was made. Your older backups are kept; "
+                                 "restore one of them.") from e
+            damaged = True  # about to be replaced by a good one: keep what there is, as it is
+            log.warning("the database is damaged; the safety copy before the restore holds it as it is")
+        finally:
+            dst.close()
         from .models import Attachment, Card, Document
         from .models_web import WebArchive
+        from . import offsite
         git = _git_root()
-        repos = sorted(d for d in os.listdir(git) if d.endswith(".git") and os.path.isdir(git / d))
+        git_copy = os.path.join(tmpdir, "git")
+        repos = [d for d in sorted(os.listdir(git)) if d.endswith(".git") and os.path.isdir(git / d)
+                 and _stage_repo(git / d, os.path.join(git_copy, d))]
         account = _account()
+
+        def ask(fn, default):
+            try:
+                return fn()
+            except DatabaseError:
+                if not damaged:
+                    raise
+                return default
+
         manifest = {
             "app": "kern", "format": 2, "created_at": timezone.now().isoformat(), "kind": kind,
-            "migration": _latest_migration(),
+            "migration": ask(_latest_migration, ""),
             "contents": {"database": True, "files": True, "git": True, "downloads": bool(downloads),
                          "account": account is not None, "server_settings": bool(account and "site" in account),
                          "apps": True},
             "owner": account["username"] if account else None,
-            "counts": {"documents": Document.objects.count(), "cards": Card.objects.count(),
-                       "files": Attachment.objects.count(), "bookmarks": WebArchive.objects.count(),
+            "counts": {"documents": ask(Document.objects.count, 0), "cards": ask(Card.objects.count, 0),
+                       "files": ask(Attachment.objects.count, 0), "bookmarks": ask(WebArchive.objects.count, 0),
                        "repositories": len(repos), "apps": len(_owned_apps())},
         }
-        partial = str(path) + ".part"
-        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as z:
+        if damaged:
+            manifest["damaged"] = True
+        # strict_timestamps: a file dated before 1980 is stored as 1980 rather than failing the backup.
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
             z.write(snap, "kern.sqlite3")
             for full, rel in _walk(tenancy.media_root()):
                 if not downloads and rel.startswith(DOWNLOADS + "/"):
                     continue
                 # Videos are already compressed: store them as they are (much faster).
                 big = rel.startswith(DOWNLOADS + "/")
-                z.write(full, "media/" + rel, compress_type=zipfile.ZIP_STORED if big else zipfile.ZIP_DEFLATED)
+                _add(z, full, "media/" + rel, zipfile.ZIP_STORED if big else zipfile.ZIP_DEFLATED)
             for repo in repos:
                 # Directory entries too: git needs its (often empty) refs/ and objects/ folders.
-                for dirpath, _dirs, _files in os.walk(git / repo):
-                    rel = os.path.relpath(dirpath, git / repo).replace(os.sep, "/")
+                copy = os.path.join(git_copy, repo)
+                for dirpath, _dirs, _files in os.walk(copy):
+                    rel = os.path.relpath(dirpath, copy).replace(os.sep, "/")
                     z.writestr(f"git/{repo}/" + ("" if rel == "." else rel + "/"), b"")
-                for full, rel in _walk(git / repo):
-                    if rel.endswith(".lock"):  # a push in progress; its result is not final yet
-                        continue
+                for full, rel in _walk(copy):
                     z.write(full, f"git/{repo}/{rel}")
             from .git_releases import DIR as RELEASES, base_dir
             for full, rel in _walk(base_dir()):
                 if not os.path.basename(rel).startswith(".upload-"):  # an upload in progress
-                    z.write(full, f"{RELEASES}/{rel}", compress_type=zipfile.ZIP_STORED)
+                    _add(z, full, f"{RELEASES}/{rel}", zipfile.ZIP_STORED)
             apps_incomplete = _write_apps(z)
             if apps_incomplete:
                 manifest["apps_incomplete"] = apps_incomplete
             if account is not None:
                 z.writestr("account.json", json.dumps(account, indent=2))
+            target = offsite.portable()
+            if target:
+                z.writestr("offsite.json", json.dumps(target, indent=2))
             z.writestr("manifest.json", json.dumps(manifest, indent=2))
+        with open(partial, "rb") as f:
+            os.fsync(f.fileno())  # on the disk before it counts as a backup
         os.replace(partial, path)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+        if os.path.exists(partial):
+            os.unlink(partial)
     prune()
     return info(path)
 
@@ -504,14 +721,18 @@ def restore(zip_path, safety: bool = True) -> dict:
     from mail import lifecycle as mail_lifecycle
     mail_lifecycle.after_restore()
     _forget_missing_videos()
+    from . import offsite
+    with zipfile.ZipFile(zip_path) as z:
+        if "offsite.json" in z.namelist():
+            offsite.adopt(_read_small(z, "offsite.json"))
     return {"restored": manifest, "contents": contents, "safety_backup": safety_copy["name"] if safety_copy else None}
 
 
 def _swap(new: str, live: str) -> None:
     """Put the folder new in place of live (moving the old one aside until it succeeds)."""
     old = live.rstrip("/") + ".before-restore"
-    shutil.rmtree(old, ignore_errors=True)
-    if os.path.exists(live):
+    if os.path.exists(live):  # if not, a restore was cut short and old is the only copy: keep it for now
+        shutil.rmtree(old, ignore_errors=True)
         os.replace(live, old)
     shutil.move(new, live)
     shutil.rmtree(old, ignore_errors=True)
@@ -544,30 +765,120 @@ def _last_auto_time():
     return newest
 
 
-def maybe_auto_backup() -> None:
-    """Daily automatic backup, started in the background when the app is used."""
-    if _data_settings().get("auto_backup") is False:
-        return
-    last = _last_auto_time()
-    if last and timezone.now() - last < dt.timedelta(hours=24):
-        return
-    if _lock.locked():  # cheap early exit; the job itself takes the lock without waiting
-        return
-    lock = _lock._l()
+STATUS = "backup-status.json"  # {"error", "error_at"} of the last automatic backup, {} after a good one
+RETRY = dt.timedelta(hours=1)  # after a failed one
 
-    def run():
-        if not lock.acquire(blocking=False):  # another backup or restore started meanwhile
-            tenancy.close_connections()
-            return
+
+def auto_status() -> dict:
+    """For Settings: when the newest automatic backup was made and why the last try failed, if it did."""
+    last = _last_auto_time()
+    st = read_state(STATUS)
+    return {"last_at": last.isoformat() if last else None, "error": st.get("error"), "error_at": st.get("error_at")}
+
+
+def _parse_time(value):
+    try:
+        t = dt.datetime.fromisoformat(value)
+        return t if t.tzinfo else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _auto_due() -> bool:
+    if _data_settings().get("auto_backup") is False:
+        return False
+    now = timezone.now()
+    last = _last_auto_time()
+    if last and now - last < dt.timedelta(hours=24):
+        return False
+    failed = _parse_time(read_state(STATUS).get("error_at"))
+    return not (failed and now - failed < RETRY)
+
+
+def run_auto() -> bool:
+    """Make the daily backup now if it is due and nothing else is running. Never raises."""
+    lock = _lock._l()
+    if not lock.acquire(blocking=False):  # another backup or restore started meanwhile
+        return False
+    try:
+        if not _auto_due():  # another web worker just made it
+            return False
         try:
             _create("auto", None)
-        except Exception:  # never break the request that triggered it
-            pass
+            write_state(STATUS, {})
+            return True
+        except Exception as e:
+            log.exception("the automatic backup of user %s failed", tenancy.current_uid())
+            write_state(STATUS, {"error": explain(e), "error_at": timezone.now().isoformat()})
+    except Exception:
+        log.exception("the automatic backup could not run")
+    finally:
+        lock.release()
+    return False
+
+
+def maybe_auto_backup() -> None:
+    """Daily automatic backup, started in the background when the app is used."""
+    if not _auto_due() or _lock.locked():  # cheap early exit; the job itself takes the lock without waiting
+        return
+
+    def run():
+        try:
+            if run_auto():
+                from . import offsite
+                offsite.sync()
         finally:
-            lock.release()
             tenancy.close_connections()
 
     tenancy.spawn(run)
+
+
+# ------------------------------------------------------------------ scheduler
+# Without it a day nobody opens Kern has no backup, though git pushes, mail and apps change things.
+
+TICK = 15 * 60  # seconds between passes
+_started = False
+_start_lock = threading.Lock()
+
+
+def tick() -> None:
+    """One pass: every user's daily backup if it is due, then its encrypted copy (one user at a time)."""
+    from django.contrib.auth import get_user_model
+
+    from . import offsite
+    for uid in list(get_user_model().objects.filter(is_active=True).values_list("id", flat=True)):
+        if not (tenancy.user_dir(uid) / "kern.sqlite3").exists():
+            continue
+        try:
+            with tenancy.use(uid):
+                if _auto_due():
+                    run_auto()
+                offsite.sync()
+        except Exception:
+            log.exception("backup pass for user %s failed", uid)
+    tenancy.close_connections()
+
+
+def start() -> None:
+    """Run the scheduler in a daemon thread of this process (once). KERN_NO_AUTO_BACKUP=1 turns it off."""
+    global _started
+    if os.environ.get("KERN_NO_AUTO_BACKUP") or tenancy.testing():
+        return
+    with _start_lock:
+        if _started:
+            return
+        _started = True
+
+    def loop():
+        time.sleep(60)
+        while True:
+            try:
+                tick()
+            except Exception:
+                log.exception("backup pass failed")
+            time.sleep(TICK)
+
+    threading.Thread(target=loop, name="kern-backup", daemon=True).start()
 
 
 def storage() -> dict:

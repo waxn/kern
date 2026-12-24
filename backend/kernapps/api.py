@@ -756,7 +756,7 @@ def app_blog(request, slug):
 @api_view(["GET"])
 @handle
 def app_data(request, slug):
-    """Download APP_DATA_DIR as a .tar.gz (the app's own data is not part of Kern's backups)."""
+    """Download APP_DATA_DIR as a .tar.gz (it is in Kern's backups too, but a restore doesn't put it back)."""
     a = _app(request, slug)
     # The app owns everything in its data folder and can swap a file for a link to Kern's data at any moment,
     # so the folder is walked through safefs: links and other users' files are skipped, never followed.

@@ -223,7 +223,7 @@
 	<section>
 		<h3><Database size={14} />Data</h3>
 		<div class="item">
-			<div><b>{data ? `${fileSize(data.size)} in ${data.files} file${data.files === 1 ? '' : 's'}` : '…'}</b><span>What the app keeps in <code>APP_DATA_DIR</code>. It survives deploys, but isn't in Kern's backups: download a copy now and then.</span></div>
+			<div><b>{data ? `${fileSize(data.size)} in ${data.files} file${data.files === 1 ? '' : 's'}` : '…'}</b><span>What the app keeps in <code>APP_DATA_DIR</code>. It survives deploys and is in your backups, but restoring a backup doesn't put it back.</span></div>
 			<a class="btn" href="/api/apps/{app.slug}/data?download=1" download><Download size={14} />Download</a>
 		</div>
 	</section>

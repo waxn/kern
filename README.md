@@ -31,7 +31,7 @@ the account it was made with (same username and password) and, if that account w
 administrator, the server settings, then restores the whole workspace. Backups made before
 this existed have no account in them; the wizard then asks for a username and password.
 Other people's accounts are not part of your backup: each user restores their own after
-signing up.
+signing up. An encrypted copy from S3 (`kern-….zip.age`) works too, with its recovery key.
 
 - Data lives in the `kern_data` Docker volume and survives rebuilds,
   `docker compose down` and updates. Only `docker compose down -v` deletes it.
@@ -183,15 +183,37 @@ Anyone with shell access to the server can of course read everything.
 ### Backups
 
 Settings → Data & backups creates a backup of **your** workspace, restores one, and keeps an
-automatic daily backup (the last 7) inside the data volume. A backup is one
+automatic daily backup (the last 7) inside the data volume, also on days nobody opens Kern.
+If one fails, Settings says why and Kern tries again every hour. A backup is one
 `.zip` with everything: pages, databases, cards, tasks, uploaded files and
 their versions, bookmarks and their saved pages, git repositories, and
 settings (including the AI key), and your account: username, email and password hash,
 plus the server settings for administrators — so keep backups private. Videos downloaded
 for bookmarks are left out unless you turn on "Include downloaded videos",
 since they are large and can be downloaded again. Restoring always saves a
-safety copy first; restoring a backup without videos keeps the videos you have. To copy
-backups off the machine:
+safety copy first; restoring a backup without videos keeps the videos you have. Your apps and
+their data are in the `.zip` (under `apps/`), but a restore doesn't put them back.
+
+**Encrypted copies on S3.** A backup on the same disk doesn't survive losing the disk. Under
+Settings → Data & backups → *Encrypted copies on S3*, give Kern a bucket on Amazon S3 or any
+service that speaks its protocol (Cloudflare R2, Backblaze B2, Hetzner, MinIO…). After each daily or
+manual backup, the newest one is encrypted on your server and uploaded.
+
+- **The recovery key** is shown once, when you set this up, and Kern doesn't keep it. Without it
+  the copies can't be opened by anyone, you included. Store it away from the server.
+- **Getting one back:** *Get a copy back…* downloads and decrypts a copy into your list of
+  backups. On a new server, either upload the `.zip.age` file in the setup wizard, or finish
+  setup, connect the same bucket and get it from there. Without Kern, use
+  [age](https://age-encryption.org): `age -d -i kern-recovery-key.txt -o kern.zip kern-….zip.age`.
+- **The S3 key** needs to list, read and write in the bucket. Deleting is optional: Kern deletes
+  daily copies beyond the number you keep (30), never manual ones. To keep copies safe
+  from someone who breaks into the server, turn on versioning or Object Lock for the bucket and use a
+  key that can't delete: a key that can write could still overwrite a copy. A lifecycle rule that ends incomplete multipart uploads is a good idea either way.
+- Each person using a shared bucket needs a folder of their own (the default has their username).
+- A bucket on your local network needs Settings → Server → *Git mirrors, webhooks and S3 on the
+  local network*.
+
+To copy backups off the machine by hand:
 
 ```bash
 docker compose cp backend:/data/users ./kern-users   # each user's backups/ folder is inside
@@ -440,7 +462,7 @@ Settings → Reminders), home-screen widgets and a share target. Build it with `
   returns. Every save carries the version it was based on; if the same blocks
   changed elsewhere, nothing is overwritten and you choose: keep both (your
   version becomes a separate page), use theirs, or use yours.
-- Backups and restore (see above), storage overview.
+- Backups and restore, encrypted copies on S3 (see above), storage overview.
 - Saved searches: the search page (`/search`, or "All results" in the search
   palette) can save a query; saved searches appear in the sidebar as live
   views.
@@ -538,6 +560,7 @@ backend/   Django project (kern/), apps notes/, accounts/, mail/ and kernapps/
   notes/porting.py    Markdown/HTML/OPML/CSV/JSON/Anki import and export
   notes/versions.py   version snapshots, pruning, restore
   notes/backup.py     backups, restore, automatic daily backup
+  notes/offsite.py    encrypted copies of backups on S3
   notes/dbcompute.py  rollups and formula evaluation per row
   notes/formula.py    formula parser/evaluator
   notes/search.py     SQLite FTS5 index

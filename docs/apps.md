@@ -134,8 +134,9 @@ Settings instead), change who may open the app, environment variables or anythin
 ## Data and backups
 
 `APP_DATA_DIR` lives in the `kern_data` volume under `apps/<id>/home/data` and survives deploys,
-restarts and rebuilds. It is **not part of Kern's backups** (Settings → Data & backups): download
-it from the app's Settings → Data now and then. The code is in your repository.
+restarts and rebuilds. Your backups (Settings → Data & backups) hold a copy under `apps/<slug>/data/`, up to
+5 GB and 50,000 files for all apps together, but restoring a backup doesn't put it back: copy it from the
+`.zip` yourself. You can also download it from the app's Settings → Data. The code is in your repository.
 
 **Looking inside, and changing rows.** The app's Database view opens the SQLite files in `APP_DATA_DIR`:
 `GET /api/apps/<slug>/db` (files, and the tables of one), `GET /api/apps/<slug>/db/rows` (a page of one

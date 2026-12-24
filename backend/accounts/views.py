@@ -205,8 +205,8 @@ def setup(request):
 def setup_restore(request):
     """First run from a backup: recreate the administrator (and the server settings) saved in it
     and restore their whole workspace. Older backups without an account need a username and
-    password in the form."""
-    from notes import backup
+    password in the form. An encrypted copy from S3 needs its recovery key too."""
+    from notes import backup, offsite
 
     if site.setup_complete():
         return bad("Setup is already finished.", 409)
@@ -225,6 +225,7 @@ def setup_restore(request):
             tmp.write(chunk)
         tmp.close()
         try:
+            offsite.open_upload(tmp.name, data.get("recovery_key"))
             backup.validate(tmp.name)
             acct = backup.read_account(tmp.name) or {}
         except Exception as e:

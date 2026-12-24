@@ -5,6 +5,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import { download, importFiles } from '#lib/data/download.ts';
+	import OffsiteBackups from '#lib/data/OffsiteBackups.svelte';
 	import { counts } from '#lib/learn/util.svelte.ts';
 	import { comboOf, prefs, SHORTCUT_ACTIONS, shortcut } from '#lib/state/prefs.svelte.ts';
 	import { ui } from '#lib/state/ui.svelte.ts';
@@ -153,6 +154,12 @@
 	let data = $state({ auto_backup: true, backup_downloads: false });
 	let backups = $state<{ name: string; size: number; created_at: string; kind: string; contents: { git: boolean; downloads: boolean } | null }[]>([]);
 	let storage = $state<any>(null);
+	/** Why the last automatic backup failed, if it did. */
+	let autoBackup = $state<{ last_at: string | null; error: string | null } | null>(null);
+	/** An encrypted backup chosen to restore from, waiting for its recovery key. */
+	let sealed = $state<File | null>(null);
+	let sealedKey = $state('');
+	let offsite = $state<OffsiteBackups>();
 	let busy = $state('');
 	let capturing = $state<string | null>(null);
 	let fileInput = $state<HTMLInputElement>();
@@ -169,7 +176,7 @@
 
 	async function loadData() {
 		try {
-			[backups, storage] = await Promise.all([api.get<any[]>('/backups'), api.get<any>('/storage')]);
+			[backups, storage, autoBackup] = await Promise.all([api.get<any[]>('/backups'), api.get<any>('/storage'), api.get<any>('/backups/status')]);
 		} catch {
 			/* offline */
 		}
@@ -192,6 +199,7 @@
 		try {
 			const b = await api.post<{ name: string }>('/backups');
 			ui.toast(`Backup ${b.name} created`);
+			offsite?.refresh();
 			loadData();
 		} catch (e) {
 			ui.error(e);
@@ -200,7 +208,7 @@
 		}
 	}
 
-	async function restore(name: string | null, file?: File) {
+	async function restore(name: string | null, file?: File, key = '') {
 		const ok = await ui.confirm({
 			title: 'Restore this backup?',
 			message: 'Everything in the workspace (pages, databases, cards, tasks, files, bookmarks, git repositories and settings) is replaced by the backup. A safety backup of the current state is made first. (Backups without videos keep the videos you have now; older backups without git repositories keep your current repositories. Apps are not put back: their settings and data stay in the backup, under apps/.)',
@@ -213,6 +221,7 @@
 			if (file) {
 				const form = new FormData();
 				form.append('file', file);
+				if (key) form.append('recovery_key', key);
 				const r = await fetch('/api/backups/upload-restore', { method: 'POST', headers: { 'X-Kern': '1' }, body: form });
 				res = await r.json();
 				if (!r.ok) throw new Error(res.detail);
@@ -222,6 +231,7 @@
 			} catch {
 				/* ignore */
 			}
+			sealed = null;
 			ui.toast(`Restored. The previous state was saved as ${res.safety_backup}.`);
 			setTimeout(() => location.assign('/'), 1200);
 		} catch (e) {
@@ -490,22 +500,31 @@
 			</div>
 			<div class="section-title">Backups</div>
 			<div class="grid">
-				<div class="item"><div><b>Automatic daily backup</b><span>Keeps the last 7, inside the data volume. Copy them elsewhere for safety.</span></div>
+				<div class="item"><div><b>Automatic daily backup</b><span>Keeps the last 7, inside the data volume. Copy them elsewhere for safety, or let Kern do it with S3 below.</span>{#if data.auto_backup && autoBackup?.error}<span class="test bad" role="alert">The last automatic backup failed. {autoBackup.error} Kern tries again every hour.</span>{/if}</div>
 					<input type="checkbox" bind:checked={data.auto_backup} onchange={saveData} /></div>
 				<div class="item"><div><b>Include downloaded videos</b><span>Videos saved from bookmarks{storage ? ` (${fileSize(storage.downloads_bytes)} now)` : ''}. They can be downloaded again, so they're left out unless this is on.</span></div>
 					<input type="checkbox" bind:checked={data.backup_downloads} onchange={saveData} /></div>
-				<div class="item full"><div><b>Back up now</b><span>Pages, databases, cards, tasks, files and their versions, bookmarks, git repositories, your mail settings, contacts and calendar, your apps with their data, and settings in one .zip.</span></div>
+				<div class="item full"><div><b>Back up now</b><span>Pages, databases, cards, tasks, files and their versions, bookmarks, git repositories, your mail settings, contacts and calendar, your apps with their data, and settings in one .zip. This file is not encrypted.</span></div>
 					<div class="row">
 						<button class="btn primary" disabled={!!busy} onclick={backupNow}><HardDrive size={14} />{busy === 'backup' ? 'Backing up…' : 'Create backup'}</button>
-						<input type="file" hidden accept=".zip" bind:this={restoreInput} onchange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (f) restore(null, f); }} />
+						<input type="file" hidden accept=".zip,.age" bind:this={restoreInput} onchange={(e) => { const f = e.currentTarget.files?.[0]; e.currentTarget.value = ''; sealed = null; if (f?.name.endsWith('.age')) { sealed = f; sealedKey = ''; } else if (f) restore(null, f); }} />
 						<button class="btn" disabled={!!busy} onclick={() => restoreInput?.click()}><Upload size={14} />Restore from file…</button>
 					</div>
+					{#if sealed}
+						<form class="row" onsubmit={(e) => { e.preventDefault(); if (sealed) restore(null, sealed, sealedKey); }}>
+							<span>{sealed.name} is encrypted.</span>
+							<input class="input wide" type="password" aria-label="Recovery key" placeholder="Recovery key" bind:value={sealedKey} autocomplete="off" />
+							<button class="btn primary" disabled={!sealedKey.trim() || !!busy}>Restore</button>
+							<button type="button" class="btn ghost" onclick={() => (sealed = null)}>Cancel</button>
+						</form>
+					{/if}
 				</div>
 			</div>
+			<OffsiteBackups bind:this={offsite} auto={data.auto_backup} onfetched={loadData} />
 			<div class="group">
 				{#each backups as b (b.name)}
 					<div class="item tight">
-						<div><b>{fullDate(b.created_at)}</b><span>{b.kind === 'auto' ? 'Automatic' : b.kind === 'prerestore' ? 'Safety copy before a restore' : 'Manual'} · {fileSize(b.size)}{b.contents ? (b.contents.git ? '' : ' · no git repositories (older backup)') + (b.contents.downloads ? ' · with videos' : '') : ''} · {b.name}</span></div>
+						<div><b>{fullDate(b.created_at)}</b><span>{b.kind === 'auto' ? 'Automatic' : b.kind === 'prerestore' ? 'Safety copy before a restore' : b.kind === 'remote' ? 'Brought back from S3' : 'Manual'} · {fileSize(b.size)}{b.contents ? (b.contents.git ? '' : ' · no git repositories (older backup)') + (b.contents.downloads ? ' · with videos' : '') : ''} · {b.name}</span></div>
 						<div class="row">
 							<a class="btn ghost" href="/api/backups/{b.name}" download><Download size={13} />Download</a>
 							<button class="btn ghost" disabled={!!busy} onclick={() => restore(b.name)}><RotateCcw size={13} />Restore</button>

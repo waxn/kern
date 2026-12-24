@@ -27,8 +27,8 @@ GitHub repository, so GitHub Actions can run there too. You can add several mirr
 ## Private addresses
 
 Mirror and webhook hosts must resolve only to public addresses. An administrator can allow
-private, loopback and link-local destinations under **Settings -> Server -> Git mirrors and webhooks
-on the local network** (`allow_local_git_remotes`, off by default). Plain `http://` is accepted for
+private, loopback and link-local destinations under **Settings -> Server -> Git mirrors, webhooks
+and S3 on the local network** (`allow_local_git_remotes`, off by default). Plain `http://` is accepted for
 mirrors only to such local addresses. The check runs when you save and again before each connection;
 mirrors also pin git to the checked addresses.
 
