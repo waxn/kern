@@ -362,6 +362,60 @@
         "--strictPort"
       ],
       "port": 5283
+    },
+    {
+      "name": "kern-aster-backend",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "KERN_DATA_DIR=/tmp/claude-1000/s/004922731455/scratchpad/maildemo",
+        "KERN_NO_AUTO_BACKUP=1",
+        "KERN_SEARXNG_URL=http://127.0.0.1:8599",
+        "sh",
+        "-c",
+        "backend/.venv/bin/python /tmp/claude-1000/s/004922731455/scratchpad/bootstrap.py && (cd backend && .venv/bin/python manage.py demo --user demo &) && exec backend/.venv/bin/python backend/manage.py runserver 127.0.0.1:8591 --noreload"
+      ],
+      "port": 8591
+    },
+    {
+      "name": "kern-aster-frontend",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "KERN_BACKEND=http://127.0.0.1:8591",
+        "npm",
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5293",
+        "--strictPort"
+      ],
+      "port": 5293
+    },
+    {
+      "name": "kern-aster-notes",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["KERN_BACKEND=http://127.0.0.1:8591", "KERN_DEV_SURFACE=notes", "npm", "--prefix", "frontend", "run", "dev", "--", "--port", "5293", "--strictPort"],
+      "port": 5293
+    },
+    {
+      "name": "kern-aster-home",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["KERN_BACKEND=http://127.0.0.1:8591", "KERN_DEV_SURFACE=home", "npm", "--prefix", "frontend", "run", "dev", "--", "--port", "5294", "--strictPort"],
+      "port": 5294
+    },
+    {
+      "name": "kern-aster-mail",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["KERN_BACKEND=http://127.0.0.1:8591", "KERN_DEV_SURFACE=mail", "npm", "--prefix", "frontend", "run", "dev", "--", "--port", "5295", "--strictPort"],
+      "port": 5295
+    },
+    {
+      "name": "kern-searx-stub",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["/tmp/claude-1000/s/004922731455/scratchpad/searxstub/stub.py", "8599"],
+      "port": 8599
     }
   ]
 }
