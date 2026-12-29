@@ -31,7 +31,7 @@
         </activity>
 
         <receiver android:name=".notify.ActionReceiver" android:exported="false" />
-        <!-- Mail attachments opened in other apps (downloaded into the cache, shared read-only). -->
+        <!-- Server files (mail attachments, uploads) opened in other apps: downloaded into the cache, shared read-only. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

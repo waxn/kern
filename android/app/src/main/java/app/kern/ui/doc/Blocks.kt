@@ -35,6 +35,8 @@ import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Functions
 import androidx.compose.material.icons.outlined.PlayCircle
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -139,7 +142,7 @@ fun BlockItem(vm: DocModel, ws: Workspace, nav: Nav, row: Row, size: String, onM
             when (b.type) {
                 "divider" -> Box(Modifier.fillMaxWidth().padding(vertical = 14.dp).height(1.dp).background(k.borderStrong).combinedClickable(onClick = {}, onLongClick = { onMenu(b.id) }))
                 "image" -> MediaImage(ws, b, onLongClick = { onMenu(b.id) })
-                "video", "audio", "file" -> FileCard(ws, b) { onMenu(b.id) }
+                "video", "audio", "file" -> FileCard(ws, nav, b) { onMenu(b.id) }
                 "bookmark" -> BookmarkCard(b) { onMenu(b.id) }
                 "equation" -> EquationBlock(vm, b) { onMenu(b.id) }
                 "table" -> TableBlock(b, onLink) { onMenu(b.id) }
@@ -282,16 +285,25 @@ private fun MediaImage(ws: Workspace, b: app.kern.data.Block, onLongClick: () ->
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileCard(ws: Workspace, b: app.kern.data.Block, onLongClick: () -> Unit) {
+private fun FileCard(ws: Workspace, nav: Nav, b: app.kern.data.Block, onLongClick: () -> Unit) {
     val ctx = LocalContext.current
-    val url = ws.kern.api.abs(b.props.string("url"))
+    val actions = app.kern.ui.files.rememberFileActions(nav)
+    val raw = b.props.string("url")
+    val url = ws.kern.api.abs(raw)
+    val mime = b.props.string("mime")
     val name = b.props.string("name") ?: url?.substringAfterLast('/') ?: b.type.replaceFirstChar { it.uppercase() }
-    BoxCard(onClick = { url?.let { openUrl(ctx, it) } }, onLongClick = onLongClick) {
-        Icon(when (b.type) { "video" -> Icons.Outlined.PlayCircle; "audio" -> Icons.Outlined.AudioFile; else -> Icons.AutoMirrored.Outlined.InsertDriveFile }, null, tint = kern.accent)
+    // Uploads (`/media/…`) need the app's session, so they're fetched here rather than in the browser.
+    val onServer = app.kern.ui.files.ServerFiles.isServerPath(raw)
+    val pdf = app.kern.ui.files.ServerFiles.isPdf(mime, name)
+    BoxCard(onClick = { if (onServer) actions.open(raw!!, name, mime) else url?.let { openUrl(ctx, it) } }, onLongClick = onLongClick) {
+        Icon(when { b.type == "video" -> Icons.Outlined.PlayCircle; b.type == "audio" -> Icons.Outlined.AudioFile; pdf -> Icons.Outlined.PictureAsPdf; else -> Icons.AutoMirrored.Outlined.InsertDriveFile }, null, tint = kern.accent)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-            Text(b.props.string("mime") ?: b.type, style = MaterialTheme.typography.bodySmall, color = kern.text3)
+            Text(mime ?: b.type, style = MaterialTheme.typography.bodySmall, color = kern.text3)
+        }
+        if (onServer) IconButton(onClick = { actions.download(raw!!, name, mime) }, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Outlined.Download, "Download $name", tint = kern.text3, modifier = Modifier.size(20.dp))
         }
     }
 }

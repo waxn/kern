@@ -84,7 +84,7 @@ private const val PUSH_MS = 340
 private val PUSH_EASE = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 /** Routes Kern Mail has itself; everything else (pages, tasks, tags…) opens in Kern. */
-private fun mailRoute(r: String) = r == "mail" || r.startsWith("mail?") || r.startsWith("mail/") || r.startsWith("chat/") || r == "mail-settings"
+private fun mailRoute(r: String) = r == "mail" || r.startsWith("mail?") || r.startsWith("mail/") || r.startsWith("chat/") || r.startsWith("pdf?") || r == "mail-settings"
 
 /** Map an in-app route to the web app's address, for when Kern isn't installed. */
 private fun webPath(route: String): String = when {
@@ -193,6 +193,10 @@ private fun MailSignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host:
                 navArgument("mail") { type = NavType.StringType; nullable = true; defaultValue = null },
             )) { ChatScreen(ws, n, it.arguments!!.getString("id")!!, it.arguments?.getString("page"), it.arguments?.getString("mail")?.toLongOrNull()) }
             composable("mail-settings") { MailSettingsScreen(ws, n) }
+            composable("pdf?path={path}&name={name}", arguments = listOf(
+                navArgument("path") { type = NavType.StringType; defaultValue = "" },
+                navArgument("name") { type = NavType.StringType; defaultValue = "" },
+            )) { app.kern.ui.files.PdfScreen(n, it.arguments?.getString("path") ?: "", it.arguments?.getString("name") ?: "") }
         }
     }
 }

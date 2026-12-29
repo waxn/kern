@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GppMaybe
@@ -1290,7 +1291,7 @@ private fun MessageItem(ws: Workspace, nav: Nav, m: MailMessage, mine: Set<Strin
                     if (blank && files.isEmpty()) Text("No message text.", style = MaterialTheme.typography.bodySmall, color = k.text3,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
                     else if (!blank) EmailView(b, original = original)
-                    if (files.isNotEmpty()) Attachments(m, files)
+                    if (files.isNotEmpty()) Attachments(nav, m, files)
                     // What the message's own menu used to hold, in the open (the top bar's menu is the only one), as
                     // small outlined chips in one row with the message's edge, so they read apart from the big round
                     // Reply / Forward buttons under the last message.
@@ -1342,14 +1343,12 @@ private fun MessageDetails(m: MailMessage, modifier: Modifier = Modifier) {
     }
 }
 
-/** Files on a message: a thumbnail for pictures, the type for the rest; tap opens it in another app. */
+/** Files on a message: a thumbnail for pictures, the type for the rest; tap opens it (PDFs in Kern, the rest in another app), the arrow saves it to Downloads. */
 @Composable
-private fun Attachments(m: MailMessage, files: List<app.kern.data.MailAttachment>) {
+private fun Attachments(nav: Nav, m: MailMessage, files: List<app.kern.data.MailAttachment>) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snack = LocalSnack.current
     val k = kern
-    var opening by remember { mutableStateOf<Long?>(null) }
+    val actions = app.kern.ui.files.rememberFileActions(nav)
     val base = ctx.app.api.mailBase
     androidx.compose.foundation.layout.FlowRow(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
@@ -1357,67 +1356,32 @@ private fun Attachments(m: MailMessage, files: List<app.kern.data.MailAttachment
     ) {
         files.forEach { a ->
             val shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+            val path = "/api/mail/messages/${m.id}/attachments/${a.id}"
+            val name = a.filename.ifBlank { "attachment" }
             Row(
-                Modifier.widthIn(max = 280.dp).clip(shape).border(1.dp, k.border, shape)
-                    .clickable(enabled = opening == null) {
-                        opening = a.id
-                        scope.launch {
-                            try { openAttachment(ctx, m.id, a) } catch (e: Exception) { snack.error(e) }
-                            opening = null
-                        }
-                    }
-                    .padding(6.dp),
+                Modifier.widthIn(max = 300.dp).clip(shape).border(1.dp, k.border, shape)
+                    .clickable { actions.open(path, name, a.contentType) }
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).background(k.surface2), contentAlignment = Alignment.Center) {
                     if (a.contentType.lowercase() in PREVIEWABLE) {
-                        coil.compose.AsyncImage(model = "$base/api/mail/messages/${m.id}/attachments/${a.id}?inline=1", contentDescription = null,
+                        coil.compose.AsyncImage(model = "$base$path?inline=1", contentDescription = null,
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else {
                         Text(a.filename.substringAfterLast('.', "file").take(4).uppercase(), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = k.text2)
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                Column(Modifier.padding(end = 8.dp)) {
-                    Text(a.filename.ifBlank { "attachment" }, fontSize = 13.sp, color = k.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (opening == a.id) "Opening…" else app.kern.ui.components.bytes(a.size), fontSize = 11.5.sp, color = k.text3)
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(name, fontSize = 13.sp, color = k.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(app.kern.ui.components.bytes(a.size), fontSize = 11.5.sp, color = k.text3)
+                }
+                IconButton(onClick = { actions.download(path, name, a.contentType) }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Outlined.Download, "Download $name", tint = k.text3, modifier = Modifier.size(20.dp))
                 }
             }
         }
-    }
-}
-
-/** Downloads an attachment into the app's cache and hands it to whichever app opens that type. */
-private suspend fun openAttachment(ctx: android.content.Context, message: Long, a: app.kern.data.MailAttachment) {
-    val api = ctx.app.api
-    val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val dir = java.io.File(ctx.cacheDir, "mail/$message-${a.id}").apply { mkdirs() }
-        val name = a.filename.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimStart('.').ifBlank { "attachment" }.take(120)
-        val f = java.io.File(dir, name)
-        if (!f.exists() || f.length() == 0L) {
-            val req = okhttp3.Request.Builder().url("${api.mailBase}/api/mail/messages/$message/attachments/${a.id}").build()
-            try {
-                api.http.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) throw ApiError(r.code, "Couldn't download ${a.filename}.")
-                    val tmp = java.io.File(dir, "$name.part")
-                    r.body!!.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                    tmp.renameTo(f)
-                }
-            } catch (e: java.io.IOException) {
-                throw ApiError(0, "Cannot reach the server.")
-            }
-        }
-        f
-    }
-    val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file)
-    val type = a.contentType.lowercase().ifBlank { null }
-        ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
-    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-        ctx.startActivity(view)
-    } catch (e: android.content.ActivityNotFoundException) {
-        throw ApiError(0, "No app on this phone opens ${a.filename}.")
     }
 }
 

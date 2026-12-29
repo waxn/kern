@@ -70,7 +70,8 @@ Kern is usually self-hosted on a home network; use HTTPS when it is exposed.
   archive, left to snooze with the web's choices, long-press for more), search, full-width
   conversations (email HTML in a WebView with JavaScript and file access off that loads only
   pictures from your Kern server: inline images, and remote ones through its image proxy after
-  "Load images"), attachments that open in other apps, archive, trash, snooze and report spam
+  "Load images"), attachments (PDFs in Kern's viewer, the rest in other apps; the arrow saves one
+  to Downloads), archive, trash, snooze and report spam
   (each with Undo, by the web's rules), star, mark unread, make a task, reply/reply all/forward
   and new messages (plain text, with your signature, Cc and Bcc). Sending can be undone for as
   long as the server holds it back; Back asks whether to keep what you wrote as a draft, and
@@ -108,6 +109,11 @@ Kern is usually self-hosted on a home network; use HTTPS when it is exposed.
   notes and to-dos. **Share** any link or text to Kern from another app to save it as a
   bookmark, page or task.
 - **Search** across pages, blocks, tags, cards and tasks, with highlights and recent searches.
+- **Files and PDFs**: files on pages and in Files open from the app with your session (no browser
+  sign-in needed): PDFs in Kern's own viewer (scroll the pages, pinch or double-tap to zoom, the
+  page number at the top, Download and Open in another app), everything else in whichever app
+  handles it. The arrow beside a file, an attachment or in the viewer saves it to Downloads
+  (Android 9 and older ask where to save). Opened files stay in the app's cache for a few days.
 - **Tags, Files, Git** (repositories, file browser, commits, README, code view),
   **Templates, Archive, Trash**.
 - **Apps** (More → Apps): your Kern apps with their status, open in the browser, start, stop and

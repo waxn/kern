@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,7 +80,12 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 class Snack(val host: SnackbarHostState, val scope: CoroutineScope) {
-    fun show(msg: String) { scope.launch { host.currentSnackbarData?.dismiss(); host.showSnackbar(msg) } }
+    fun show(msg: String, action: String? = null, onAction: () -> Unit = {}) {
+        scope.launch {
+            host.currentSnackbarData?.dismiss()
+            if (host.showSnackbar(msg, action) == SnackbarResult.ActionPerformed) onAction()
+        }
+    }
     fun error(e: Throwable) = show(e.message ?: "Something went wrong.")
 }
 

@@ -117,6 +117,8 @@ class Nav(val c: NavHostController, private val outside: (String) -> Boolean = {
         Regex("\\{(\\w+)\\}").replace(pattern) { args?.getString(it.groupValues[1]) ?: "" }.replace(Regex("[?&]\\w+=(?=&|$)"), "")
     fun back() { if (!c.popBackStack()) tab(c.graph.startDestinationRoute ?: "home") }
     fun doc(id: String) = go("doc/$id")
+    /** Kern's PDF viewer for a file at a server path such as `/media/…`. */
+    fun pdf(path: String, name: String) = go("pdf?path=${android.net.Uri.encode(path)}&name=${android.net.Uri.encode(name)}")
     fun tab(route: String) = c.navigate(route) {
         popUpTo(c.graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
@@ -276,6 +278,10 @@ private fun SignedIn(ws: Workspace, launch: MutableStateFlow<Launch?>, host: Sna
             composable("tags") { TagsScreen(ws, n) }
             composable("tag/{id}") { TagScreen(ws, n, it.arguments!!.getString("id")!!) }
             composable("files") { FilesScreen(ws, n) }
+            composable("pdf?path={path}&name={name}", arguments = listOf(
+                navArgument("path") { type = NavType.StringType; defaultValue = "" },
+                navArgument("name") { type = NavType.StringType; defaultValue = "" },
+            )) { app.kern.ui.files.PdfScreen(n, it.arguments?.getString("path") ?: "", it.arguments?.getString("name") ?: "") }
             composable("git") { GitScreen(ws, n) }
             composable("repo/{name}?path={path}&ref={ref}", arguments = listOf(
                 navArgument("path") { type = NavType.StringType; defaultValue = "" },

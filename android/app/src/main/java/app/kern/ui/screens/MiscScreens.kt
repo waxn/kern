@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
@@ -315,6 +316,7 @@ fun FilesScreen(ws: Workspace, nav: Nav) {
     var type by remember { mutableStateOf<String?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
+    val actions = app.kern.ui.files.rememberFileActions(nav)
     LaunchedEffect(type) { try { files = ws.kern.library(type); err = null } catch (e: Exception) { err = e.message } }
     Column(Modifier.fillMaxSize().background(kern.bg).statusBarsPadding()) {
         KTopBar("Files", onBack = { nav.back() }, subtitle = files?.let { "${it.size} files · ${bytes(it.sumOf { f -> f.size })}" })
@@ -329,7 +331,9 @@ fun FilesScreen(ws: Workspace, nav: Nav) {
             files!!.isEmpty() -> EmptyState(Icons.Outlined.FolderOpen, "No files", "Files you upload to pages appear here.")
             else -> LazyColumn {
                 items(files!!, key = { it.id }) { f ->
-                    Row(Modifier.fillMaxWidth().clickable { ws.kern.api.abs(f.url)?.let { openUrl(ctx, it) } }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable {
+                        if (app.kern.ui.files.ServerFiles.isServerPath(f.url)) actions.open(f.url, f.name, f.mime) else ws.kern.api.abs(f.url)?.let { openUrl(ctx, it) }
+                    }.padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(kern.surface2), contentAlignment = Alignment.Center) {
                             if (f.mime.startsWith("image/")) AsyncImage(ws.kern.api.abs(f.url), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             else Icon(
@@ -341,6 +345,9 @@ fun FilesScreen(ws: Workspace, nav: Nav) {
                         Column(Modifier.weight(1f)) {
                             Text(f.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${bytes(f.size)} · ${ago(f.createdAt)}", style = MaterialTheme.typography.bodySmall, color = kern.text3)
+                        }
+                        if (app.kern.ui.files.ServerFiles.isServerPath(f.url)) IconButton(onClick = { actions.download(f.url, f.name, f.mime) }) {
+                            Icon(Icons.Outlined.Download, "Download ${f.name}", tint = kern.text3)
                         }
                     }
                 }
