@@ -197,3 +197,11 @@ def test_attachment_head_styles_are_lifted_in_linear_time():
         start = time.perf_counter()
         _lift_head_styles(hostile)
         assert time.perf_counter() - start < 1.0
+
+
+def test_protocol_relative_picture_is_counted_and_proxied():
+    markup = '<img src="//img.example/a.png">'
+    blocked = sanitize_html(markup)
+    assert blocked.remote_images == 1 and "img.example" not in blocked.html
+    loaded = sanitize_html(markup, load_images=True)
+    assert "/api/mail/img?u=https%3A%2F%2Fimg.example%2Fa.png&amp;s=" in loaded.html

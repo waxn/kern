@@ -277,6 +277,8 @@ class _Ctx:
                 return self.cid_url(v[4:])
             if low.startswith(("http://", "https://")):
                 return self.remote_url(v)
+            if v.startswith("//"):  # "whatever the page uses": https, as in CSS (_picture)
+                return self.remote_url("https:" + v)
             return None
         if tag == "a" and attr == "href":
             v = value.strip()

@@ -350,7 +350,9 @@ Mail makes Kern a much more valuable target, so these are deliberate:
   default, as Gmail does (whatever that setting says), except in high-risk mail, where they wait
   for "Load images". Either way they load only through Kern's image proxy, which signs each URL,
   refuses private and local addresses and pins the address it checked, so senders never see your
-  IP address or browser and can't use Kern to reach your network. A tracking pixel still tells
+  IP address or browser and can't use Kern to reach your network. A picture that fails in passing (a
+  dropped connection, a busy server, a download that broke off) is asked for again, up to three times;
+  one that still fails is logged by the backend with the sender's host and the reason. A tracking pixel still tells
   the sender that the mail was opened, and when, from your server's address.
 - **Company logos** (BIMI) need DMARC at quarantine or reject for the domain; the logo address must
   be https. The SVG is fetched through the image proxy's public-address check, capped at 64 KB,

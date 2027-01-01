@@ -3,6 +3,7 @@ session (enforced by accounts.middleware.ApiLoginRequiredMiddleware)."""
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
@@ -25,6 +26,8 @@ from ..models import (
 )
 from .util import ApiError, api, body, ids_of, int_or_none, iso
 from mail.account import cfg as _mail_cfg
+
+log = logging.getLogger("kern.mail.api")
 
 PAGE = 50
 ROLE_ORDER = {"inbox": 0, "snoozed": 1, "drafts": 2, "sent": 3, "archive": 4, "junk": 5, "trash": 6, "all": 7, "": 8}
@@ -938,8 +941,10 @@ def image_proxy(request):
     if not imgproxy.verify(url, request.GET.get("s", "")):
         return HttpResponse(status=403)
     try:
-        fetched = imgproxy.fetch(url)
-    except imgproxy.ProxyError:
+        fetched = imgproxy.fetch(url, tries=3)
+    except imgproxy.ProxyError as exc:
+        # Only the host: the rest of the address often identifies the reader.
+        log.warning("mail picture from %s failed: %s", urlsplit(url).hostname, exc)
         return HttpResponse(status=502)
     resp = HttpResponse(fetched.body, content_type=fetched.content_type)
     resp["Content-Security-Policy"] = "sandbox; default-src 'none'"

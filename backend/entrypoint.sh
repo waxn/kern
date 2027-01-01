@@ -85,5 +85,8 @@ if [ "$#" -gt 0 ]; then
 fi
 
 python manage.py kern_boot
+# --limit-request-line: a mail picture's address travels inside Kern's own (mail/imgproxy.py) and is often
+# longer than the default 4094; this is gunicorn's maximum, and about what nginx passes on.
 exec gunicorn kern.wsgi:application --bind 0.0.0.0:8000 --workers 2 --threads 12 --timeout 600 \
+	--limit-request-line 8190 \
 	--no-control-socket --access-logfile - --error-logfile -
