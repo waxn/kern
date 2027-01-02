@@ -26,6 +26,7 @@ import re
 
 from . import imgproxy, spam
 from .models import FolderRole
+from .risk.auth import dmarc_aligned
 from .risk.domains import org_domain, to_ascii
 
 log = logging.getLogger("kern.mail.brand")
@@ -58,12 +59,7 @@ def domain_of(addr: str) -> str:
 
 def authenticated(m) -> bool:
     """The message passed DMARC for its own From domain, by the receiving server's own account."""
-    auth = m.auth_results or {}
-    if not auth.get("trusted") or auth.get("dmarc") != "pass":
-        return False
-    header_from = (auth.get("dmarc_from") or "").lower().rstrip(".")
-    dom = (m.from_addr or "").rpartition("@")[2].lower().rstrip(".")
-    return bool(dom) and (not header_from or header_from == dom)
+    return dmarc_aligned(m.auth_results, m.from_addr)
 
 
 def shows_logo(m) -> bool:

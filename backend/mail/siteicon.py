@@ -2,16 +2,19 @@
 
 Where the icon is found, best first: the icons the site's home page names (``<link rel="icon">``,
 ``apple-touch-icon``; the largest, and SVG over a small bitmap), then the usual places
-(``/apple-touch-icon.png``, ``/favicon.ico``) at the domain and at ``www.``.
+(``/apple-touch-icon.png``, ``/favicon.ico``) at the domain and at ``www.``. Some sites leave a server's
+request for their home page hanging but hand out ``/favicon.ico``, so that is asked for even then.
 
 Every icon is redrawn here as one clean 160px PNG, the way it will show in a round avatar:
 * a full-bleed icon made for home screens (apple-touch-icon, which has its own background) fills it;
 * a favicon sits centred on white with room around it, small ones drawn smaller so they stay sharp.
 
 SECURITY (review carefully):
-* Only for company domains: never gmail.com-style providers (mail/data/shared_providers.txt) and only
-  at the registrable domain, so a per-recipient subdomain can't tell a sender that your mail was read.
-  Who it is asked for is decided by mail/contact_photos.py (``_may_visit``).
+* Only for company domains: never gmail.com-style providers (mail/data/shared_providers.txt). Who it is
+  asked for, and when a subdomain may be asked, is decided by mail/contact_photos.py (``_may_visit``,
+  ``own_site``).
+* A subdomain's icon only counts when it comes from the company's own site, not from wherever a mailing
+  service's link domain redirects to.
 * Every request goes through the image proxy's guard (mail/imgproxy.py): HTTPS only, public addresses,
   pinned, redirects re-checked, no cookies, a size cap and a deadline.
 * The home page is only read for ``<link>`` tags; nothing in it runs and nothing else is fetched.
@@ -23,10 +26,12 @@ from __future__ import annotations
 
 import base64
 import struct
+import zlib
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
 from . import brand, imgproxy
+from .risk.domains import org_domain
 
 SIZE = 160
 MAX_PAGE = 512 * 1024
@@ -99,22 +104,35 @@ def from_page(base: str, html: str) -> list[tuple[str, bool]]:
     return out[:4]
 
 
-def candidates(domain: str) -> list[tuple[str, bool]]:
-    """Where to look, best first. Raises Unreachable when the site didn't answer at all."""
+def candidates(hosts: tuple[str, ...], silent: list[str], within: str = "") -> list[tuple[str, bool]]:
+    """Where to look, best first. Hosts that didn't answer are added to ``silent``. ``within``: only
+    believe a home page that is still at this organization after its redirects."""
     out: list[tuple[str, bool]] = []
-    for host in (domain, "www." + domain):
+    for host in hosts:
         try:
             page = imgproxy.fetch(f"https://{host}/", types=PAGE_TYPES, limit=MAX_PAGE, https_only=True,
                                   accept="text/html,application/xhtml+xml")
         except imgproxy.ProxyError as exc:
-            if exc.status is None and not _refused(exc) and host != domain:
-                raise Unreachable(str(exc)) from exc
+            if _silent(exc):
+                silent.append(host)
             continue
-        out = from_page(page.url or f"https://{host}/", page.body.decode("utf-8", "replace"))
+        if _at(page.url, within):
+            out = from_page(page.url or f"https://{host}/", page.body.decode("utf-8", "replace"))
         break
-    for host in (domain, "www." + domain):
-        out += [(f"https://{host}/apple-touch-icon.png", True), (f"https://{host}/favicon.ico", False)]
-    return out
+    tiles = [(f"https://{host}/apple-touch-icon.png", True) for host in hosts]
+    icons = [(f"https://{host}/favicon.ico", False) for host in hosts]
+    if silent:
+        return out + icons + tiles  # slow to answer: the one nearly every site has comes first
+    return out + [c for pair in zip(tiles, icons) for c in pair]
+
+
+def _at(url: str, org: str) -> bool:
+    return not org or not url or org_domain(urlsplit(url).hostname or "") == org
+
+
+def _silent(exc: imgproxy.ProxyError) -> bool:
+    """No answer at all, as opposed to one we can't use."""
+    return exc.status is None and not _refused(exc)
 
 
 def _refused(exc: imgproxy.ProxyError) -> bool:
@@ -134,20 +152,64 @@ def _png_size(data: bytes) -> int:
 
 
 def _from_ico(data: bytes) -> bytes | None:
-    """The largest picture in an .ico that is stored as PNG (bitmap-only icons: None)."""
+    """The largest picture in an .ico, as PNG (None when it has none we can read). Older icons hold
+    plain bitmaps, which browsers draw but phones may not."""
     if len(data) < 6 or data[:4] != b"\x00\x00\x01\x00":
         return None
     count = struct.unpack("<H", data[4:6])[0]
-    best, best_size = None, -1
+    found = []
     for i in range(min(count, 32)):
         e = data[6 + 16 * i: 22 + 16 * i]
         if len(e) < 16:
             break
         size_, offset = struct.unpack("<II", e[8:16])
         img = data[offset: offset + size_]
-        if img.startswith(b"\x89PNG") and _png_size(img) > best_size:
-            best, best_size = img, _png_size(img)
-    return best
+        if img.startswith(b"\x89PNG"):
+            found.append((_png_size(img), 32, img))
+        elif len(img) >= 40:
+            found.append((struct.unpack("<i", img[4:8])[0], struct.unpack("<H", img[14:16])[0], img))
+    for _, _, img in sorted(found, key=lambda f: f[:2], reverse=True):
+        png = img if img.startswith(b"\x89PNG") else _from_bitmap(img)
+        if png:
+            return png
+    return None
+
+
+def _from_bitmap(dib: bytes) -> bytes | None:
+    """An uncompressed bitmap of an .ico as PNG: pixel rows from the bottom up (the height counts the
+    picture and the 1-bit mask of see-through pixels after it), then that mask."""
+    head, w, h, _, bits, packed, _, _, _, used, _ = struct.unpack("<IiiHHIIiiII", dib[:40])
+    h //= 2
+    if head < 40 or packed or bits not in (1, 4, 8, 24, 32) or not (0 < w <= 256 and 0 < h <= 256):
+        return None
+    colors = min(used or 1 << bits, 256) if bits <= 8 else 0
+    palette = dib[head: head + 4 * colors]
+    start, stride, mask_stride = head + 4 * colors, (w * bits + 31) // 32 * 4, (w + 31) // 32 * 4
+    mask_at = start + stride * h
+    if len(dib) < mask_at or len(palette) < 4 * colors:
+        return None
+    mask = dib[mask_at: mask_at + mask_stride * h]
+    if len(mask) < mask_stride * h:
+        mask = bytes(mask_stride * h)  # left out: nothing is see-through
+    alpha = bits == 32 and any(dib[start + 3: mask_at: 4])  # else old 32-bit icons, which go by the mask
+    rows = []
+    for y in range(h - 1, -1, -1):
+        row, m = dib[start + stride * y: start + stride * (y + 1)], mask[mask_stride * y: mask_stride * (y + 1)]
+        out = bytearray(b"\0")
+        for x in range(w):
+            if bits >= 24:
+                p = row[x * bits // 8: x * bits // 8 + bits // 8]
+            else:
+                i = row[x * bits // 8] >> (8 - bits - x * bits % 8) & (1 << bits) - 1
+                p = palette[4 * i: 4 * i + 3] or b"\0\0\0"
+            out += bytes((p[2], p[1], p[0], p[3] if alpha else 0 if m[x // 8] >> (7 - x % 8) & 1 else 255))
+        rows.append(bytes(out))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b""))
 
 
 def draw(href: str, tile: bool, px: int) -> bytes | None:
@@ -171,8 +233,8 @@ def draw(href: str, tile: bool, px: int) -> bytes | None:
 
 
 def picture(body: bytes, ctype: str, tile: bool) -> bytes | None:
-    """The fetched icon redrawn, or None when it isn't one we take. A bitmap-only .ico is kept as it is
-    (browsers draw those; resvg doesn't)."""
+    """The fetched icon redrawn, or None when it isn't one we take. An .ico we can't read is kept as it
+    is: browsers may still draw it."""
     svg = brand.safe_svg(body) if (ctype in brand.SVG_TYPES or body.lstrip()[:5] in (b"<svg ", b"<?xml")) else None
     if svg:
         # Drawn on white with room around it: an SVG favicon is a mark, not a home-screen tile.
@@ -191,20 +253,29 @@ def picture(body: bytes, ctype: str, tile: bool) -> bytes | None:
     return draw(f"data:{kind};base64," + base64.b64encode(body).decode(), tile and px >= 120, px)
 
 
-def find(domain: str) -> bytes | None:
-    """The site's icon, ready to keep; None when it has none. Raises Unreachable."""
-    failed = None
-    for url, tile in candidates(domain):
+def find(domain: str, subdomain: bool = False) -> bytes | None:
+    """The site's icon, ready to keep; None when it has none. Raises Unreachable.
+    ``subdomain``: one that mail comes from. Most have no website, so the first silence ends it."""
+    hosts = (domain,) if subdomain else (domain, "www." + domain)
+    within = org_domain(domain) if subdomain else ""
+    patience = 1 if subdomain else 2  # silences before a host is left alone: each one costs seconds
+    silent: list[str] = []
+    for url, tile in candidates(hosts, silent, within):
+        host = urlsplit(url).hostname or ""
+        if silent.count(host) >= patience:
+            continue
         try:
             got = imgproxy.fetch(url, types=ICON_TYPES, limit=MAX_ICON, https_only=True,
                                  accept="image/png,image/svg+xml,image/x-icon,image/*;q=0.8")
         except imgproxy.ProxyError as exc:
-            if exc.status is None and not _refused(exc):
-                failed = exc
+            if _silent(exc):
+                silent.append(host)
             continue
+        if host in hosts and not _at(got.url, within):
+            continue  # (an icon the page itself names may sit anywhere, such as the company's CDN)
         data = picture(got.body, got.content_type, tile)
         if data:
             return data
-    if failed:
-        raise Unreachable(str(failed))
+    if silent:
+        raise Unreachable(f"no answer from {', '.join(dict.fromkeys(silent))}")
     return None

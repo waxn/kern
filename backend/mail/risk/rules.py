@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from .auth import dmarc_aligned
 from .domains import contains_token, looks_like, org_domain, org_label, skeleton, to_ascii, to_unicode
 
 RULES: dict[str, dict] = {}
@@ -205,11 +206,7 @@ def contact_impersonation(x: RiskInput):
 
 def _dmarc_aligned(x: RiskInput) -> bool:
     """The receiving server (trusted) says the mail passed DMARC for the From address's own domain."""
-    a = x.auth or {}
-    if not a.get("trusted") or a.get("dmarc") != "pass":
-        return False
-    header_from = (a.get("dmarc_from") or "").lower().rstrip(".")
-    return not header_from or header_from == x.from_domain
+    return dmarc_aligned(x.auth, x.from_addr)
 
 
 @rule("Display name contains a different address")

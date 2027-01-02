@@ -108,10 +108,10 @@ on the local network** (off by default, see Security).
   with their email (a `.vcf` contact card with an embedded photo, or a `Face` header); the company's
   logo, as Gmail and Apple Mail show it (BIMI, `backend/mail/brand.py`: published in DNS by companies
   that strictly authenticate their mail, looked up once per domain, and shown only next to a message
-  that passed DMARC for its From domain); Gravatar; the icon of their company's website. Company
-  logos are on by default; Gravatar and website icons are off until you turn them on in Settings →
-  Mail, and turning a source off deletes what it fetched. Pictures show on an opened message, the
-  sender card and Contacts, not in the message list. Opening a message from someone without a
+  that passed DMARC for its From domain); Gravatar; the icon of their company's website. Mail from a
+  subdomain (`news@e.example.com`) shows `example.com`'s icon, unless `e.example.com` has one of its
+  own. Company logos and website icons are on by default, Gravatar is off until you turn it on in
+  Settings → Mail, and turning a source off deletes what it fetched. Opening a message from someone without a
   picture looks them up within seconds. The profile pictures Gmail or Outlook show for personal
   accounts aren't part of the email: Google and Microsoft only give them to someone signed in to
   their own account, so they can't be shown here.
@@ -362,10 +362,13 @@ Mail makes Kern a much more valuable target, so these are deliberate:
   and never for shared providers such as gmail.com. Only the company's domain is looked up, never
   an address: with the server's own DNS resolver, or Cloudflare's and Quad9's when that one
   doesn't answer.
-- **Other contact picture lookups** are opt-in. Gravatar receives a SHA-256 hash of each sender's
-  address, newsletters and receipts included. Company icons are requested only from the registrable domain, only for people you've
-  written to, added or read mail from, never for junk or suspicious senders (unless you've written
-  to or added them). Both go through the image proxy's public-address check from the mail worker.
+- **Other contact picture lookups**: Gravatar, off by default, receives a SHA-256 hash of each
+  sender's address, newsletters and receipts included. Company icons, on by default, are requested for
+  senders with mail in your mailbox, never for junk or suspicious ones (unless you've written to or
+  added them). They come from the registrable domain. A subdomain is asked for its own icon only when
+  its mail passed DMARC (or you've written to or added the sender) and its name is plain words: one
+  like `u8f3a.example.com` may be made for you alone, and asking it would tell the sender that your
+  address is live. Both go through the image proxy's public-address check from the mail worker.
   Only raster pictures up to 512 KB are stored (never SVG), in your own database, and a card in an
   email can only set the picture of the address that sent it.
 - **Attachments** are served with `Content-Disposition: attachment`, a sandbox CSP and nosniff;

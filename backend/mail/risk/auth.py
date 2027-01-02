@@ -92,6 +92,20 @@ def of_parsed(parsed) -> dict:
     return parse(trusted_headers(items, cfg()["AUTHSERV_ID"]))
 
 
+def dmarc_aligned(auth: dict | None, from_addr: str) -> bool:
+    """Your provider says the mail passed DMARC for the From address's own domain. Some name the
+    organisation's domain there instead (where the DMARC policy was found: example.com for mail from
+    e.example.com), which vouches for the same sender."""
+    from .domains import org_domain, to_ascii
+
+    auth = auth or {}
+    dom = to_ascii((from_addr or "").rpartition("@")[2].lower().rstrip("."))
+    if not dom or not auth.get("trusted") or auth.get("dmarc") != "pass":
+        return False
+    header_from = to_ascii((auth.get("dmarc_from") or "").lower().rstrip("."))
+    return header_from in ("", dom, to_ascii(org_domain(dom)))
+
+
 def aligned_dkim_pass(auth: dict | None, from_addr: str) -> bool:
     """Your provider verified a DKIM signature from the From address's own organisation."""
     from .domains import org_domain

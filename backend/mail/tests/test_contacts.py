@@ -1,6 +1,7 @@
 """Contacts (mail/contacts.py) and contact pictures (mail/contact_photos.py)."""
 import base64
 import struct
+import zlib
 from datetime import timedelta
 
 import pytest
@@ -9,6 +10,7 @@ from django.utils import timezone
 
 from mail import brand, contact_photos, contacts, imgproxy, lifecycle, preferences, siteicon, spamfilter
 from mail.models import ContactPhoto, Correspondent, Folder, FolderRole, Message
+from mail.risk.auth import dmarc_aligned
 from mail.testing import corpus
 
 pytestmark = pytest.mark.django_db
@@ -222,7 +224,9 @@ def test_unread_mail_that_really_came_from_the_company(loaded, server, engine, m
     assert not any("fakeco.test" in u for u in asked)
 
 
-def test_company_logo_beats_the_website_icon(mailbox, monkeypatch):
+def test_company_logo_beats_the_website_icon(mailbox, engine, monkeypatch):
+    mailbox.deliver("INBOX", signed(5, "friend@acme.test"))   # passed DMARC, so the logo shows beside it
+    engine.sync_all()
     contact_photos.store(brand.key("acme.test"), "bimi", PNG)
     asked = fake_web(monkeypatch, {"acme.test/apple": ICON})
     contact_photos.refresh()
@@ -235,6 +239,71 @@ def test_company_logo_beats_the_website_icon(mailbox, monkeypatch):
     monkeypatch.setattr(brand, "look_up", lambda d: PNG)
     contact_photos.refresh_brands()
     assert not ContactPhoto.objects.filter(address="friend@acme.test", source="site").exists()
+
+
+def picture_of(api, addr):
+    """What the browser shows for an address when the message itself can't show a logo."""
+    if addr not in api.get("/api/avatars").json():
+        return None
+    return api.get("/api/avatar", a=addr).content
+
+
+def test_a_subdomain_shows_its_company_icon_unless_it_has_its_own(loaded, server, engine, api, monkeypatch):
+    for n, a in enumerate(("news@e.acme.test", "hi@shop.acme.test", "x@u8f3a.acme.test"), 1):
+        server.deliver("INBOX", signed(n, a))
+    server.deliver("INBOX", mail(4, "plain@mail.acme.test"))  # nobody vouched for it
+    engine.sync_all()
+    other = brand.render(brand.safe_svg(SVG))
+    monkeypatch.setattr(brand, "look_up", lambda d: None)
+    asked = fake_web(monkeypatch, {"//acme.test/apple": ICON, "//shop.acme.test/apple": other,
+                                   "//e.acme.test/": imgproxy.ProxyError("fetch failed: TimeoutError")})
+    contact_photos.refresh(limit=50)
+    company, shop = siteicon.picture(ICON, "image/png", True), siteicon.picture(other, "image/png", True)
+    assert company != shop
+    assert picture_of(api, "news@e.acme.test") == company
+    assert picture_of(api, "hi@shop.acme.test") == shop
+    assert picture_of(api, "x@u8f3a.acme.test") == picture_of(api, "plain@mail.acme.test") == company
+    # A name that may be made for one person, and unverified mail, never make us ask the subdomain.
+    assert not any("u8f3a" in u or "//mail.acme" in u for u in asked)
+    assert sum("//e.acme.test/" in u for u in asked) == 1     # no answer: not waited for again
+    # Someone new at the subdomain gets its icon too, before any lookup of their own.
+    ContactPhoto.objects.filter(address="hi@shop.acme.test").delete()
+    assert picture_of(api, "hi@shop.acme.test") == shop
+
+
+def test_a_subdomain_that_redirects_elsewhere_has_no_icon_of_its_own(monkeypatch):
+    fake_web(monkeypatch, {"//e.acme.test/favicon.ico": imgproxy.Fetched("image/png", ICON, "https://mailer.example/i.png")})
+    assert siteicon.find("e.acme.test", subdomain=True) is None
+    fake_web(monkeypatch, {"//e.acme.test/favicon.ico": imgproxy.Fetched("image/png", ICON, "https://www.acme.test/i.png")})
+    assert siteicon.find("e.acme.test", subdomain=True)
+
+
+def test_mail_that_cannot_show_the_logo_shows_the_website_icon(loaded, server, engine, api, monkeypatch):
+    server.deliver("INBOX", signed(1, "news@e.acme.test"))
+    server.deliver("INBOX", mail(2, "offers@e.acme.test"))    # same company, but no DMARC result
+    server.deliver("INBOX", signed(3, "spoof@e.acme.test", result="fail"))
+    engine.sync_all()
+    fake_web(monkeypatch, {"//acme.test/apple": ICON})
+    monkeypatch.setattr(brand, "look_up", lambda d: PNG)
+    contact_photos.refresh_brands(limit=50)
+    contact_photos.refresh(limit=50)
+    versions = api.get("/api/avatars").json()
+    assert "@e.acme.test" in versions and "news@e.acme.test" not in versions   # the logo goes first
+    assert picture_of(api, "offers@e.acme.test") == siteicon.picture(ICON, "image/png", True)
+    assert picture_of(api, "spoof@e.acme.test") is None
+    Correspondent.objects.filter(address="offers@e.acme.test").update(brand=True)
+    assert picture_of(api, "offers@e.acme.test") is None      # passes now: back to the logo
+
+
+def test_favicon_is_found_when_the_home_page_hangs(monkeypatch):
+    hangs = imgproxy.ProxyError("fetch failed: TimeoutError")
+    asked = fake_web(monkeypatch, {"/favicon.ico": ICON, "acme.test/": hangs})
+    assert siteicon.find("acme.test")
+    assert len(asked) == 3                                    # both home pages, then straight to the favicon
+    asked = fake_web(monkeypatch, {"acme.test/": hangs})
+    with pytest.raises(siteicon.Unreachable):
+        siteicon.find("acme.test")
+    assert len(asked) == 4                                    # a dead site is given up on
 
 
 def test_icons_a_home_page_names_best_first():
@@ -250,12 +319,41 @@ def test_icons_are_redrawn_or_refused():
     ico = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 64, 64, 0, 0, 1, 32, len(ICON), 22) + ICON
     assert siteicon._from_ico(ico) == ICON
     assert siteicon.picture(ico, "image/x-icon", False).startswith(b"\x89PNG")
-    bitmap_ico = ico[:22] + b"BM" + ICON[2:]
-    assert siteicon.picture(bitmap_ico, "image/x-icon", False) == bitmap_ico  # browsers draw those
+    unreadable = ico[:22] + b"BM" + ICON[2:]
+    assert siteicon.picture(unreadable, "image/x-icon", False) == unreadable  # a browser may still draw it
     assert siteicon.picture(PNG, "image/png", False) is None                   # 1px: not an icon
     assert siteicon.picture(SVG, "image/svg+xml", False).startswith(b"\x89PNG")
     assert siteicon.picture(b'<svg xmlns="http://www.w3.org/2000/svg"><image href="https://x.test/a.png"/></svg>',
                             "image/svg+xml", False) is None                    # reaches outside itself
+
+
+def rgba(png):
+    """The pixels of a PNG written without row filters."""
+    w, h = struct.unpack(">II", png[16:24])
+    raw = zlib.decompress(png[41: 41 + struct.unpack(">I", png[33:37])[0]])
+    return [[tuple(raw[y * (1 + 4 * w) + 1 + 4 * x:][:4]) for x in range(w)] for y in range(h)]
+
+
+@pytest.mark.parametrize("bits", [1, 4, 8, 24, 32])
+def test_bitmap_icons_become_png(bits):
+    """Phones may not draw an .ico: red above blue on the left, see-through on the right, 16px."""
+    red, blue = b"\0\0\xff", b"\xff\0\0"                      # stored blue, green, red
+    def line(color, index):
+        if bits == 32:
+            return (color + b"\xff") * 8 + bytes(32)
+        if bits == 24:
+            return color * 16
+        n = int("".join(format(index, f"0{bits}b") for _ in range(16)), 2).to_bytes(2 * bits, "big")
+        return n + bytes(-len(n) % 4)
+    palette = (red + b"\0" + blue + b"\0").ljust(4 << bits, b"\0") if bits <= 8 else b""
+    dib = (struct.pack("<IiiHHIIiiII", 40, 16, 32, 1, bits, 0, 0, 0, 0, 0, 0) + palette
+           + line(blue, 1) * 8 + line(red, 0) * 8 + b"\x00\xff\0\0" * 16)
+    ico = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, bits, len(dib), 22) + dib
+    px = rgba(siteicon._from_ico(ico))
+    assert px[0][0] == (255, 0, 0, 255) and px[15][7] == (0, 0, 255, 255) and px[0][8][3] == px[15][15][3] == 0
+    assert siteicon.picture(ico, "image/x-icon", False).startswith(b"\x89PNG")
+    for cut in (22, 50, len(ico) // 2):                       # broken files never raise
+        siteicon.picture(ico[:cut], "image/x-icon", False)
 
 
 def test_turning_a_source_off_deletes_its_pictures(mailbox, api):
@@ -310,6 +408,16 @@ def test_logo_only_next_to_mail_that_passed_for_its_own_domain(loaded, server, e
     assert shown == {"receipts@acme.test": True, "spoof@acme.test": False, "relay@acme.test": False,
                      "someone@gmail.com": False}
     assert row("receipts@acme.test").brand and not row("spoof@acme.test").brand
+
+
+def test_dmarc_reported_for_the_parent_domain_counts_for_its_subdomain():
+    def passed(sender, header_from, trusted=True):
+        return dmarc_aligned({"trusted": trusted, "dmarc": "pass", "dmarc_from": header_from}, sender)
+
+    assert passed("a@e.acme.test", "acme.test") and passed("a@e.acme.test", "e.acme.test") and passed("a@e.acme.test", "")
+    assert not passed("a@acme.test", "e.acme.test") and not passed("a@e.acme.test", "f.acme.test")
+    assert not passed("a@one.co.uk", "co.uk") and not passed("a@e.acme.test", "evil.test")
+    assert not passed("a@e.acme.test", "acme.test", trusted=False)
 
 
 def test_logos_are_looked_up_per_domain(loaded, server, engine, api, monkeypatch):
@@ -420,8 +528,10 @@ def test_a_company_icon_stands_for_every_address_under_its_domain(mailbox, engin
     r = api.get(f"/api/mail/avatar?a=noreply%40eu.us.acme.test&v={shown['noreply@eu.us.acme.test']}")
     assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
     assert api.get("/api/mail/avatar?a=security%40acme.test").status_code == 404
-    # The company's own logo (BIMI) beats its website icon; turning icons off hides them.
+    # The company's own logo (BIMI) beats its website icon beside mail that passed DMARC; turning icons off hides them.
     contact_photos.store(brand.key("acme.test"), "bimi", PNG)
+    assert "billing@acme.test" in contacts.photo_versions()   # no DMARC result: the logo can't show
+    Correspondent.objects.filter(address="billing@acme.test").update(brand=True)
     assert "billing@acme.test" not in contacts.photo_versions()
     ContactPhoto.objects.filter(address=brand.key("acme.test")).delete()
     preferences.update({"photos_site_icons": False})
@@ -500,3 +610,26 @@ def test_inbox_rows_mark_senders_that_may_show_their_logo(loaded, server, engine
     marked = {p["addr"]: p.get("brand", False) for t in rows for p in t["participants"] if not p.get("to")}
     assert marked["reply@rs.email.acme.test"] is True
     assert marked["spoof@acme.test"] is False
+
+
+def test_migration_looks_old_misses_up_again(loaded, server, engine):
+    from importlib import import_module
+    from types import SimpleNamespace
+
+    from django.apps import apps
+    from django.db import connections, router
+
+    server.deliver("INBOX", signed(1, "news@e.acme.test", header_from="acme.test"))
+    server.deliver("INBOX", signed(2, "spoof@e.acme.test", result="fail"))
+    engine.sync_all()
+    Correspondent.objects.update(brand=False)                 # as decided before
+    now = timezone.now()
+    for key, source, ctype in (("miss@acme.test", "", ""), ("@none.test", "", ""), ("~old.test", "site", "image/x-icon"),
+                               ("~ok.test", "site", "image/png")):
+        ContactPhoto.objects.create(address=key, source=source, content_type=ctype, data=b"x" if source else b"", checked_at=now)
+    db = connections[router.db_for_write(ContactPhoto)]
+    import_module("mail.migrations.0015_subdomain_logos_and_icons").forward(apps, SimpleNamespace(connection=db))
+    left = dict(ContactPhoto.objects.values_list("address", "checked_at"))
+    assert "miss@acme.test" not in left and left["@none.test"] and left["~ok.test"]
+    assert left["~old.test"] is None                          # kept until it is fetched again
+    assert row("news@e.acme.test").brand and not row("spoof@e.acme.test").brand

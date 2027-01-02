@@ -10,9 +10,10 @@ Where a picture can come from, best first:
    message that itself passed (the message's ``from.brand``).
 4. **gravatar** (opt-in): gravatar.com is asked for the SHA-256 of the address.
 5. **site** (on unless turned off): the icon of the company's own website (mail/siteicon.py), for
-   addresses at a company domain that have no other picture and no company logo. Looked up once per
-   registrable domain and kept under ``~<domain>``; every address at that domain or under it
-   (noreply@eu.us.example.com: example.com) shows it (``site_shared``). Never for gmail.com-style providers.
+   addresses at a company domain that have no other picture and no company logo beside their mail.
+   Looked up once per registrable domain and kept under ``~<domain>``; every address at that domain or
+   under it (noreply@eu.us.example.com: example.com) shows it (``site_shared``), unless the subdomain
+   has an icon of its own (``own_site``). Never for gmail.com-style providers.
 
 (Profile pictures that Gmail or Outlook show are not part of the email: Google and Microsoft
 only give them to someone signed in to their own accounts.)
@@ -25,10 +26,11 @@ SECURITY (review carefully):
 * Every fetch goes through the image proxy's guard (mail/imgproxy.py): public addresses only,
   pinned, redirects re-checked, no cookies.
 * A website is only contacted for senders whose mail is in your mailbox and not junk or suspicious
-  (or whom you wrote to or added), and only at the registrable domain, so a per-recipient subdomain in
-  a spam address can't be used to learn that your address is live. The server asks from its own
-  address, for the site's home page and icon only: nothing says which address it is for or whether
-  the mail was read.
+  (or whom you wrote to or added), and at the registrable domain. A per-recipient subdomain in a spam
+  address could be used to learn that your address is live, so a subdomain is only asked when its mail
+  passed DMARC (or you wrote to or added the sender) and its name is plain words (``own_site``). The
+  server asks from its own address, for the site's home page and icon only: nothing says which address
+  it is for or whether the mail was read.
 * A company's icon never stands for an address whose mail went to Junk or looked suspicious, so a
   spoofed sender can't borrow a real company's face.
 * Only small raster pictures, identified by their bytes (never SVG), are stored.
@@ -212,6 +214,24 @@ def site_domain(address: str) -> str:
     return to_ascii(org_domain(dom))
 
 
+_WORDS = re.compile(r"[a-z]{1,15}(-[a-z]{1,15})?")
+
+
+def own_site(c: Correspondent) -> str:
+    """The subdomain this sender writes from (e.example.com), when it may be asked for an icon of its own,
+    else "" (see the module's SECURITY notes): "news" and "e" are names, "u8f3a" may be made for you."""
+    org = site_domain(c.address)
+    dom = to_ascii(c.address.rpartition("@")[2].lower())
+    if not org or not dom.endswith("." + org) or not (c.brand or c.sent_count or c.saved):
+        return ""
+    return dom if all(_WORDS.fullmatch(label) for label in dom[: -len(org) - 1].split(".")) else ""
+
+
+def _sites(c: Correspondent) -> list[str]:
+    """The sites whose icon may stand for this sender, best first."""
+    return [d for d in (own_site(c), site_domain(c.address)) if d]
+
+
 def _suspect() -> Q:
     """Mail that may not be from who it says: in Junk, marked suspicious, or failed DMARC for its domain."""
     return Q(folder__role=FolderRole.JUNK) | Q(risk_level__in=("medium", "high")) | Q(auth_results__dmarc="fail")
@@ -235,7 +255,8 @@ SHARED_VERSIONS = 1_000_000  # a company icon's versions, apart from an address'
 def site_shared(addresses=None) -> dict[str, int]:
     """address -> version of its company's website icon (``~<domain>``), for addresses with no picture
     of their own: one lookup per company covers every address at it. Not for senders with mail in Junk
-    or marked suspicious (unless you wrote to them), nor where the company has its own logo (BIMI)."""
+    or marked suspicious (unless you wrote to them), nor where the company's own logo (BIMI) shows:
+    beside mail that passed DMARC. Without that the icon stands in, so there is always a picture."""
     if not preferences.get()["photos_site_icons"]:
         return {}
     icons = dict(ContactPhoto.objects.filter(address__startswith="~", source="site").exclude(data=b"")
@@ -248,24 +269,39 @@ def site_shared(addresses=None) -> dict[str, int]:
         people = people.filter(address__in=list(addresses))
     bad = set(Message.objects.filter(_suspect()).values_list("from_addr", flat=True).distinct())
     out = {}
-    for addr, sent, saved in people.values_list("address", "sent_count", "saved"):
+    for addr, sent, saved, passed in people.values_list("address", "sent_count", "saved", "brand"):
         if addr in bad and not (sent or saved):
             continue
-        v = icons.get(site_key(site_domain(addr)))
-        if v is None:
+        own, company = _shared_keys(addr)
+        if own in icons:
+            v = 2 * SHARED_VERSIONS + icons[own]  # apart from the company's, which a browser may have kept
+        elif company in icons:
+            v = SHARED_VERSIONS + icons[company]
+        else:
             continue
         dom = brand.domain_of(addr)
-        if dom and brand.key(dom) in logos:
+        if passed and dom and brand.key(dom) in logos:
             continue
-        out[addr] = SHARED_VERSIONS + v
+        out[addr] = v
     return out
+
+
+def _shared_keys(address: str) -> tuple[str, str]:
+    """Where the icon of this address's own subdomain would be kept, and its company's ("" for neither)."""
+    org = site_domain(address)
+    if not org:
+        return "", ""
+    dom = to_ascii(address.rpartition("@")[2].lower())
+    return (site_key(dom) if dom != org else ""), site_key(org)
 
 
 def shared_photo(address: str):
     """The company icon ``site_shared`` gives this address, or None."""
     if address not in site_shared([address]):
         return None
-    return ContactPhoto.objects.filter(address=site_key(site_domain(address)), source="site").first()
+    keys = _shared_keys(address)
+    found = {p.address: p for p in ContactPhoto.objects.filter(address__in=keys, source="site").exclude(data=b"")}
+    return found.get(keys[0]) or found.get(keys[1])
 
 
 def _has_logo(address: str) -> bool:
@@ -280,15 +316,19 @@ def site_key(domain: str) -> str:
 
 def site_icon(domain: str) -> bytes | None:
     """The website's icon, looked up once per domain and month (kept under ``~<domain>``).
-    Raises Unreachable, and then remembers nothing, so the next lookup tries again."""
+    Raises Unreachable, and then remembers nothing, so the next lookup tries again. A subdomain that
+    doesn't answer just has none: most only send mail, and the company's icon is next in line."""
+    sub = domain != to_ascii(org_domain(domain))
     k = site_key(domain)
     p = ContactPhoto.objects.filter(address=k).first()
     if p and p.checked_at and p.checked_at > timezone.now() - RECHECK:
         return bytes(p.data) if p.source == "site" and p.data else None
     try:
-        data = siteicon.find(domain)
+        data = siteicon.find(domain, subdomain=sub)
     except siteicon.Unreachable as exc:
-        raise Unreachable(str(exc)) from exc
+        if not sub:
+            raise Unreachable(str(exc)) from exc
+        data = None
     if data and store(k, "site", data):
         return data
     remove(k)
@@ -302,11 +342,15 @@ def look_up(c: Correspondent, prefs: dict) -> bool:
         data = _get(gravatar_url(c.address))
         if data and store(c.address, "gravatar", data):
             return True
-    dom = site_domain(c.address) if prefs["photos_site_icons"] else ""
-    if dom and _may_visit(c) and not _has_logo(c.address):
+    logo = _has_logo(c.address)
+    if not prefs["photos_site_icons"] or (logo and c.brand) or not _may_visit(c):
+        return False
+    for dom in _sites(c):
         data = site_icon(dom)
-        if data and store(c.address, "site", data):
-            return True
+        if data:
+            # Where there is a logo the icon only fills in until their mail passes DMARC again, so it
+            # isn't made this address's own picture, which would go before the logo (site_shared).
+            return not logo and store(c.address, "site", data)
     return False
 
 
@@ -426,11 +470,13 @@ def _needs_network(c: Correspondent, prefs: dict) -> bool:
     """Whether looking this contact up asks anyone outside (else its company's icon is already known)."""
     if prefs["photos_gravatar"]:
         return True
-    dom = site_domain(c.address) if prefs["photos_site_icons"] else ""
-    if not dom:
-        return False
-    p = ContactPhoto.objects.filter(address=site_key(dom)).first()
-    return not (p and p.checked_at and p.checked_at > timezone.now() - RECHECK)
+    for dom in _sites(c) if prefs["photos_site_icons"] else ():
+        p = ContactPhoto.objects.filter(address=site_key(dom)).first()
+        if not (p and p.checked_at and p.checked_at > timezone.now() - RECHECK):
+            return True
+        if p.data:
+            return False
+    return False
 
 
 def refresh(limit: int = BATCH, stop=None) -> int:
